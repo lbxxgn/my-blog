@@ -93,3 +93,51 @@ class TestAppleTouchIcon:
     def test_base_html_declares_apple_touch_icon(self):
         base = (PROJECT_ROOT / 'templates' / 'base.html').read_text()
         assert 'apple-touch-icon' in base
+
+
+class TestIos27Adaptation:
+    """iOS 27 / Safari 27：主屏 Web App 主题色、manifest、离线页。"""
+
+    def test_manifest_has_scope_and_language(self, client):
+        response = client.get('/site.webmanifest')
+        assert response.status_code == 200
+        manifest = json.loads(response.get_data(as_text=True))
+        assert manifest['id'] == '/'
+        assert manifest['scope'] == '/'
+        assert manifest['lang'] == 'zh-CN'
+        assert manifest['display'] == 'standalone'
+        assert manifest['theme_color'] == '#edf3f8'
+
+    def test_base_html_theme_color_and_status_bar(self):
+        base = (PROJECT_ROOT / 'templates' / 'base.html').read_text()
+        assert 'name="theme-color"' in base
+        # 保留 default：black-translucent 会把状态栏图标固定成白色，浅色主题下不可读
+        assert 'apple-mobile-web-app-status-bar-style" content="default"' in base
+        assert 'mobile-web-app-capable' in base
+
+    def test_theme_init_syncs_theme_color(self):
+        script = (PROJECT_ROOT / 'static' / 'js' / 'theme-init.js').read_text()
+        assert 'syncThemeColor' in script
+        assert '#0b1220' in script
+
+    def test_offline_page_is_self_contained(self, client):
+        response = client.get('/offline')
+        assert response.status_code == 200
+        html = response.get_data(as_text=True)
+        assert '现在处于离线状态' in html
+        # 离线页不能依赖外部 CSS/JS，否则断网时样式会丢
+        assert '/static/css/' not in html
+        assert 'rel="stylesheet"' not in html
+
+    def test_service_worker_has_offline_fallback_and_static_routing(self):
+        sw = (PROJECT_ROOT / 'static' / 'sw.js').read_text()
+        assert "OFFLINE_URL = '/offline'" in sw
+        assert 'handleNavigation' in sw
+        assert 'addRoutes' in sw
+        assert 'respondWith(handleNavigation' in sw
+
+    def test_post_page_offers_native_share(self):
+        post = (PROJECT_ROOT / 'templates' / 'post.html').read_text()
+        share = (PROJECT_ROOT / 'static' / 'js' / 'share.js').read_text()
+        assert 'share-btn native' in post
+        assert 'navigator.share' in share

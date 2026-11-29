@@ -93,15 +93,25 @@ def register_site_icon_routes(app):
         })
         manifest_name = identity.get('site_name') or SITE_NAME
         manifest = {
+            'id': '/',
             'name': manifest_name,
             'short_name': manifest_name,
+            'description': identity.get('site_description') or SITE_DESCRIPTION,
+            'lang': 'zh-CN',
+            'dir': 'ltr',
             'start_url': '/',
+            'scope': '/',
             'display': 'standalone',
-            'background_color': '#ffffff',
-            'theme_color': '#ffffff',
+            'display_override': ['standalone', 'minimal-ui'],
+            'orientation': 'any',
+            'background_color': '#edf3f8',
+            'theme_color': '#edf3f8',
+            'categories': ['blog', 'news'],
             'icons': [
-                {'src': f'/site-icon-192-{version}.png', 'sizes': '192x192', 'type': 'image/png'},
-                {'src': f'/site-icon-512-{version}.png', 'sizes': '512x512', 'type': 'image/png'},
+                {'src': f'/site-icon-192-{version}.png', 'sizes': '192x192',
+                 'type': 'image/png', 'purpose': 'any'},
+                {'src': f'/site-icon-512-{version}.png', 'sizes': '512x512',
+                 'type': 'image/png', 'purpose': 'any'},
             ],
         }
         response = jsonify(manifest)

@@ -101,7 +101,7 @@ def media_library():
     query = (request.args.get('q') or '').strip().lower()
     items = []
     if os.path.isdir(images_dir):
-        allowed = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
+        allowed = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.avif'}
         for name in os.listdir(images_dir):
             ext = os.path.splitext(name)[1].lower()
             if ext not in allowed:

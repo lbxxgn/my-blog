@@ -246,7 +246,7 @@ def is_image_file(filename: str) -> bool:
     Returns:
         bool: 是否为图片
     """
-    image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg'}
+    image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.avif', '.heic', '.heif', '.svg'}
     return Path(filename).suffix.lower() in image_extensions
 
 

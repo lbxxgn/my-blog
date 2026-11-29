@@ -22,11 +22,14 @@ from datetime import datetime
 from pathlib import Path
 
 from backend.config import ALLOWED_EXTENSIONS, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, UPLOAD_FOLDER
+from backend.utils.hdr import HDR_MASTER_SUFFIX, has_hdr_gain_map, hdr_mime_type, write_hdr_master
 
 __all__ = [
     'ImageUploadError',
+    'PreparedImage',
     'StoredImage',
     'is_allowed_image_filename',
+    'prepare_image_upload',
     'read_image_upload',
     'save_original_image',
     'store_image_upload',
@@ -57,6 +60,21 @@ class StoredImage:
     url: str
 
 
+@dataclass(frozen=True)
+class PreparedImage:
+    """校验后的上传内容。
+
+    ``content`` / ``file_type`` 是给所有浏览器看的兼容版本；
+    ``hdr_content`` / ``hdr_type`` 是可选的原样 HDR 母版（仅在源图带 gain map 时有值），
+    母版会与兼容版并排存成 ``<文件名>-hdr.<ext>``，由正文渲染时用 ``<picture>`` 提供。
+    """
+
+    content: bytes
+    file_type: str
+    hdr_content: bytes | None = None
+    hdr_type: str | None = None
+
+
 def is_allowed_image_filename(filename):
     """按扩展名做第一道白名单校验。"""
     return bool(filename) and '.' in filename and \
@@ -67,11 +85,15 @@ def _extension_of(filename):
     return filename.rsplit('.', 1)[1].lower() if '.' in filename else 'png'
 
 
-def read_image_upload(upload):
-    """读取并校验上传的图片，返回 (字节内容, 落盘扩展名)。
+def prepare_image_upload(upload):
+    """读取并校验上传的图片，返回 :class:`PreparedImage`。
 
     Pillow 缺失时退化为扩展名校验（与历史行为一致）；文件损坏或类型不在白名单
     则抛 ``ImageUploadError``。
+
+    HDR 处理：HEIC/HEIF 在浏览器里兼容性差，仍然转成 JPEG 给兼容版；但带 gain map
+    的照片会额外保留原始字节作为 HDR 母版，避免 iPhone 拍的 HDR 照片被压成 8 位
+    SDR。AVIF 本身就是兼容且可 HDR 的容器，原图即母版。
     """
     if upload is None:
         raise ImageUploadError('没有文件上传', code='missing_file')
@@ -102,28 +124,56 @@ def read_image_upload(upload):
                     f'图片尺寸过大，最大允许{MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION}',
                     code='too_large_dimensions')
 
+            is_hdr = has_hdr_gain_map(content)
+
             if detected_type in REENCODE_TO_JPEG:
                 if img.mode not in ('RGB',):
                     img = img.convert('RGB')
                 buffer = io.BytesIO()
                 img.save(buffer, format='JPEG', quality=95)
-                return buffer.getvalue(), 'jpg'
+                hdr_type = detected_type if is_hdr else None
+                return PreparedImage(
+                    content=buffer.getvalue(),
+                    file_type='jpg',
+                    hdr_content=content if is_hdr else None,
+                    hdr_type=hdr_type,
+                )
 
-            return content, 'jpg' if detected_type == 'jpeg' else detected_type
+            file_type = 'jpg' if detected_type == 'jpeg' else detected_type
+            # AVIF 原图本身就可以直接当 HDR 母版，落盘时做硬链接，不额外占空间
+            return PreparedImage(
+                content=content,
+                file_type=file_type,
+                hdr_content=content if (is_hdr and hdr_mime_type('.' + file_type)) else None,
+                hdr_type=file_type if (is_hdr and hdr_mime_type('.' + file_type)) else None,
+            )
     except ImageUploadError:
         raise
     except ImportError:
         # 无 Pillow：仅按扩展名放行，交由后续使用方保底处理
-        return content, _extension_of(upload.filename)
+        return PreparedImage(content=content, file_type=_extension_of(upload.filename))
     except Exception as exc:
         raise ImageUploadError('图片文件损坏或格式错误', code='corrupt') from exc
 
 
-def save_original_image(content, file_type='png', images_dir=None):
+def read_image_upload(upload):
+    """读取并校验上传的图片，返回 (字节内容, 落盘扩展名)。
+
+    保留旧签名以兼容已有调用；需要 HDR 母版时改用 :func:`prepare_image_upload`。
+    """
+    prepared = prepare_image_upload(upload)
+    return prepared.content, prepared.file_type
+
+
+def save_original_image(content, file_type='png', images_dir=None,
+                        hdr_content=None, hdr_type=None):
     """把原图写入 uploads/images，返回 ``StoredImage``。
 
     文件名使用「时间戳-随机串」，并用连字符而非下划线：下划线在 Markdown 纯文本
     中会被解析成斜体，破坏 URL。
+
+    传入 ``hdr_content`` 时会额外写一份 ``<文件名>-hdr.<hdr_type>`` 的 HDR 母版；
+    若母版内容与兼容版完全相同（例如 AVIF 原图），则做硬链接，不额外占空间。
     """
     images_dir = Path(images_dir) if images_dir else Path(UPLOAD_FOLDER) / 'images'
     images_dir.mkdir(parents=True, exist_ok=True)
@@ -138,6 +188,18 @@ def save_original_image(content, file_type='png', images_dir=None):
     except OSError as exc:
         raise ImageUploadError(f'文件保存失败: {exc}', code='save_failed', status=500) from exc
 
+    if hdr_content and hdr_type:
+        master = path.with_name(f'{path.stem}{HDR_MASTER_SUFFIX}.{hdr_type}')
+        linked = False
+        if hdr_content is content:
+            try:
+                os.link(path, master)
+                linked = True
+            except OSError:
+                linked = False
+        if not linked:
+            write_hdr_master(path, hdr_content, hdr_type)
+
     return StoredImage(
         path=path,
         filename=path.name,
@@ -146,6 +208,12 @@ def save_original_image(content, file_type='png', images_dir=None):
 
 
 def store_image_upload(upload, images_dir=None):
-    """校验并保存上传图片，返回 ``StoredImage``。"""
-    content, file_type = read_image_upload(upload)
-    return save_original_image(content, file_type, images_dir=images_dir)
+    """校验并保存上传图片（含可选的 HDR 母版），返回 ``StoredImage``。"""
+    prepared = prepare_image_upload(upload)
+    return save_original_image(
+        prepared.content,
+        prepared.file_type,
+        images_dir=images_dir,
+        hdr_content=prepared.hdr_content,
+        hdr_type=prepared.hdr_type,
+    )

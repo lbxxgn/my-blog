@@ -97,6 +97,14 @@ try:
 except ImportError:
     logger.info('pillow-heif not installed, HEIC/HEIF support disabled')
 
+# 静态资源响应带 X-Content-Type-Options: nosniff，必须给出正确的 MIME，
+# 否则 <picture> 的 HDR 母版（HEIC/AVIF）会被浏览器拒绝渲染。
+import mimetypes  # noqa: E402
+
+mimetypes.add_type('image/heic', '.heic')
+mimetypes.add_type('image/heif', '.heif')
+mimetypes.add_type('image/avif', '.avif')
+
 
 # =============================================================================
 # Flask应用初始化

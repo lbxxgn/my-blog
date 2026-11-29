@@ -79,8 +79,11 @@
 
 ## 六、媒体处理
 
-- 图片上传：支持 **HEIC/HEIF**（iPhone 直传）
+- 图片上传：支持 **HEIC/HEIF**（iPhone 直传）与 **AVIF**
 - 自动压缩 + 多尺寸：`thumbnail(150) / medium(600) / large(1200) / feed`，统一转 **WebP**
+- **HDR 照片**：带 gain map 的 HEIC/AVIF 会另存一份 `-hdr` 母版，正文用 `<picture>` 提供给 Safari 27，HDR 屏上不再被压成 SDR
+- 正文图片带 `srcset` + 精确 `sizes` + 宽高属性：按屏幕和像素密度自动选尺寸，并避免加载时布局跳动
+- 宽高比 ≥ 2.2 的全景图自动加 `controls`，iOS 27 可直接用系统全景查看器浏览
 - 文章图片**灯箱**查看、代码块**一键复制**
 - ⭐ 图片清理工具（CLI）：`python backend/image_cleanup_tool.py` 检查/清理失效图片
 - 站点自定义图标（favicon / iOS 主屏 / PWA）：`/admin/site`，可拖动选框选择原图中的任意一块正方形区域，支持之后基于保留的原图重新调整
@@ -98,8 +101,8 @@
 ## 八、采集与集成
 
 - **浏览器扩展**（Chrome/Edge）/ **Safari 扩展**：一键采集网页（默认存为已发布文章，分类「转载」），可加标签/笔记，保存高亮批注
-- **PWA**：可「添加到主屏幕」（🔧 需 HTTPS）
-- **分享**：分享按钮 + 二维码（`/api/share/qrcode`）
+- **PWA**：可「添加到主屏幕」（🔧 需 HTTPS），支持离线兜底页与已访问页面离线重开
+- **分享**：系统分享面板（iPhone 上直接调起 AirDrop / 微信 / 备忘录）+ 微博 / 微信二维码（`/api/share/qrcode`）
 
 ## 九、个性化与体验
 

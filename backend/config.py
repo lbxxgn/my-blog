@@ -111,8 +111,8 @@ BACKUP_SCHEDULER_CHECK_MINUTES = max(
     1, int(os.environ.get('BACKUP_SCHEDULER_CHECK_MINUTES', 60))
 )
 
-# 允许的图片文件扩展名（包含iPhone的HEIC格式）
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif'}
+# 允许的图片文件扩展名（包含 iPhone 的 HEIC/HEIF，以及 HDR 常用的 AVIF）
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'avif'}
 
 # 最大上传文件大小（100MB）
 # 注意：这是全局限制，对单个请求生效

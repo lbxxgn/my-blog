@@ -677,6 +677,12 @@ main {
     margin: 1.75rem auto;
 }
 
+/* HDR 母版用 <picture> 包裹，宽度/居中行为要和裸 <img> 保持一致 */
+.post-content .post-media-picture {
+    display: block;
+    line-height: 0;
+}
+
 .post-content .post-media-block > a[href$=".jpg"],
 .post-content .post-media-block > a[href$=".jpeg"],
 .post-content .post-media-block > a[href$=".png"],
@@ -4221,4 +4227,25 @@ body.reader-mode .reader-exit {
     top: 0;
     outline: 2px solid #fff;
     outline-offset: 2px;
+}
+
+/* ==========================================================================
+   iOS 27 / Safari 27 适配
+   ========================================================================== */
+
+/* 中文与英文/数字混排时自动插入间距（Safari 27 支持）。
+   代码块里必须关掉，避免等宽字体出现奇怪空隙。 */
+@supports (text-autospace: normal) {
+    body {
+        text-autospace: normal;
+    }
+
+    code,
+    pre,
+    kbd,
+    samp,
+    .hljs,
+    .ql-editor code {
+        text-autospace: no-autospace;
+    }
 }

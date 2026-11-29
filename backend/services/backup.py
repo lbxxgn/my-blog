@@ -57,7 +57,7 @@ MAX_ARCHIVE_ENTRIES = 200_000
 
 _REQUIRED_TABLES = {'posts', 'users'}
 _STORED_SUFFIXES = {
-    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.heic', '.heif', '.ico',
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.heic', '.heif', '.avif', '.ico',
 }
 # static/uploads 下不允许恢复的「可执行/可渲染」文件类型，避免同源 XSS
 _FORBIDDEN_UPLOAD_SUFFIXES = {

@@ -15,6 +15,12 @@ def _sanitize_for_viewer(posts):
     return sanitize_posts_for_viewer(posts, session.get('user_id'), session.get('role'))
 
 
+@blog_bp.route('/offline')
+def offline():
+    """离线兜底页：由 Service Worker 预缓存，断网时直接展示（不依赖任何外部资源）。"""
+    return render_template('offline.html')
+
+
 @blog_bp.route('/')
 def index():
     """首页 - 列出所有已发布的内容（文章和笔记）

@@ -5,9 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="csrf_token" content="{{ csrf_token() }}">
     <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="{{ site_name }}">
     <meta name="application-name" content="{{ site_name }}">
+    {# iOS 27：Safari 工具栏 / 窗口底色跟随主题；theme-init.js 会在首帧前按当前主题覆盖 #edf3f8 #0b1220 #}
+    <meta name="theme-color" content="#edf3f8">
     <title>{% block title %}{{ site_name }}{% endblock %}</title>
     <link rel="icon" href="{{ url_for('favicon') }}?v={{ site_icon_version }}" sizes="any">
     <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('favicon_32') }}?v={{ site_icon_version }}">

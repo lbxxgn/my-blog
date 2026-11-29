@@ -88,6 +88,10 @@
                 document.body.classList.remove('dark-theme');
             }
             localStorage.setItem('theme', newTheme);
+            // 同步 iOS 状态栏 / 工具栏颜色，避免暗色主题配浅色状态栏
+            if (typeof window.syncThemeColor === 'function') {
+                window.syncThemeColor(newTheme === 'dark');
+            }
             // 图标由 CSS 根据 body.dark-theme 切换，这里不再写 emoji
             const icon = newTheme === 'dark' ? '日间' : '夜间';
             const mobileIcon = document.getElementById('mobileThemeIcon');
@@ -125,8 +129,18 @@ window.getCsrfToken = function() {
 window.showAppToast = function(message, type = 'success') {
     const toast = document.createElement('div');
     toast.textContent = message;
-    toast.setAttribute('role', 'status');
-    toast.setAttribute('aria-live', 'polite');
+    // iOS 27 / Safari 27 起支持 ariaNotify：优先用它做屏幕阅读器播报，
+    // 避免 aria-live 与新 API 重复朗读；旧浏览器继续用 aria-live。
+    if (typeof document.body.ariaNotify === 'function') {
+        try {
+            document.body.ariaNotify(message);
+        } catch (error) {
+            // 忽略播报失败，视觉提示不受影响
+        }
+    } else {
+        toast.setAttribute('role', 'status');
+        toast.setAttribute('aria-live', 'polite');
+    }
     toast.style.position = 'fixed';
     toast.style.left = '50%';
     toast.style.bottom = '32px';

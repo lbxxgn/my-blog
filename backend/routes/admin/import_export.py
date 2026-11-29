@@ -40,7 +40,7 @@ def _copy_import_images(source_dir, dry_run=False):
     destination = BASE_DIR / 'static' / 'uploads' / 'images'
     count = 0
     for file_path in source_dir.iterdir():
-        if file_path.is_file() and file_path.suffix.lower() in {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif'}:
+        if file_path.is_file() and file_path.suffix.lower() in {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif', '.avif'}:
             if not dry_run:
                 destination.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(file_path, destination / file_path.name)

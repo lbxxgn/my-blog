@@ -11,6 +11,7 @@ import re
 
 from backend.models import get_db_context
 from backend.config import BASE_DIR
+from backend.utils.hdr import hdr_master_path_for, hdr_mime_type
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,16 @@ OPTIMIZED_URL_RE = re.compile(
 )
 # 请求尺寸缺失时的回退顺序
 OPTIMIZED_SIZE_FALLBACK = ('large', 'feed', 'medium', 'thumbnail')
+
+# `sizes="auto"` 需要 srcset 的宽度描述；这里用各尺寸的生成上限宽度
+OPTIMIZED_SRCSET_WIDTHS = (('medium', 600), ('large', 1200), ('feed', 1920))
+
+# 宽高比达到这个值就当成全景图，交给 Safari 的 <img controls> 查看器
+PANORAMA_MIN_RATIO = 2.2
+PANORAMA_MIN_WIDTH = 1000
+
+IMG_TAG_PATTERN = re.compile(r'<img\b[^>]*>', re.IGNORECASE)
+IMG_SRC_ATTR_PATTERN = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 
 
 def _optimized_abs_to_url(abs_path, project_root):
@@ -205,6 +216,182 @@ def extract_post_excerpt(content, limit=160):
     return normalized[:limit]
 
 
+def _row_optimized_sizes(row, project_root):
+    """把一次查询结果转成 [(url, 宽度)]，顺序 medium -> large -> feed。"""
+    sizes = []
+    if row is None:
+        return sizes
+    try:
+        keys = row.keys()
+    except AttributeError:
+        return sizes
+    for size, width in OPTIMIZED_SRCSET_WIDTHS:
+        col = f'{size}_path'
+        if col in keys:
+            url = _optimized_abs_to_url(row[col], project_root)
+            if url:
+                sizes.append((url, width))
+    return sizes
+
+
+def _cached_url_helper(cache_key, factory, ttl=3600, negative_ttl=60):
+    """在应用上下文里缓存「按 URL 算一次」的小结果。
+
+    负结果（没有 srcset / 没有 HDR 母版 / 不是全景）只缓存很短时间：
+    图片刚上传时优化任务是异步的，缓存一小时会让新图长时间拿不到属性。
+    """
+    if has_app_context() and hasattr(current_app, 'cache'):
+        cached = current_app.cache.get(cache_key)
+        if cached is not None:
+            return cached
+        value = factory()
+        current_app.cache.set(cache_key, value, timeout=ttl if value else negative_ttl)
+        return value
+    return factory()
+
+
+def get_optimized_srcset(original_url):
+    """为正文图片生成 srcset（带宽度描述），让浏览器按屏幕和像素密度挑合适尺寸。
+
+    没有两张以上可用尺寸时返回空串——单尺寸 srcset 没有意义，还会让浏览器
+    误判而下载更大的图。
+    """
+    def build():
+        try:
+            project_root = BASE_DIR
+            candidates = []
+            match = OPTIMIZED_URL_RE.search(original_url)
+            if match:
+                image_hash = match.group(1)
+                for size, width in OPTIMIZED_SRCSET_WIDTHS:
+                    url = f'/static/uploads/optimized/{image_hash}_{size}.webp'
+                    if (project_root / url.lstrip('/')).exists():
+                        candidates.append((url, width))
+            elif '/uploads/images/' in original_url:
+                full_path = project_root / original_url.split('?', 1)[0].lstrip('/')
+                with get_db_context() as conn:
+                    row = conn.execute(
+                        '''
+                        SELECT *
+                        FROM optimized_images
+                        WHERE original_path = ? AND status = 'completed'
+                        ''',
+                        (str(full_path),),
+                    ).fetchone()
+                candidates = _row_optimized_sizes(row, project_root)
+
+            if len(candidates) < 2:
+                return ''
+            return ', '.join(f'{url} {width}w' for url, width in candidates)
+        except Exception as exc:
+            logger.debug('Failed to build srcset for %s: %s', original_url, exc)
+            return ''
+
+    return _cached_url_helper(f'srcset_{original_url}', build)
+
+
+def get_hdr_source_url(original_url):
+    """找出原图对应的 HDR 母版，返回 ``(url, mime)``；没有则返回 None。"""
+    def build():
+        try:
+            if '/uploads/images/' not in original_url:
+                return None
+            path = BASE_DIR / original_url.split('?', 1)[0].lstrip('/')
+            master = hdr_master_path_for(path)
+            if master is None:
+                return None
+            mime = hdr_mime_type(master.suffix)
+            if not mime:
+                return None
+            return (f'/static/uploads/images/{master.name}', mime)
+        except Exception as exc:
+            logger.debug('Failed to resolve HDR master for %s: %s', original_url, exc)
+            return None
+
+    return _cached_url_helper(f'hdr_{original_url}', build)
+
+
+def get_image_dimensions(image_url):
+    """读取本地图片的像素尺寸（缓存），失败返回 None。"""
+    def build():
+        try:
+            if not image_url.startswith('/static/'):
+                return None
+            path = BASE_DIR / image_url.split('?', 1)[0].lstrip('/')
+            if not path.exists():
+                return None
+            from PIL import Image
+            with Image.open(path) as img:
+                return (img.width, img.height)
+        except Exception:
+            return None
+
+    return _cached_url_helper(f'dims_{image_url}', build)
+
+
+def is_panorama_image(image_url):
+    """按宽高比判断是否全景图，决定是否加 Safari 的 ``controls`` 查看器。"""
+    dims = get_image_dimensions(image_url)
+    if not dims:
+        return False
+    width, height = dims
+    return width >= PANORAMA_MIN_WIDTH and height > 0 and \
+        (width / height) >= PANORAMA_MIN_RATIO
+
+
+def _upgrade_img_tag(tag):
+    """给单张正文图片补上 srcset / sizes / HDR 源 / 全景 controls。"""
+    src_match = IMG_SRC_ATTR_PATTERN.search(tag)
+    if not src_match:
+        return tag
+
+    src = src_match.group(1)
+    attrs = []
+    dims = get_image_dimensions(src)
+
+    srcset = get_optimized_srcset(src)
+    if srcset and ' srcset=' not in tag.lower():
+        attrs.append(f'srcset="{srcset}"')
+        # 不能用 sizes="auto"：图片在 CSS 里是 width:auto，没有确定宽度，
+        # Chrome 会先用占位尺寸 300px 解析 auto 并锁死，图片就缩成一半。
+        # 这里按 CSS 断点 + 原图宽度给出精确的 sizes，移动端也不会拉 1920px。
+        if dims:
+            sizes = f'min(680px, calc(100vw - 32px), {dims[0]}px)'
+        else:
+            sizes = '(min-width: 769px) 680px, calc(100vw - 32px)'
+        attrs.append(f'sizes="{sizes}"')
+
+    # 补上宽高属性，加载前就能占位，避免图片撑开导致布局跳动
+    if dims and ' width=' not in tag.lower():
+        attrs.append(f'width="{dims[0]}"')
+        attrs.append(f'height="{dims[1]}"')
+
+    if ' decoding=' not in tag.lower():
+        attrs.append('decoding="async"')
+
+    if is_panorama_image(src):
+        attrs.append('controls')
+
+    body = tag.rstrip()
+    if body.endswith('/>'):
+        new_tag = f'{body[:-2]}{"".join(" " + a for a in attrs)}>'
+    elif body.endswith('>'):
+        new_tag = f'{body[:-1]}{"".join(" " + a for a in attrs)}>'
+    else:
+        return tag
+
+    hdr = get_hdr_source_url(src)
+    if hdr:
+        hdr_url, hdr_mime = hdr
+        # 支持的浏览器（Safari 27）走 HDR 母版，其它浏览器继续用优化后的 WebP
+        new_tag = (
+            f'<picture class="post-media-picture">'
+            f'<source srcset="{hdr_url}" type="{hdr_mime}">'
+            f'{new_tag}</picture>'
+        )
+    return new_tag
+
+
 def rewrite_post_image_sources(content_html, size='medium'):
     """在服务端统一处理正文图片结构，避免模板和前端再做补救。"""
     html = str(content_html or '')
@@ -217,6 +404,8 @@ def rewrite_post_image_sources(content_html, size='medium'):
     html = IMG_TAG_SRC_REWRITE_PATTERN.sub(replace_src, html)
     html = IMG_LOADING_ATTR_PATTERN.sub(r'<img loading="lazy"\1>', html)
     html = MEDIA_PARAGRAPH_PATTERN.sub(r'<p class="post-media-block">\1</p>', html)
+    # 图片结构与响应式属性放在最后一步：先按 <img> 包段落，再升级成 <picture>
+    html = IMG_TAG_PATTERN.sub(lambda m: _upgrade_img_tag(m.group(0)), html)
     return html
 
 
