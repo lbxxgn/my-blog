@@ -842,6 +842,192 @@
         max-width: 100%;
     }
 
+    /* 详情页标题与操作按钮：标题独占一行，按钮排成等宽两列。
+       注意不能用全局 .btn 的 width:100% 直接放在 flex 行里，
+       那会把 4 个按钮挤成宽度各异的窄条。 */
+    .kb-article-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.6rem;
+    }
+
+    .kb-article-title {
+        font-size: 1.3rem;
+        line-height: 1.45;
+    }
+
+    /* 元信息行：来源标题很长时会把时间和「草稿」徽章挤成竖排，
+       这里让链接独占一行，其余项换行排布。 */
+    .kb-article-meta {
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem 0.75rem;
+    }
+
+    .kb-article-meta > a {
+        flex: 1 1 100%;
+        overflow-wrap: anywhere;
+    }
+
+    .kb-article-meta > time,
+    .kb-article-meta > span {
+        white-space: nowrap;
+    }
+
+    .kb-article-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+        width: 100%;
+        flex-shrink: 1;
+    }
+
+    .kb-article-actions > form {
+        margin: 0;
+        min-width: 0;
+    }
+
+    .kb-article-actions .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-width: 0;
+        min-height: 42px;
+        padding: 0.5rem 0.6rem;
+        font-size: 0.8125rem;
+        line-height: 1.2;
+        white-space: nowrap;
+        text-align: center;
+    }
+
+    /* 列表页 / 搜索页：全局 .btn 在该断点下是 width:100%，
+       直接把按钮丢进 flex 行会得到宽度各异的窄条，这里统一成等宽网格。 */
+    .kb-main-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.6rem;
+    }
+
+    .kb-main-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+        width: 100%;
+    }
+
+    .kb-main-actions .kb-search-inline {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+
+    .kb-search-inline input {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .kb-main-actions .btn,
+    .kb-cat-actions .btn,
+    .kb-batch-bar-tools .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-width: 0;
+        min-height: 42px;
+        padding: 0.5rem 0.75rem;
+        font-size: 0.875rem;
+        line-height: 1.2;
+        text-align: center;
+    }
+
+    /* 主操作按钮独占一行，奇数个按钮时最后那个也铺满，避免半空一行 */
+    .kb-main-actions .btn-primary,
+    .kb-main-actions .btn:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+
+    /* 批量操作栏：目录下拉占满剩余空间，按钮单独一行。
+       双类是为了压过文件末尾同名的 display:flex（源码顺序在后）。 */
+    .kb-batch-bar-tools.kb-batch-bar-tools {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 8px;
+        align-items: center;
+    }
+
+    .kb-batch-bar-tools > .btn {
+        grid-column: 1 / -1;
+    }
+
+    .kb-batch-bar-tools .u-select-sm {
+        width: 100%;
+        min-width: 0;
+    }
+
+    /* 搜索页三个控件 + 按钮：原来 select 不收缩，整行会横向溢出 */
+    .kb-search-bar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+    }
+
+    .kb-search-bar input {
+        grid-column: 1 / -1;
+    }
+
+    .kb-search-bar input,
+    .kb-search-bar .u-box-sm {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .kb-search-bar button {
+        grid-column: 1 / -1;
+        width: 100%;
+        min-height: 42px;
+        font-size: 0.875rem;
+    }
+
+    /* 分页：按钮不该被拉满整行，整体居中排成一行 */
+    .pagination-bar.pagination-bar {
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    .pagination-bar > span {
+        font-size: 0.8125rem;
+        color: var(--text-secondary);
+        text-align: center;
+    }
+
+    .pagination-bar .btn {
+        flex: 0 0 auto;
+        width: auto;
+        min-width: 96px;
+        min-height: 40px;
+        padding: 0.5rem 1rem;
+    }
+
+}
+
+/* 触屏设备（手机、平板）没有 hover：文档卡片的「编辑」原本只在 :hover
+   时 display:flex，等于永远点不到。改成常驻，并给足点按高度。
+   同时带上窄屏条件，桌面窗口缩窄时也保持一致。 */
+@media (hover: none), (max-width: 768px) {
+    .kb-doc-card-actions {
+        display: flex;
+        position: static;
+        justify-content: flex-end;
+        margin-top: 0.4rem;
+    }
+
+    .kb-doc-card-actions .kb-mini-btn {
+        min-height: 36px;
+        padding: 0 0.85rem;
+        font-size: 0.8125rem;
+    }
 }
 /* 侧栏树中的文档节点：与子目录使用同一套缩进和连接线，形成层级树 */
 .kb-tree-docs {
