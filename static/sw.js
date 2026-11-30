@@ -14,7 +14,7 @@
  * 修改离线页模板或缓存策略时，请递增下面的 VERSION，让旧缓存整体失效。
  */
 
-const VERSION = '2026-11-29-1';
+const VERSION = '2026-11-30-1';
 const STATIC_CACHE = `static-${VERSION}`;
 const PAGES_CACHE = `pages-${VERSION}`;
 const OFFLINE_URL = '/offline';

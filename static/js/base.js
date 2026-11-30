@@ -77,36 +77,16 @@
             });
         });
 
-        // Nav theme toggle (desktop)
+        // 主题切换（桌面导航 + 移动端个人中心）
+        // 状态与持久化统一由 theme-init.js 的 window.themeManager 负责，
+        // 点击按 亮色 → 暗色 → 跟随系统 循环。
         const themeToggleNav = document.getElementById('themeToggleNav');
         const mobileThemeToggle = document.getElementById('mobileThemeToggle');
 
-        function applyTheme(newTheme) {
-            if (newTheme === 'dark') {
-                document.body.classList.add('dark-theme');
-            } else {
-                document.body.classList.remove('dark-theme');
-            }
-            localStorage.setItem('theme', newTheme);
-            // 同步 iOS 状态栏 / 工具栏颜色，避免暗色主题配浅色状态栏
-            if (typeof window.syncThemeColor === 'function') {
-                window.syncThemeColor(newTheme === 'dark');
-            }
-            // 图标由 CSS 根据 body.dark-theme 切换，这里不再写 emoji
-            const icon = newTheme === 'dark' ? '日间' : '夜间';
-            const mobileIcon = document.getElementById('mobileThemeIcon');
-            const mobileText = document.getElementById('mobileThemeText');
-            if (mobileText) mobileText.textContent = newTheme === 'dark' ? '亮色模式' : '暗色模式';
-            // Sync dropdown toggle if visible
-            const innerIcon = document.querySelector('.theme-toggle-icon');
-            const innerText = document.querySelector('.theme-toggle-text');
-            if (innerIcon) innerIcon.textContent = icon;
-            if (innerText) innerText.textContent = newTheme === 'dark' ? '亮色' : '暗色';
-        }
-
         function toggleTheme() {
-            const isDark = document.body.classList.contains('dark-theme');
-            applyTheme(isDark ? 'light' : 'dark');
+            if (window.themeManager) {
+                window.themeManager.cycle();
+            }
         }
 
         if (themeToggleNav) {
@@ -115,11 +95,6 @@
         if (mobileThemeToggle) {
             mobileThemeToggle.addEventListener('click', toggleTheme);
         }
-        // Set initial icon from the actual applied theme (inline script may follow system preference)
-        const isDarkNow = document.body.classList.contains('dark-theme');
-        const mobileThemeIcon = document.getElementById('mobileThemeIcon');
-        const mobileThemeText = document.getElementById('mobileThemeText');
-        if (mobileThemeText) mobileThemeText.textContent = isDarkNow ? '亮色模式' : '暗色模式';
     });
 
 

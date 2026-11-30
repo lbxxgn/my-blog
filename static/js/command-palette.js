@@ -34,22 +34,16 @@
             { icon: '📖', title: '去回顾', desc: '每日回顾', run: function () { location.href = '/review'; } },
             { icon: '🔍', title: '搜索', desc: '打开搜索页', run: function () { location.href = '/search'; } },
             { icon: '🗂️', title: '知识库', desc: '浏览知识库', run: function () { location.href = '/knowledge'; } },
-            { icon: '🌙', title: '切换主题', desc: '亮色 / 暗色模式', run: toggleTheme }
+            { icon: '🌙', title: '切换主题', desc: '亮色 / 暗色 / 跟随系统', run: toggleTheme }
         ];
         return actions;
     }
 
-    // 与 base.js 的主题切换保持同一数据源（localStorage 'theme' + body.dark-theme）
+    // 与 base.js 共用 theme-init.js 的主题管理（localStorage 'theme' + body.dark-theme）
     function toggleTheme() {
-        var isDark = document.body.classList.contains('dark-theme');
-        var newTheme = isDark ? 'light' : 'dark';
-        if (newTheme === 'dark') {
-            document.body.classList.add('dark-theme');
-        } else {
-            document.body.classList.remove('dark-theme');
+        if (window.themeManager) {
+            window.themeManager.cycle();
         }
-        localStorage.setItem('theme', newTheme);
-        // 图标由 CSS 根据 body.dark-theme 切换
         close();
     }
 

@@ -3322,7 +3322,7 @@ nav h1 a:hover {
     }
 
 }
-/* 主题切换图标：由 body.dark-theme 决定显示月亮还是太阳 */
+/* 主题切换图标：由 body[data-theme-mode] 决定显示月亮 / 太阳 / 跟随系统 */
 .theme-toggle-nav-icon svg,
 #mobileThemeIcon svg {
     width: 18px;
@@ -3343,18 +3343,24 @@ nav h1 a:hover {
 
 /* 注意：隐藏规则必须写在尺寸规则之后，且选择器要盖过 #mobileThemeIcon svg */
 .theme-toggle-nav-icon .theme-icon-sun,
-#mobileThemeIcon .theme-icon-sun {
+#mobileThemeIcon .theme-icon-sun,
+.theme-toggle-nav-icon .theme-icon-auto,
+#mobileThemeIcon .theme-icon-auto {
     display: none;
 }
 
-body.dark-theme .theme-toggle-nav-icon .theme-icon-sun,
-body.dark-theme #mobileThemeIcon .theme-icon-sun {
+body[data-theme-mode="dark"] .theme-toggle-nav-icon .theme-icon-moon,
+body[data-theme-mode="dark"] #mobileThemeIcon .theme-icon-moon,
+body[data-theme-mode="auto"] .theme-toggle-nav-icon .theme-icon-moon,
+body[data-theme-mode="auto"] #mobileThemeIcon .theme-icon-moon {
+    display: none;
+}
+
+body[data-theme-mode="dark"] .theme-toggle-nav-icon .theme-icon-sun,
+body[data-theme-mode="dark"] #mobileThemeIcon .theme-icon-sun,
+body[data-theme-mode="auto"] .theme-toggle-nav-icon .theme-icon-auto,
+body[data-theme-mode="auto"] #mobileThemeIcon .theme-icon-auto {
     display: block;
-}
-
-body.dark-theme .theme-toggle-nav-icon .theme-icon-moon,
-body.dark-theme #mobileThemeIcon .theme-icon-moon {
-    display: none;
 }
 
 /* 发现页分类卡图标 */

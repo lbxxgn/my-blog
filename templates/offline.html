@@ -123,19 +123,42 @@
     </main>
     <script>
         (function () {
-            try {
-                var theme = localStorage.getItem('theme');
-                if (theme !== 'dark' && theme !== 'light') {
-                    theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            var THEME_COLORS = { light: '#edf3f8', dark: '#0b1220' };
+            var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+            // 与 theme-init.js 同一套三态偏好：light / dark / auto（缺省）
+            function preference() {
+                try {
+                    var theme = localStorage.getItem('theme');
+                    if (theme === 'light' || theme === 'dark' || theme === 'auto') return theme;
+                } catch (error) {
+                    // 隐私模式下拿不到 localStorage 时跟随系统
                 }
-                if (theme === 'dark') {
-                    document.documentElement.classList.add('dark');
-                    var meta = document.querySelector('meta[name="theme-color"]');
-                    if (meta) meta.setAttribute('content', '#0b1220');
-                }
-            } catch (error) {
-                // 隐私模式下拿不到 localStorage 时，保持浅色
+                return 'auto';
             }
+
+            function apply() {
+                var pref = preference();
+                var isDark = pref === 'auto' ? !!(media && media.matches) : pref === 'dark';
+                document.documentElement.classList.toggle('dark', isDark);
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) meta.setAttribute('content', isDark ? THEME_COLORS.dark : THEME_COLORS.light);
+            }
+
+            apply();
+
+            // 跟随系统时，系统配色变化后实时切换
+            if (media) {
+                var onChange = function () {
+                    if (preference() === 'auto') apply();
+                };
+                if (typeof media.addEventListener === 'function') {
+                    media.addEventListener('change', onChange);
+                } else if (typeof media.addListener === 'function') {
+                    media.addListener(onChange);
+                }
+            }
+
             document.getElementById('retryBtn').addEventListener('click', function () {
                 window.location.reload();
             });
