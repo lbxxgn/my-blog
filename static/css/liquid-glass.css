@@ -912,6 +912,24 @@ body.liquid-glass.dark-theme::before {
         --mobile-editor-toolbar-surface: rgba(19, 30, 47, 0.7);
     }
 
+    /* 写作面板本身就是玻璃容器，输入区不要再叠一层玻璃框和焦点光圈，
+       否则会在面板里浮出一个白色圆角盒子，和整体质感不搭。 */
+    .liquid-glass .mobile-editor-panel textarea {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .liquid-glass .mobile-editor-panel textarea:focus,
+    .liquid-glass .mobile-editor-panel textarea:focus-visible {
+        border-color: transparent;
+        box-shadow: none;
+        outline: none;
+    }
+
     .liquid-glass .selector-panel {
         right: 10px;
         bottom: calc(10px + env(safe-area-inset-bottom, 0px));

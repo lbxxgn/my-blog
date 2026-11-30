@@ -36,8 +36,9 @@ OPTIMIZED_URL_RE = re.compile(
 # 请求尺寸缺失时的回退顺序
 OPTIMIZED_SIZE_FALLBACK = ('large', 'feed', 'medium', 'thumbnail')
 
-# `sizes="auto"` 需要 srcset 的宽度描述；这里用各尺寸的生成上限宽度
-OPTIMIZED_SRCSET_WIDTHS = (('medium', 600), ('large', 1200), ('feed', 1920))
+# 优化图档位（小 -> 大）。srcset 的宽度描述取文件真实宽度，
+# 不能直接用各档位的名义上限（竖图按高度缩放后实际宽度会小很多）。
+OPTIMIZED_SRCSET_SIZES = ('medium', 'large', 'feed')
 
 # 宽高比达到这个值就当成全景图，交给 Safari 的 <img controls> 查看器
 PANORAMA_MIN_RATIO = 2.2
@@ -216,8 +217,30 @@ def extract_post_excerpt(content, limit=160):
     return normalized[:limit]
 
 
+def _srcset_candidate(url):
+    """返回 (url, 真实像素宽度)；读不到尺寸时返回 None。
+
+    宽度描述必须写图片文件的真实宽度，不能写各档位的名义上限：
+    竖图缩略后 medium 往往只有 185px 宽，若仍标成 ``600w``，浏览器会把
+    它当成 3.2x 的高清图，按 ``sizes`` 反推出极小的显示宽度（整张图缩成
+    一小块）。
+    """
+    dims = get_image_dimensions(url)
+    if not dims or not dims[0]:
+        return None
+    return (url, dims[0])
+
+
+def _dedupe_srcset_candidates(candidates):
+    """按真实宽度去重并升序排列，避免同一宽度重复出现。"""
+    by_width = {}
+    for url, width in candidates:
+        by_width.setdefault(width, url)
+    return [(by_width[width], width) for width in sorted(by_width)]
+
+
 def _row_optimized_sizes(row, project_root):
-    """把一次查询结果转成 [(url, 宽度)]，顺序 medium -> large -> feed。"""
+    """把一次查询结果转成 [(url, 真实宽度)]，顺序 medium -> large -> feed。"""
     sizes = []
     if row is None:
         return sizes
@@ -225,13 +248,15 @@ def _row_optimized_sizes(row, project_root):
         keys = row.keys()
     except AttributeError:
         return sizes
-    for size, width in OPTIMIZED_SRCSET_WIDTHS:
+    for size in OPTIMIZED_SRCSET_SIZES:
         col = f'{size}_path'
         if col in keys:
             url = _optimized_abs_to_url(row[col], project_root)
             if url:
-                sizes.append((url, width))
-    return sizes
+                candidate = _srcset_candidate(url)
+                if candidate:
+                    sizes.append(candidate)
+    return _dedupe_srcset_candidates(sizes)
 
 
 def _cached_url_helper(cache_key, factory, ttl=3600, negative_ttl=60):
@@ -263,10 +288,12 @@ def get_optimized_srcset(original_url):
             match = OPTIMIZED_URL_RE.search(original_url)
             if match:
                 image_hash = match.group(1)
-                for size, width in OPTIMIZED_SRCSET_WIDTHS:
+                for size in OPTIMIZED_SRCSET_SIZES:
                     url = f'/static/uploads/optimized/{image_hash}_{size}.webp'
                     if (project_root / url.lstrip('/')).exists():
-                        candidates.append((url, width))
+                        candidate = _srcset_candidate(url)
+                        if candidate:
+                            candidates.append(candidate)
             elif '/uploads/images/' in original_url:
                 full_path = project_root / original_url.split('?', 1)[0].lstrip('/')
                 with get_db_context() as conn:
@@ -280,6 +307,7 @@ def get_optimized_srcset(original_url):
                     ).fetchone()
                 candidates = _row_optimized_sizes(row, project_root)
 
+            candidates = _dedupe_srcset_candidates(candidates)
             if len(candidates) < 2:
                 return ''
             return ', '.join(f'{url} {width}w' for url, width in candidates)
@@ -354,9 +382,12 @@ def _upgrade_img_tag(tag):
         attrs.append(f'srcset="{srcset}"')
         # 不能用 sizes="auto"：图片在 CSS 里是 width:auto，没有确定宽度，
         # Chrome 会先用占位尺寸 300px 解析 auto 并锁死，图片就缩成一半。
-        # 这里按 CSS 断点 + 原图宽度给出精确的 sizes，移动端也不会拉 1920px。
-        if dims:
-            sizes = f'min(680px, calc(100vw - 32px), {dims[0]}px)'
+        # 这里按 CSS 断点 + srcset 里最大的真实宽度给出精确的 sizes，
+        # 避免小图被拉伸，也避免竖图按 medium 档的宽度把显示尺寸压小。
+        widths = [int(m.group(1)) for m in re.finditer(r'\s(\d+)w\b', srcset)]
+        cap_width = max(widths) if widths else (dims[0] if dims else None)
+        if cap_width:
+            sizes = f'min(680px, calc(100vw - 32px), {cap_width}px)'
         else:
             sizes = '(min-width: 769px) 680px, calc(100vw - 32px)'
         attrs.append(f'sizes="{sizes}"')

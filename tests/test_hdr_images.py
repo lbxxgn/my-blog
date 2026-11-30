@@ -107,10 +107,27 @@ class TestPostImageMarkup:
             '<p><img src="/static/uploads/images/aaa111.jpg" alt="demo"></p>')
 
         assert 'srcset="/static/uploads/optimized/aaa111_medium.webp 600w' in html
-        assert 'sizes="min(680px, calc(100vw - 32px), 600px)"' in html
+        assert 'sizes="min(680px, calc(100vw - 32px), 1200px)"' in html
         assert 'width="600"' in html and 'height="400"' in html
         assert 'decoding="async"' in html
         assert 'class="post-media-block"' in html
+
+    def test_tall_image_uses_real_widths_for_srcset(self, tmp_path, monkeypatch):
+        """竖图缩略后实际宽度远小于档位名义宽度，srcset 必须写真实宽度。"""
+        monkeypatch.setattr(blog_routes, 'BASE_DIR', tmp_path)
+        optimized_dir = tmp_path / 'static' / 'uploads' / 'optimized'
+        optimized_dir.mkdir(parents=True)
+        image_hash = 'abc123de'
+        for size, dims in {'medium': (185, 400), 'large': (370, 800), 'feed': (591, 1280)}.items():
+            Image.new('RGB', dims, (200, 220, 240)).save(
+                optimized_dir / f'{image_hash}_{size}.webp', 'WEBP')
+
+        html = blog_routes._upgrade_img_tag(
+            f'<img src="/static/uploads/optimized/{image_hash}_medium.webp" alt="">')
+
+        assert ' 185w' in html and ' 370w' in html and ' 591w' in html
+        assert ' 600w' not in html and ' 1200w' not in html
+        assert 'sizes="min(680px, calc(100vw - 32px), 591px)"' in html
 
     def test_hdr_source_wrapped_in_picture(self, monkeypatch):
         monkeypatch.setattr(blog_routes, 'get_optimized_image_url',
