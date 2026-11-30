@@ -68,6 +68,7 @@ def _claim_next():
             return None
         task = dict(row)
         task['attempts'] += 1
+        task['status'] = 'running'
         return task
 
 

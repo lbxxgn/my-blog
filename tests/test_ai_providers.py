@@ -1,0 +1,496 @@
+"""AI Provider 基类与 TagGenerator 工厂测试。
+
+用假客户端替代真实 HTTP 调用，覆盖提示词构造、标签解析、成本估算、
+推荐过滤，以及工厂/包装函数的启用开关与错误传播。
+"""
+
+from types import SimpleNamespace
+
+import pytest
+
+from backend.ai_services.base import BaseLLMProvider
+from backend.ai_services.dashscope_provider import DashscopeProvider
+from backend.ai_services.openai_compatible import OpenAICompatibleProvider
+from backend.ai_services.tag_generator import TagGenerator
+
+
+class DummyProvider(BaseLLMProvider):
+    """只用于测试基类共同逻辑的最小实现。"""
+
+    def generate_tags(self, *args, **kwargs):
+        return {}
+
+    def test_connection(self):
+        return True
+
+    def generate_summary(self, *args, **kwargs):
+        return {}
+
+    def recommend_related_posts(self, *args, **kwargs):
+        return {}
+
+    def continue_writing(self, *args, **kwargs):
+        return {}
+
+
+def _usage(prompt=1000, completion=500):
+    return SimpleNamespace(
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=prompt + completion,
+    )
+
+
+class FakeCompletions:
+    def __init__(self, text='结果', usage=None, error=None):
+        self.text = text
+        self.usage = usage or _usage()
+        self.error = error
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=self.text))],
+            usage=self.usage,
+        )
+
+
+def _provider(text='结果', usage=None, error=None, **kwargs):
+    provider = DashscopeProvider('sk-test-key', **kwargs)
+    completions = FakeCompletions(text=text, usage=usage, error=error)
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    return provider, completions
+
+
+class TestBasePrompt:
+
+    def test_prompt_contains_title_and_truncated_content(self):
+        provider = DummyProvider('key', 'model')
+
+        prompt = provider._build_prompt('标题', 'x' * 600, max_tags=5)
+
+        assert '标题' in prompt
+        assert '生成5个最相关的标签' in prompt
+        assert 'x' * 500 in prompt
+        assert 'x' * 501 not in prompt
+
+    def test_existing_tags_are_mentioned(self):
+        provider = DummyProvider('key', 'model')
+
+        prompt = provider._build_prompt('标题', 'content', ['python', 'flask'])
+
+        assert '当前标签：python, flask' in prompt
+
+    def test_no_existing_tags_section_by_default(self):
+        provider = DummyProvider('key', 'model')
+
+        assert '当前标签' not in provider._build_prompt('标题', 'content')
+
+
+class TestTagParsing:
+
+    def setup_method(self):
+        self.provider = DummyProvider('key', 'model')
+
+    def test_direct_json_object(self):
+        assert self.provider._parse_tags_from_response('{"tags": ["a", "b"]}') == ['a', 'b']
+
+    def test_json_embedded_in_text(self):
+        text = '结果是：{"tags": ["Python", "Flask"]} 希望有帮助'
+
+        assert self.provider._parse_tags_from_response(text) == ['Python', 'Flask']
+
+    def test_json_list(self):
+        assert self.provider._parse_tags_from_response('["alpha", "beta"]') == ['alpha', 'beta']
+
+    def test_plain_quoted_words_fallback(self):
+        assert self.provider._parse_tags_from_response('推荐："数据库" "索引" "优化"') == ['数据库', '索引', '优化']
+
+    @pytest.mark.parametrize('text', ['', 'no tags here', '{}'])
+    def test_unparseable_response_returns_uncategorized(self, text):
+        assert self.provider._parse_tags_from_response(text) == ['未分类']
+
+    def test_dict_without_tags_key_falls_through(self):
+        assert self.provider._parse_tags_from_response('{"foo": ["a"]}') == ['a']
+
+
+class TestOpenAICompatibleGeneration:
+
+    def test_generate_tags_returns_tags_cost_and_raw(self):
+        provider, completions = _provider('{"tags": ["python", "flask"]}')
+
+        result = provider.generate_tags('标题', '正文', max_tags=2)
+
+        assert result['tags'] == ['python', 'flask']
+        assert result['raw_response'] == '{"tags": ["python", "flask"]}'
+        assert result['tokens_used'] == 1500
+        assert result['input_tokens'] == 1000
+        assert result['output_tokens'] == 500
+        assert result['model'] == 'qwen-turbo'
+        assert result['currency'] == 'CNY'
+        assert result['cost'] == pytest.approx(0.0003 + 0.0003)
+        call = completions.calls[0]
+        assert call['model'] == 'qwen-turbo'
+        assert call['max_tokens'] == 100
+        assert call['messages'][0]['role'] == 'system'
+
+    def test_generate_tags_propagates_api_error(self):
+        provider, _ = _provider(error=RuntimeError('quota exceeded'))
+
+        with pytest.raises(RuntimeError, match='quota exceeded'):
+            provider.generate_tags('标题', '正文')
+
+    def test_generate_text_uses_default_system_prompt(self):
+        provider, completions = _provider('一段文字')
+
+        result = provider.generate_text('写点什么')
+
+        assert result['text'] == '一段文字'
+        assert '乐于助人' in completions.calls[0]['messages'][0]['content']
+
+    def test_generate_summary_returns_summary(self):
+        provider, _ = _provider('这是摘要')
+
+        result = provider.generate_summary('标题', '内容')
+
+        assert result['summary'] == '这是摘要'
+        assert result['tokens_used'] == 1500
+
+    def test_continue_writing_uses_tail_of_content(self):
+        provider, completions = _provider('续写内容')
+        content = '开头标记' + 'm' * 1200 + '结尾标记'
+
+        result = provider.continue_writing('标题', content)
+
+        prompt = completions.calls[0]['messages'][1]['content']
+        assert result['continuation'] == '续写内容'
+        assert '结尾标记' in prompt
+        assert '开头标记' not in prompt
+
+    def test_recommend_related_posts_returns_valid_candidates(self):
+        provider, _ = _provider('{"recommendations": [2, 3, 99]}')
+        posts = [
+            {'id': 1, 'title': 'Current'},
+            {'id': 2, 'title': 'Second'},
+            {'id': 3, 'title': 'Third'},
+        ]
+
+        result = provider.recommend_related_posts(1, '标题', '内容', posts)
+
+        assert [item['id'] for item in result['recommendations']] == [2, 3]
+        assert result['recommendations'][0]['url'] == '/post/2'
+        assert result['recommendations'][0]['title'] == 'Second'
+
+    def test_recommendation_parses_plain_numbers(self):
+        provider, _ = _provider('我推荐 2 和 3')
+
+        result = provider.recommend_related_posts(
+            1, '标题', '内容', [{'id': 2, 'title': 'Second'}, {'id': 3, 'title': 'Third'}]
+        )
+
+        assert [item['id'] for item in result['recommendations']] == [2, 3]
+
+    def test_recommendations_are_limited(self):
+        provider, _ = _provider('{"recommendations": [2, 3, 4]}')
+        posts = [{'id': i, 'title': f'P{i}'} for i in (1, 2, 3, 4)]
+
+        result = provider.recommend_related_posts(1, '标题', '内容', posts, max_recommendations=2)
+
+        assert [item['id'] for item in result['recommendations']] == [2, 3]
+
+    def test_no_candidates_skips_api_call(self):
+        provider, completions = _provider('{"recommendations": []}')
+
+        result = provider.recommend_related_posts(1, '标题', '内容', [{'id': 1, 'title': 'Only'}])
+
+        assert result == {'recommendations': [], 'tokens_used': 0, 'model': 'qwen-turbo'}
+        assert completions.calls == []
+
+    def test_test_connection_success_and_failure(self):
+        ok_provider, _ = _provider('pong')
+        broken_provider, _ = _provider(error=RuntimeError('bad key'))
+
+        assert ok_provider.test_connection() is True
+        assert broken_provider.test_connection() is False
+
+    def test_cost_uses_explicit_pricing_override(self):
+        provider, _ = _provider('你好', usage=_usage(2000, 1000),
+                                pricing={'input': 1, 'output': 2}, currency='USD')
+
+        assert provider._calculate_cost(2000, 1000) == pytest.approx(4.0)
+        assert provider._usage_dict(_usage(), 4.0)['currency'] == 'USD'
+
+    def test_unknown_model_falls_back_to_default_pricing(self):
+        provider, _ = _provider('你好', model='custom-model')
+
+        assert provider._calculate_cost(1000, 1000) == pytest.approx(0.0009)
+
+
+class TestClientInitialization:
+
+    def test_empty_api_key_is_rejected(self):
+        with pytest.raises(ValueError, match='密钥不能为空'):
+            DashscopeProvider('')
+
+    def test_bad_prefix_and_model_only_warn(self, caplog):
+        provider = DashscopeProvider('bad-prefix', model='unknown-model')
+
+        assert provider.client is not None
+        assert "doesn't start with 'sk-'" in caplog.text
+        assert 'may not be valid' in caplog.text
+
+    def test_allow_any_model_suppresses_model_warning(self, caplog):
+        DashscopeProvider('sk-x', model='anything', allow_any_model=True)
+
+        assert 'may not be valid' not in caplog.text
+
+    def test_base_url_override_strips_trailing_slash(self):
+        provider = DashscopeProvider('sk-x', base_url='https://example.com/v1/')
+
+        assert provider.BASE_URL == 'https://example.com/v1'
+
+
+class TestTagGeneratorFactory:
+
+    def test_catalog_provider_drives_class_and_model(self, monkeypatch):
+        catalog = {
+            'driver': 'openai_compatible',
+            'default_model': 'moonshot-v1-8k',
+            'base_url': 'https://api.moonshot.cn/v1',
+            'currency': 'CNY',
+            'currency_symbol': '¥',
+            'model_details': [
+                {'model_id': 'moonshot-v1-8k', 'input_price': 0.01, 'output_price': 0.02},
+            ],
+        }
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: catalog))
+
+        provider = TagGenerator.create_provider('moonshot', 'sk-test')
+
+        assert isinstance(provider, OpenAICompatibleProvider)
+        assert provider.model == 'moonshot-v1-8k'
+        assert provider.BASE_URL == 'https://api.moonshot.cn/v1'
+        assert provider.COST_PER_1K_TOKENS['moonshot-v1-8k'] == {'input': 0.01, 'output': 0.02}
+
+    def test_catalog_provider_without_model_raises(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(
+            lambda cls, name: {'driver': 'openai_compatible', 'default_model': None}
+        ))
+
+        with pytest.raises(ValueError, match='未配置可用模型'):
+            TagGenerator.create_provider('mystery', 'sk-test')
+
+    def test_catalog_requires_base_url_uses_argument(self, monkeypatch):
+        from backend.ai_services import url_guard
+        monkeypatch.setattr(
+            url_guard.socket, 'getaddrinfo',
+            lambda *a, **k: [(2, 1, 6, '', ('93.184.216.34', 443))],
+        )
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: {
+            'driver': 'openai_compatible',
+            'default_model': 'gpt-4o-mini',
+            'requires_base_url': True,
+        }))
+
+        provider = TagGenerator.create_provider(
+            'custom', 'sk-test', model='gpt-4o-mini', base_url='https://proxy.example.com/v1'
+        )
+
+        assert provider.BASE_URL == 'https://proxy.example.com/v1'
+
+    def test_unsupported_driver_raises(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(
+            lambda cls, name: {'driver': 'not-a-driver', 'default_model': 'x'}
+        ))
+
+        with pytest.raises(ValueError, match='Unsupported provider driver'):
+            TagGenerator.create_provider('weird', 'sk-test')
+
+    def test_fallback_without_catalog_rejects_unknown_provider(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: None))
+
+        with pytest.raises(ValueError, match='Unsupported provider'):
+            TagGenerator.create_provider('nope', 'sk-test')
+
+    def test_fallback_builds_builtin_provider(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: None))
+
+        provider = TagGenerator.create_provider('dashscope', 'sk-test')
+
+        assert isinstance(provider, DashscopeProvider)
+        assert provider.model == DashscopeProvider.DEFAULT_MODEL
+
+
+class FakeProvider:
+    def __init__(self, result=None, error=None, connection=True):
+        self.result = result if result is not None else {}
+        self.error = error
+        self.connection = connection
+        self.calls = []
+
+    def _record(self, name, **kwargs):
+        self.calls.append((name, kwargs))
+        if self.error:
+            raise self.error
+        return self.result
+
+    def generate_tags(self, **kwargs):
+        return self._record('generate_tags', **kwargs)
+
+    def generate_summary(self, **kwargs):
+        return self._record('generate_summary', **kwargs)
+
+    def recommend_related_posts(self, **kwargs):
+        return self._record('recommend_related_posts', **kwargs)
+
+    def continue_writing(self, **kwargs):
+        return self._record('continue_writing', **kwargs)
+
+    def test_connection(self):
+        return self.connection
+
+
+ENABLED_CONFIG = {
+    'ai_tag_generation_enabled': True,
+    'ai_provider': 'dashscope',
+    'ai_api_key': 'sk-test',
+    'ai_model': 'qwen-turbo',
+}
+
+
+class TestTagGeneratorWrappers:
+
+    def test_disabled_returns_none_for_all_wrappers(self):
+        disabled = {'ai_tag_generation_enabled': False}
+
+        assert TagGenerator.generate_for_post('t', 'c', disabled) is None
+        assert TagGenerator.generate_summary('t', 'c', disabled) is None
+        assert TagGenerator.recommend_related_posts(1, 't', 'c', [], disabled) is None
+        assert TagGenerator.continue_writing('t', 'c', disabled) is None
+
+    @pytest.mark.parametrize('wrapper', [
+        lambda cfg: TagGenerator.generate_for_post('t', 'c', cfg),
+        lambda cfg: TagGenerator.generate_summary('t', 'c', cfg),
+        lambda cfg: TagGenerator.recommend_related_posts(1, 't', 'c', [], cfg),
+        lambda cfg: TagGenerator.continue_writing('t', 'c', cfg),
+    ])
+    def test_missing_api_key_raises(self, wrapper):
+        with pytest.raises(ValueError, match='API密钥未配置'):
+            wrapper({'ai_tag_generation_enabled': True})
+
+    def test_generate_for_post_delegates(self, monkeypatch):
+        fake = FakeProvider({'tags': ['a'], 'tokens_used': 1})
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(lambda cls, *a, **k: fake))
+
+        result = TagGenerator.generate_for_post('标题', '正文', ENABLED_CONFIG,
+                                                existing_tags=['old'], max_tags=2)
+
+        assert result['tags'] == ['a']
+        name, kwargs = fake.calls[0]
+        assert name == 'generate_tags'
+        assert kwargs == {
+            'title': '标题', 'content': '正文', 'existing_tags': ['old'], 'max_tags': 2,
+        }
+
+    def test_generate_summary_delegates(self, monkeypatch):
+        fake = FakeProvider({'summary': 's'})
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(lambda cls, *a, **k: fake))
+
+        assert TagGenerator.generate_summary('t', 'c', ENABLED_CONFIG, max_length=50) == {'summary': 's'}
+        assert fake.calls[0][1] == {'title': 't', 'content': 'c', 'max_length': 50}
+
+    def test_recommend_related_posts_delegates(self, monkeypatch):
+        fake = FakeProvider({'recommendations': []})
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(lambda cls, *a, **k: fake))
+
+        TagGenerator.recommend_related_posts(1, 't', 'c', [{'id': 2, 'title': 'x'}],
+                                             ENABLED_CONFIG, max_recommendations=1)
+
+        assert fake.calls[0][1]['current_post_id'] == 1
+        assert fake.calls[0][1]['max_recommendations'] == 1
+
+    def test_continue_writing_delegates(self, monkeypatch):
+        fake = FakeProvider({'continuation': 'more'})
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(lambda cls, *a, **k: fake))
+
+        assert TagGenerator.continue_writing('t', 'c', ENABLED_CONFIG,
+                                             continuation_length=100) == {'continuation': 'more'}
+        assert fake.calls[0][1]['continuation_length'] == 100
+
+    def test_provider_error_propagates(self, monkeypatch):
+        fake = FakeProvider(error=RuntimeError('upstream down'))
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(lambda cls, *a, **k: fake))
+
+        with pytest.raises(RuntimeError, match='upstream down'):
+            TagGenerator.generate_for_post('t', 'c', ENABLED_CONFIG)
+
+
+class TestTagGeneratorUserConfig:
+
+    def test_disabled_config_is_ok(self):
+        assert TagGenerator.test_user_config({'ai_tag_generation_enabled': False}) == {
+            'success': True, 'message': 'AI功能已禁用',
+        }
+
+    def test_missing_key_reports_failure(self):
+        result = TagGenerator.test_user_config({'ai_tag_generation_enabled': True})
+
+        assert result['success'] is False
+        assert '未配置API密钥' in result['message']
+
+    def test_connection_success(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(
+            lambda cls, *a, **k: FakeProvider(connection=True)
+        ))
+
+        result = TagGenerator.test_user_config(ENABLED_CONFIG)
+
+        assert result['success'] is True
+        assert '连接成功' in result['message']
+
+    def test_connection_failure(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(
+            lambda cls, *a, **k: FakeProvider(connection=False)
+        ))
+
+        result = TagGenerator.test_user_config(ENABLED_CONFIG)
+
+        assert result['success'] is False
+        assert '连接测试失败' in result['message']
+
+    def test_provider_creation_error_is_reported(self, monkeypatch):
+        def _boom(*args, **kwargs):
+            raise ValueError('bad config')
+
+        monkeypatch.setattr(TagGenerator, 'create_provider', classmethod(_boom))
+
+        result = TagGenerator.test_user_config(ENABLED_CONFIG)
+
+        assert result['success'] is False
+        assert 'bad config' in result['message']
+
+
+class TestSupportedProviders:
+
+    def test_uses_catalog_when_available(self, monkeypatch):
+        monkeypatch.setattr(
+            'backend.models.ai_catalog.get_catalog',
+            lambda include_disabled=False: [{'slug': 'from-db'}],
+        )
+
+        assert TagGenerator.get_supported_providers() == [{'slug': 'from-db'}]
+
+    def test_falls_back_to_default_catalog(self, monkeypatch):
+        def _boom(include_disabled=False):
+            raise RuntimeError('db unavailable')
+
+        monkeypatch.setattr('backend.models.ai_catalog.get_catalog', _boom)
+
+        providers = TagGenerator.get_supported_providers()
+
+        assert providers
+        assert all('default_model' in provider for provider in providers)
+        assert all('currency_symbol' in provider for provider in providers)

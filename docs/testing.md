@@ -8,25 +8,51 @@
 |------|------|
 | `conftest.py` | pytest 配置、临时数据库与共享 fixtures |
 | `schema_snapshot_utils.py` | schema 快照导出工具 |
+| `test_admin_backup_routes.py` | 备份页/恢复端点分支 |
+| `test_admin_batch_routes.py` | 批量操作校验与异常分支 |
 | `test_admin_features.py` | 管理后台功能 |
+| `test_admin_import_export.py` | 导入压缩包路径安全 |
+| `test_admin_import_export_routes.py` | 导入导出端点（JSON/ZIP/图片） |
+| `test_admin_media.py` | 媒体库与图片上传接口 |
+| `test_admin_taxonomy.py` | 分类与标签管理 |
 | `test_ai_catalog.py` | AI 提供商与模型目录 |
+| `test_ai_config_routes.py` | AI 配置页/连通性测试/重建向量 |
+| `test_ai_generation_routes.py` | AI 生成端点（标签/摘要/标题/续写） |
 | `test_ai_mentor_restructure.py` | AI 导师重构 |
 | `test_ai_merger.py` | AI 卡片合并 |
+| `test_ai_organize_routes.py` | AI 内容整理/重构 |
+| `test_ai_providers.py` | AI 客户端、成本与提示词 |
 | `test_ai_title_generation.py` | AI 标题生成（持久化任务队列） |
+| `test_api_misc_routes.py` | 分享二维码、原图查找、搜索兜底 |
 | `test_app_factory.py` | create_app 工厂与配置隔离 |
 | `test_asset_versioning.py` | 模板静态资源版本化检查 |
+| `test_auth_decorators.py` | 权限装饰器（登录/角色/归属） |
 | `test_backup.py` | 备份与恢复 |
+| `test_backup_service_edge.py` | 备份服务结构校验/调度/回滚 |
+| `test_blog_feed_routes.py` | 首页/归档/分类/标签分页 |
+| `test_blog_post_detail_routes.py` | 详情页权限、评论与沉淀 |
+| `test_bootstrap.py` | 应用启动与初始化顺序 |
+| `test_bootstrap_admin_cli.py` | 管理员密码策略与 CLI |
+| `test_bootstrap_assets.py` | 静态缓存头、Vite manifest、启动恢复 |
 | `test_db_check.py` | 数据库完整性检查 |
 | `test_drafts.py` | 草稿同步 |
+| `test_drafts_routes_edge.py` | 草稿 API 失败分支 |
 | `test_editor_content_formats.py` | 编辑器内容格式 |
 | `test_embeddings.py` | Embedding / 语义搜索 |
+| `test_embeddings_client.py` | Embedding 配置与客户端 |
+| `test_hdr_images.py` | HDR 图片检测 |
 | `test_image_cleanup_tool.py` | 图片清理工具 |
+| `test_image_cleanup_utils.py` | 图片 URL 检查与清理工具函数 |
 | `test_image_edge_cases.py` | 图片边界情况 |
+| `test_image_optimization_task.py` | 图片优化后台任务（成功/失败/异常） |
+| `test_image_path_lookup.py` | 原图 → 优化图 URL 查找 |
 | `test_image_processing.py` | 图片处理与优化 |
 | `test_import_blog.py` | 博客导入 |
 | `test_import_posts.py` | 文章导入 |
 | `test_kb_editor_api.py` | 知识库编辑器后端 API（图片上传、自动保存、目录排序） |
 | `test_knowledge_base.py` | 知识库 |
+| `test_knowledge_base_cards.py` | 孵化箱卡片与 AI 合并 |
+| `test_knowledge_routes.py` | 知识库空间与文档管理 |
 | `test_logging_setup.py` | 日志文件与测试隔离 |
 | `test_markdown_renderer.py` | Markdown 渲染与 HTML 清洗 |
 | `test_migrate_content_format.py` | 迁移 011（内容格式纠偏） |
@@ -38,15 +64,20 @@
 | `test_p1_features.py` | P1 功能（定时发布/软删除/修订等） |
 | `test_pwa.py` | PWA / Service Worker / iOS 图标 / 卡片 API |
 | `test_review.py` | 回顾页 / 每周回顾 |
+| `test_rollback_migrations.py` | 迁移回滚与状态命令 |
 | `test_routes.py` | 路由行为 |
 | `test_routes_edge_cases.py` | 路由边界情况 |
 | `test_schema_snapshot.py` | schema 快照与迁移一致性 |
 | `test_search_api.py` | 搜索 API |
+| `test_secret_box.py` | 敏感配置加密（API Key） |
 | `test_security.py` | 安全（CSRF、XSS、速率限制、CSP、Cookie） |
 | `test_security_p0.py` | P0 安全修复回归 |
 | `test_site_icon.py` | 站点图标 |
-| `test_task_queue.py` | 持久化后台任务队列 |
+| `test_sqlite_schema.py` | SQLite schema 幂等变更助手 |
+| `test_task_queue.py` | 持久化后台任务队列（入队/领取/重试） |
+| `test_template_helpers.py` | 静态资源模板助手 |
 | `test_timezone_utils.py` | 时区工具 |
+| `test_url_guard.py` | AI Base URL 的 SSRF 防护 |
 | `e2e_kb_editor.py` | 知识库编辑器冒烟脚本（CDP + Chrome，手动运行） |
 | `e2e/conftest.py` | 临时数据库 + 独立 Flask 服务 + Headless Chrome fixtures |
 | `e2e/_server.py` | 独立测试服务启动辅助 |
@@ -59,7 +90,7 @@
 | `e2e/test_personal_features.py` | 回顾页、统一搜索、快速笔记与卡片 API |
 | `e2e/test_pwa_and_health.py` | 健康检查、manifest、Service Worker、404（共 26 个用例，默认跳过） |
 
-**当前测试总数**: 536 个单元/集成测试，外加 26 个浏览器 E2E 用例；`pytest --collect-only -q` 共收集 **562** 个用例。
+**当前测试总数**: 1270 个单元/集成测试，外加 26 个浏览器 E2E 用例；`pytest --collect-only -q` 共收集 **1296** 个用例。
 
 ### 已覆盖的功能模块
 
@@ -199,7 +230,7 @@ pytest tests/ --durations=10
 
 ## 📈 覆盖率目标
 
-- **总体覆盖率**: 目标 80%+
+- **总体覆盖率**: 当前约 86%，目标 80%+
 - **核心模块**: 目标 90%+
 - **新增功能**: 目标 85%+
 

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Queue
 
+from backend.config import UPLOAD_FOLDER
 from backend.image_processor import generate_image_sizes
 from backend.models import get_db_context
 
@@ -62,9 +63,9 @@ class ImageOptimizationQueue:
         try:
             self._update_status(image_path, 'processing')
 
-            uploads_dir = Path(__file__).parent.parent.parent / 'static' / 'uploads'
+            uploads_dir = Path(UPLOAD_FOLDER)
             output_dir = uploads_dir / 'optimized'
-            output_dir.mkdir(exist_ok=True)
+            output_dir.mkdir(parents=True, exist_ok=True)
 
             result = generate_image_sizes(image_path, str(output_dir))
 

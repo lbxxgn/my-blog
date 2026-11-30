@@ -101,7 +101,15 @@ def check_image_url(url: str, timeout: int = 5,
     """
     # 本地路径检查
     if url.startswith('/'):
-        file_path = Path(__file__).parent.parent.parent / 'static' / url.lstrip('/')
+        # 文章里既可能是 /static/uploads/...，也可能是历史写法 /uploads/...；
+        # 统一落到项目 static/ 目录，并忽略查询串。
+        relative = url.split('?', 1)[0].lstrip('/')
+        if relative.startswith('static/'):
+            relative = relative[len('static/'):]
+        static_root = (Path(__file__).parent.parent.parent / 'static').resolve()
+        file_path = (static_root / relative).resolve()
+        if file_path != static_root and static_root not in file_path.parents:
+            return False, '文件不存在'
         if file_path.exists():
             return True, None
         return False, '文件不存在'

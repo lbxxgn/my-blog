@@ -30,7 +30,7 @@ def category_list():
 @role_required('admin', 'editor')
 def new_category():
     """创建新分类"""
-    name = request.form.get('name')
+    name = (request.form.get('name') or '').strip()
     if not name:
         flash('分类名称不能为空', 'error')
         return redirect(url_for('admin.category_list'))
@@ -91,7 +91,7 @@ def tag_list():
 @role_required('admin', 'editor')
 def new_tag():
     """创建新标签"""
-    name = request.form.get('name')
+    name = (request.form.get('name') or '').strip()
     if not name:
         flash('标签名称不能为空', 'error')
         return redirect(url_for('admin.tag_list'))

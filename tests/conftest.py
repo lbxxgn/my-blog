@@ -39,6 +39,42 @@ def isolate_log_files(tmp_path, monkeypatch):
                 monkeypatch.setattr(module, attr, value)
 
 
+@pytest.fixture(autouse=True)
+def isolate_uploads(tmp_path, monkeypatch):
+    """把上传目录重定向到临时目录，避免测试写入项目 static/uploads。"""
+    import importlib
+
+    uploads = tmp_path / 'isolated_uploads'
+    (uploads / 'images').mkdir(parents=True)
+    (uploads / 'optimized').mkdir(parents=True)
+
+    for module_name in (
+        'backend.config',
+        'backend.utils.image_upload',
+        'backend.utils.site_icon',
+        'backend.routes.admin.media',
+        'backend.routes.admin.posts',
+        'backend.routes.knowledge',
+    ):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        if hasattr(module, 'UPLOAD_FOLDER'):
+            monkeypatch.setattr(module, 'UPLOAD_FOLDER', uploads)
+
+    # 后台优化线程会真实写盘；单测里改为同步/显式调用，避免异步污染与竞态
+    from backend.tasks import image_optimization_task
+    monkeypatch.setattr(image_optimization_task, 'UPLOAD_FOLDER', uploads)
+    monkeypatch.setattr(
+        image_optimization_task.ImageOptimizationQueue,
+        'enqueue',
+        lambda self, image_path: None,
+    )
+
+    yield uploads
+
+
 @pytest.fixture(scope='session')
 def schema_template(tmp_path_factory):
     """用 init_db + 迁移构建一次基准 schema，避免测试与生产 schema 双份维护。"""

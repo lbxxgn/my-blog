@@ -123,10 +123,13 @@ def update_kb_category(category_id, name=None, parent_id=None, slug=None, icon=N
     if not updates:
         return False
     params.append(category_id)
-    with get_db_context() as conn:
-        cursor = conn.cursor()
-        cursor.execute(f'UPDATE categories SET {", ".join(updates)} WHERE id = ?', params)
-        return cursor.rowcount > 0
+    try:
+        with get_db_context() as conn:
+            cursor = conn.cursor()
+            cursor.execute(f'UPDATE categories SET {", ".join(updates)} WHERE id = ?', params)
+            return cursor.rowcount > 0
+    except sqlite3.IntegrityError:
+        return False
 
 
 def move_kb_category(category_id, new_parent_id, sort_order=0):
