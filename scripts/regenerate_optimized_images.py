@@ -143,6 +143,8 @@ def main():
     processed = 0
     outdated = 0
     scanned = 0
+    skipped = 0
+    failed = 0
     for index, row in enumerate(rows, start=1):
         if args.limit and outdated >= args.limit:
             break
@@ -151,12 +153,14 @@ def main():
         print(f'[{index}/{len(rows)}] {row.get("original_path")}')
         if original is None:
             print('  跳过（原图不存在）')
+            skipped += 1
             continue
 
         try:
             expected = expected_dimensions(original)
         except Exception as exc:
             print(f'  跳过（原图无法读取）: {exc}')
+            skipped += 1
             continue
 
         needs_update = args.all or is_outdated(row, expected)
@@ -171,13 +175,21 @@ def main():
         if regenerate(row, original):
             processed += 1
             print(f'  已更新: {expected}')
+        else:
+            failed += 1
 
     print()
     print(f'检查 {scanned} 条，需要更新 {outdated} 条，实际更新 {processed} 条。')
+    if skipped:
+        print(f'跳过 {skipped} 条（原图缺失或无法读取）。')
+    if failed:
+        print(f'失败 {failed} 条（生成时报错，可加 --all 重试）。')
     if args.dry_run:
         print('（dry-run：未写入任何文件）')
     elif processed:
         print('完成。建议重启服务，让图片尺寸缓存失效。')
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

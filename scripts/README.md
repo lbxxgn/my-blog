@@ -69,6 +69,15 @@ SQLite 一致性备份（Online Backup + 完整性校验），避免直接 `cp` 
 ```
 执行后需要重启服务，让图片尺寸缓存失效。
 
+#### deploy_image_optimization.sh
+图片分档上线的完整流程：预检 → 备份数据库 → 扫描 → 分批重生成 → 重启服务 → 校验
+（服务名默认 `simple-blog`，可用 `SERVICE_NAME=` 覆盖）。
+```bash
+./scripts/deploy_image_optimization.sh --dry-run   # 只看有多少条待处理
+./scripts/deploy_image_optimization.sh             # 正式执行
+./scripts/deploy_image_optimization.sh --pull      # 先 git pull --ff-only 再执行
+```
+
 #### generate_manifest.py
 生成传统静态资源版本 manifest
 ```bash
