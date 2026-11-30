@@ -303,7 +303,8 @@ class TestImageSizes:
         from backend.image_processor import IMAGE_SIZES
 
         assert 'feed' in IMAGE_SIZES
-        assert IMAGE_SIZES['feed'] == (1920, 1280)
+        # 按宽度分档：feed 只规定目标宽度上限
+        assert IMAGE_SIZES['feed'][0] == 1920
 
     def test_all_required_sizes_exist(self):
         """测试所有必需的图片尺寸都存在"""
@@ -315,15 +316,42 @@ class TestImageSizes:
             assert isinstance(IMAGE_SIZES[size], tuple)
             assert len(IMAGE_SIZES[size]) == 2
 
-    def test_feed_size_dimensions(self):
-        """测试feed尺寸的宽高比"""
-        from backend.image_processor import IMAGE_SIZES
+    def test_portrait_image_scales_by_width(self):
+        """竖图按宽度分档，不再被高度外框压窄"""
+        from backend.image_processor import resize_to_size
 
-        width, height = IMAGE_SIZES['feed']
-        assert width == 1920
-        assert height == 1280
-        # 检查宽高比约为 3:2
-        assert abs(width / height - 1.5) < 0.1
+        img = Image.new('RGB', (1170, 2532))
+        scaled = resize_to_size(img, 720)
+        assert scaled.size == (720, 1558)
+
+        # 缩略图仍保留高度上限，只做小尺寸用途
+        thumbnail = resize_to_size(img, 300, 300)
+        assert thumbnail.size == (139, 300)
+
+    def test_small_image_is_not_upscaled(self):
+        """小图不会被放大到档位宽度"""
+        from backend.image_processor import resize_to_size
+
+        img = Image.new('RGB', (320, 200))
+        scaled = resize_to_size(img, 1920)
+        assert scaled.size == (320, 200)
+
+    def test_generate_image_sizes_keeps_portrait_width(self, tmp_path):
+        """生成优化图时，竖图 medium 宽度应达到目标宽度"""
+        from backend.image_processor import generate_image_sizes
+
+        source = tmp_path / '20260101_abcd1234.png'
+        Image.new('RGB', (1170, 2532), (200, 220, 240)).save(source, 'PNG')
+
+        result = generate_image_sizes(str(source), str(tmp_path / 'optimized'))
+
+        with Image.open(result['medium']) as medium:
+            assert medium.size == (720, 1558)
+        # 原图只有 1170 宽，大档/信息流档不应被放大
+        with Image.open(result['large']) as large_img:
+            assert large_img.width == 1170
+        with Image.open(result['feed']) as feed_img:
+            assert feed_img.width == 1170
 
 
 class TestPostCardImagePayload:

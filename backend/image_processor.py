@@ -18,13 +18,44 @@ IMAGE_QUALITY = 85  # JPEG/WEBP 质量
 MAX_WIDTH = 2560  # 最大宽度
 MAX_HEIGHT = 1440  # 最大高度
 
-# 图片尺寸定义
+# 图片尺寸定义：按宽度分档（像素）。只限制宽度，高度按原图比例缩放，
+# 避免竖图被固定的高度上限压得过窄（600x400 的外框会把 1170x2532 的
+# 手机截图缩成 185px 宽，高分屏上显示发虚）。thumbnail 额外保留高度上限，
+# 用于需要小方图的场景。
 IMAGE_SIZES = {
-    'thumbnail': (150, 150),
-    'medium': (600, 400),
-    'large': (1200, 800),
-    'feed': (1920, 1280)  # 信息流专用尺寸
+    'thumbnail': (300, 300),
+    'medium': (720, None),
+    'large': (1280, None),
+    'feed': (1920, None),
 }
+
+
+def resize_to_size(img: Image.Image, max_width: int,
+                   max_height: Optional[int] = None) -> Image.Image:
+    """按目标宽度等比例缩放图片，不放大，可选高度上限。
+
+    Args:
+        img: 原始图片（PIL Image）
+        max_width: 目标宽度上限
+        max_height: 目标高度上限；为 None 时不限制高度
+
+    Returns:
+        缩放后的新图片
+    """
+    if img.width <= 0 or img.height <= 0:
+        return img.copy()
+
+    width = min(int(max_width), img.width) if max_width else img.width
+    height = max(1, round(img.height * width / img.width))
+
+    if max_height and height > max_height:
+        height = max(1, int(max_height))
+        width = max(1, round(img.width * height / img.height))
+
+    if (width, height) == img.size:
+        return img.copy()
+    return img.resize((width, height), Image.Resampling.LANCZOS)
+
 
 
 def get_image_hash(image_path: str) -> str:
@@ -149,20 +180,22 @@ def generate_image_sizes(image_path: str, output_dir: str) -> dict:
             if img.mode != 'RGB':
                 img = img.convert('RGB')
 
-            # 生成各种尺寸
+            # 生成各种尺寸（按宽度分档，高度按比例）
             for size_name, (max_width, max_height) in IMAGE_SIZES.items():
-                # 创建副本
-                img_copy = img.copy()
+                img_copy = resize_to_size(img, max_width, max_height)
 
-                # 调整大小
-                img_copy.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
-
-                # 保存
+                # 先写临时文件再原子替换，避免重建优化图时线上读到半张图
                 output_path = f"{base_path}_{size_name}.webp"
-                img_copy.save(output_path, 'WEBP', quality=IMAGE_QUALITY)
+                tmp_path = f"{output_path}.{os.getpid()}.tmp"
+                try:
+                    img_copy.save(tmp_path, 'WEBP', quality=IMAGE_QUALITY)
+                    os.replace(tmp_path, output_path)
+                finally:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
 
                 result[size_name] = output_path
-                logger.debug(f'Generated {size_name}: {output_path}')
+                logger.debug(f'Generated {size_name}: {output_path} ({img_copy.width}x{img_copy.height})')
 
         return result
 
@@ -172,7 +205,8 @@ def generate_image_sizes(image_path: str, output_dir: str) -> dict:
             'original': image_path,
             'thumbnail': None,
             'medium': None,
-            'large': None
+            'large': None,
+            'feed': None,
         }
 
 

@@ -60,6 +60,15 @@ SQLite 一致性备份（Online Backup + 完整性校验），避免直接 `cp` 
 
 ### 🔧 工具脚本
 
+#### regenerate_optimized_images.py
+按「按宽度分档」的新规则重新生成已有图片的优化版本（旧规则把竖图压到很窄，高分屏会发虚）。
+默认只处理尺寸不达标的记录，可重复执行；`--dry-run` 只统计，`--limit N` 分批处理。
+```bash
+.venv/bin/python scripts/regenerate_optimized_images.py --dry-run
+.venv/bin/python scripts/regenerate_optimized_images.py --limit 200
+```
+执行后需要重启服务，让图片尺寸缓存失效。
+
 #### generate_manifest.py
 生成传统静态资源版本 manifest
 ```bash
