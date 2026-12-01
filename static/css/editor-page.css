@@ -1219,44 +1219,6 @@
     color: #e6edf3 !important;
 }
 
-/* 响应式 */
-@media (max-width: 768px) {
-    .admin-editor .editor-form {
-        padding: 18px 14px 24px;
-        border-radius: 16px;
-    }
-
-    #title {
-        font-size: 30px !important;
-    }
-
-    .admin-editor .ql-toolbar.ql-snow {
-        overflow-x: auto;
-        flex-wrap: nowrap;
-        padding: 6px 8px;
-    }
-
-    .admin-editor .editor-footer {
-        position: static;
-        align-items: stretch;
-        padding: 10px;
-    }
-
-    .admin-editor .footer-left {
-        gap: 8px;
-    }
-
-    .admin-editor .footer-right {
-        justify-content: flex-end;
-    }
-
-    .autosave-indicator {
-        bottom: 20px;
-        top: 54px !important;
-        right: 10px !important;
-    }
-
-}
 /* ==================== 正文编辑区与高级设置布局优化 ==================== */
 .admin-editor .editor-content-group {
     margin-top: 24px;
@@ -1374,25 +1336,6 @@
     color: #e6edf3 !important;
 }
 
-@media (max-width: 768px) {
-    .admin-editor .ql-editor {
-        font-size: 16px;
-        padding: 22px 20px 54px !important;
-        min-height: 58vh;
-    }
-
-    .admin-editor .ql-editor.ql-blank::before {
-        left: 20px !important;
-        right: 20px !important;
-        top: 22px !important;
-    }
-
-    .editor-more-grid {
-        grid-template-columns: 1fr;
-    }
-
-}
-
 /* 由 admin/editor.html 内联 style 抽取 */
 .editor-inline-row {
     display: flex;
@@ -1454,4 +1397,204 @@
 
 .ai-tools-status {
     margin-top: 0.9rem;
+}
+
+/* ==================== 移动端编辑器适配 ==================== */
+@media (max-width: 768px) {
+    /* 顶部：标题与全局返回按钮排成一行，避免按钮压住文字 */
+    .container.admin-editor {
+        padding-top: 11px !important;
+        padding-bottom: 24px !important;
+    }
+
+    /* 编辑页没有底部导航，去掉为它预留的 118px 空白 */
+    body[data-page="editor"] #main-content {
+        padding-bottom: 24px;
+    }
+
+    .admin-editor > h2 {
+        margin: 0 0 12px;
+        padding-left: 46px;
+        font-size: 20px;
+        line-height: 42px;
+        font-weight: 700;
+    }
+
+    .admin-editor .editor-form {
+        padding: 16px 14px 20px;
+        border-radius: 18px;
+    }
+
+    /* 标题输入：移动端不需要 30px 那么大 */
+    #title {
+        font-size: 22px !important;
+        padding: 2px 0 10px !important;
+    }
+
+    /* 工具栏允许换行，避免横向截断图标 */
+    .admin-editor .ql-toolbar.ql-snow {
+        flex-wrap: wrap;
+        overflow: visible;
+        padding: 6px 8px;
+        row-gap: 4px;
+    }
+
+    .admin-editor .ql-toolbar.ql-snow .ql-formats {
+        margin-right: 10px;
+    }
+
+    .admin-editor .ql-toolbar.ql-snow button,
+    .admin-editor .ql-toolbar.ql-snow .ql-picker-label {
+        height: 30px;
+    }
+
+    /* 正文画布：缩短高度，让分类/标签更早出现 */
+    .admin-editor .ql-container.ql-snow {
+        /* editor.js 会给容器写内联 400px，移动端这里收窄 */
+        min-height: 0 !important;
+    }
+
+    .admin-editor .ql-editor {
+        font-size: 16px;
+        padding: 16px 16px 40px !important;
+        min-height: 34vh;
+    }
+
+    .admin-editor .ql-editor.ql-blank::before {
+        left: 16px !important;
+        right: 16px !important;
+        top: 16px !important;
+    }
+
+    /* 分类/标签行：撑满整行，下拉框不再被挤成小方块 */
+    .admin-editor .form-row {
+        align-items: stretch;
+        gap: 16px;
+        margin-top: 18px;
+        padding-top: 16px;
+    }
+
+    .admin-editor .form-row .form-group {
+        width: 100%;
+    }
+
+    .admin-editor .editor-inline-row select {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .admin-editor .editor-inline-row .btn {
+        flex: 0 0 auto;
+        width: auto;
+        white-space: nowrap;
+    }
+
+    /* iOS 聚焦不放大页面：输入控件统一 16px */
+    .admin-editor .form-row select,
+    .admin-editor .form-row input[type="text"],
+    .admin-editor #access_level,
+    .admin-editor #publish_at,
+    .admin-editor .editor-more-grid select,
+    .admin-editor .editor-more-grid input {
+        font-size: 16px !important;
+    }
+
+    .admin-editor #access_password {
+        width: 100%;
+        margin-left: 0;
+        font-size: 16px !important;
+    }
+
+    /* 底部操作栏：次要按钮两列，主按钮独占一行 */
+    .admin-editor .editor-footer {
+        position: static;
+        padding: 12px;
+        gap: 12px;
+        align-items: stretch;
+        border-radius: 14px;
+    }
+
+    .admin-editor .footer-left {
+        width: 100%;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .admin-editor .access-setting {
+        width: 100%;
+    }
+
+    .admin-editor .access-setting select {
+        width: 100%;
+    }
+
+    .admin-editor .footer-right {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        width: 100%;
+    }
+
+    .admin-editor .footer-right > * {
+        flex: 1 1 calc(50% - 5px);
+        width: auto;
+        min-width: 0;
+        text-align: center;
+        white-space: nowrap;
+    }
+
+    .admin-editor .footer-right > .btn-primary {
+        flex-basis: 100%;
+    }
+
+    /* 更多设置：加大点击区 */
+    .editor-more-settings summary {
+        font-size: 13px;
+        padding: 8px 0;
+    }
+
+    /* 正文格式：下拉框与「源码」按钮并排，下拉不被按钮挤没 */
+    .admin-editor .content-mode-controls select {
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
+    }
+
+    .admin-editor .content-mode-controls .btn {
+        flex: 0 0 auto;
+        width: auto;
+        white-space: nowrap;
+    }
+
+    /* AI 动作按钮：两列排布，避免 7 个大按钮占满一屏 */
+    .admin-editor .ai-action-group {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px;
+        width: 100%;
+        justify-content: stretch;
+    }
+
+    .admin-editor .ai-action-group .btn {
+        width: 100%;
+        padding: 10px 8px;
+        font-size: 14px;
+        white-space: nowrap;
+    }
+
+    .editor-more-grid {
+        grid-template-columns: 1fr;
+    }
+
+    /* 保存状态：改成右下角小胶囊，不再纵向拉满遮挡右侧内容 */
+    .autosave-indicator {
+        top: auto !important;
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+        right: 14px !important;
+        height: auto;
+        max-width: 60vw;
+        opacity: .95;
+        pointer-events: none;
+    }
 }
