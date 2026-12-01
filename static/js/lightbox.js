@@ -1095,6 +1095,7 @@
         var deltaY = event.clientY - gesture.startY;
         if (Math.abs(deltaX) > 4 || Math.abs(deltaY) > 4) {
             gesture.moved = true;
+            lastTap.time = 0;
         }
         gesture.lastX = event.clientX;
         gesture.lastY = event.clientY;
@@ -1206,11 +1207,31 @@
         lastTap = { time: now, x: x, y: y };
         window.setTimeout(function () {
             if (lastTap.time === now && isOpen) {
-                if (target && target.closest('.lightbox-frame')) {
-                    overlay.classList.toggle('chrome-hidden');
-                }
+                handleTapAction(x, y, target);
             }
         }, 300);
+    }
+
+    // 单击：图片左右两侧翻页，中间区域切换控件显隐
+    function handleTapAction(x, y, target) {
+        if (!target || !target.closest('.lightbox-frame')) {
+            return;
+        }
+        var rect = el.frame.getBoundingClientRect();
+        var inside = rect.width > 0 && y >= rect.top && y <= rect.bottom &&
+            x >= rect.left && x <= rect.right;
+        if (inside && images.length > 1 && zoom <= 1.02) {
+            var ratio = (x - rect.left) / rect.width;
+            if (ratio <= 0.28) {
+                navigate(-1);
+                return;
+            }
+            if (ratio >= 0.72) {
+                navigate(1);
+                return;
+            }
+        }
+        overlay.classList.toggle('chrome-hidden');
     }
 
     function resetPointers() {
@@ -1430,7 +1451,7 @@
             // 隐私模式下 localStorage 可能不可用
         }
         el.hint.textContent = touchLike || window.matchMedia('(hover: none)').matches
-            ? '双指缩放 · 滑动切换 · 点按隐藏'
+            ? '双指缩放 · 点两侧或滑动切换 · 点按隐藏'
             : '双击放大 · 滚轮缩放 · ← → 切换 · Esc 关闭';
         el.hint.classList.add('is-visible');
         window.clearTimeout(hintTimer);
