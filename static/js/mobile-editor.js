@@ -1,6 +1,6 @@
-(function(){'use strict';let selectedTags=[];let selectedCategory=null;let selectedImages=[];let accessLevel='public';let draftKey='mobile_editor_draft';let isPublishing=false;let editorStatusTimer=null;let draftImagesOmitted=false;
+(function(){'use strict';let selectedTags=[];let selectedCategory=null;let selectedImages=[];let accessLevel='public';let draftKey='mobile_editor_draft';let isPublishing=false;let editorStatusTimer=null;let draftImagesOmitted=false;let draftRestorePromise=null;
 const DRAFT_IMAGE_DB='mobile_editor_images';const DRAFT_IMAGE_STORE='images';let draftImageDbPromise=null;
-document.addEventListener('DOMContentLoaded',function(){initMobileEditor();Promise.resolve(loadDraft()).catch(function(error){console.warn('Failed to load draft:',error);});updateAccessIcon();});
+document.addEventListener('DOMContentLoaded',function(){initMobileEditor();draftRestorePromise=Promise.resolve(loadDraft()).catch(function(error){console.warn('Failed to load draft:',error);});updateAccessIcon();});
 function openMobileEditor(){const overlay=document.getElementById('mobileEditorOverlay');const panel=document.getElementById('mobileEditorPanel');if(overlay&&panel){overlay.classList.add('show');panel.classList.add('show');document.body.style.overflow='hidden';setTimeout(()=>{const textarea=document.getElementById('mobileEditorTextarea');if(textarea)textarea.focus();},300);}}
 window.openMobileEditor=openMobileEditor;function closeMobileEditor(){const overlay=document.getElementById('mobileEditorOverlay');const panel=document.getElementById('mobileEditorPanel');if(overlay&&panel){overlay.classList.remove('show');panel.classList.remove('show');document.body.style.overflow='';hideTagSuggest();}}
 window.closeMobileEditor=closeMobileEditor;function hideTagSuggest(){const bar=document.getElementById('mobileEditorTagSuggest');if(bar)bar.style.display='none';activeHashToken=null;}function hasMeaningfulDraftContent(){const textarea=document.getElementById('mobileEditorTextarea');const title=document.getElementById('mobileEditorTitle');return Boolean((textarea&&textarea.value.trim().length>0)||(title&&title.value.trim().length>0)||selectedImages.length>0||selectedTags.length>0||selectedCategory||accessLevel!=='public');}
@@ -33,7 +33,7 @@ const accessBtn=document.getElementById('toolbarAccess');if(accessBtn){accessBtn
 const accessPill=document.getElementById('mobileEditorAccessPill');if(accessPill){accessPill.addEventListener('click',toggleAccessLevel);}
 updateAccessPill();updateAccessIcon();}
 function handleImageSelect(e){if(isPublishing){showToast('正在发送，请稍候','error');e.target.value='';return;}const files=e.target.files;if(!files||files.length===0)return;const invalid=Array.from(files).find(file=>!file.type.startsWith('image/')||file.size>50*1024*1024);if(invalid){showToast(invalid.type.startsWith('image/')?'图片过大（最大 50MB）':'不支持的文件类型','error');e.target.value='';return;}if(!isPublishing){setEditorStatus('');}
-const remaining=9-selectedImages.length;const filesToProcess=Array.from(files).slice(0,remaining);e.target.value='';filesToProcess.forEach(file=>{queueImageUpload(file);});}
+const remaining=9-selectedImages.length;const filesToProcess=Array.from(files).slice(0,remaining);e.target.value='';if(filesToProcess.length<files.length){showToast(`最多 9 张图，已忽略 ${files.length-filesToProcess.length} 张`,'error');}filesToProcess.forEach(file=>{queueImageUpload(file);});}
 function createImageItem(file){return{id:newImageId(),file:file,previewUrl:URL.createObjectURL(file),url:null,name:file.name||'',persisted:false,uploadPromise:null,uploadError:null};}
 function queueImageUpload(file){const item=createImageItem(file);
 selectedImages.push(item);renderImages();updatePublishButton();
@@ -104,13 +104,18 @@ request.onblocked=function(){resolve(null);};});
 return draftImageDbPromise;}
 async function withDraftImageStore(mode,handler){const db=await openDraftImageDb();if(!db){return null;}
 return new Promise(function(resolve){try{const tx=db.transaction(DRAFT_IMAGE_STORE,mode);handler(tx.objectStore(DRAFT_IMAGE_STORE));tx.oncomplete=function(){resolve(true);};tx.onerror=function(){resolve(null);};tx.onabort=function(){resolve(null);};}catch(error){resolve(null);}});}
-async function putDraftImage(id,blob){if(!id||!blob){return false;}return(await withDraftImageStore('readwrite',function(store){store.put(blob,id);}))===true;}
+async function putDraftImage(id,blob){if(!id||!blob){return false;}return(await withDraftImageStore('readwrite',function(store){store.put({blob:blob,savedAt:Date.now()},id);}))===true;}
 async function deleteDraftImage(id){if(!id){return false;}return(await withDraftImageStore('readwrite',function(store){store.delete(id);}))===true;}
 async function clearDraftImages(){await withDraftImageStore('readwrite',function(store){store.clear();});}
 async function getDraftImage(id){if(!id){return null;}const db=await openDraftImageDb();if(!db){return null;}
-return new Promise(function(resolve){try{const tx=db.transaction(DRAFT_IMAGE_STORE,'readonly');const request=tx.objectStore(DRAFT_IMAGE_STORE).get(id);request.onsuccess=function(){resolve(request.result||null);};request.onerror=function(){resolve(null);};}catch(error){resolve(null);}});}
+return new Promise(function(resolve){try{const tx=db.transaction(DRAFT_IMAGE_STORE,'readonly');const request=tx.objectStore(DRAFT_IMAGE_STORE).get(id);request.onsuccess=function(){const value=request.result;if(!value){resolve(null);return;}resolve(value instanceof Blob?value:(value.blob||null));};request.onerror=function(){resolve(null);};}catch(error){resolve(null);}});}
 async function pruneDraftImages(keepIds){const keep=new Set((keepIds||[]).filter(Boolean));const db=await openDraftImageDb();if(!db){return;}
-await new Promise(function(resolve){try{const tx=db.transaction(DRAFT_IMAGE_STORE,'readwrite');const store=tx.objectStore(DRAFT_IMAGE_STORE);const request=store.getAllKeys();request.onsuccess=function(){const keys=request.result||[];keys.forEach(function(key){if(!keep.has(key)){try{store.delete(key);}catch(error){}}});};tx.oncomplete=function(){resolve();};tx.onerror=function(){resolve();};tx.onabort=function(){resolve();};}catch(error){resolve();}});}
+// 只清理「没被引用且写入超过 10 分钟」的 blob，避免误删刚选入、还没来得及写草稿的图片
+const cutoff=Date.now()-10*60*1000;
+await new Promise(function(resolve){try{const tx=db.transaction(DRAFT_IMAGE_STORE,'readwrite');const store=tx.objectStore(DRAFT_IMAGE_STORE);const request=store.openCursor();request.onsuccess=function(){const cursor=request.result;if(!cursor){resolve();return;}
+const value=cursor.value;const savedAt=value instanceof Blob?0:(Number(value&&value.savedAt)||0);
+if(!keep.has(cursor.key)&&savedAt<cutoff){try{cursor.delete();}catch(error){}}
+cursor.continue();};request.onerror=function(){resolve();};tx.oncomplete=function(){resolve();};tx.onabort=function(){resolve();};}catch(error){resolve();}});}
 function releasePreview(item){if(item&&item.previewUrl&&item.previewUrl.indexOf('blob:')===0){try{URL.revokeObjectURL(item.previewUrl);}catch(error){}item.previewUrl=null;}}
 function buildDraftImages(){return selectedImages.reduce(function(list,image){if(!image){return list;}
 if(image.url){list.push({url:image.url});}
@@ -129,7 +134,9 @@ restored.push({id:null,file:null,previewUrl:null,url:entry,name:'',persisted:fal
 if(entry.url){restored.push({id:null,file:null,previewUrl:null,url:entry.url,name:entry.name||'',persisted:false});continue;}
 if(entry.id){const blob=await getDraftImage(entry.id);if(blob){restored.push({id:entry.id,file:blob,previewUrl:URL.createObjectURL(blob),url:null,name:entry.name||'',persisted:true});keepIds.push(entry.id);}else{missing++;}}
 }
-selectedImages=restored;renderImages();
+const existing=selectedImages.slice();
+existing.forEach(function(image){if(image&&image.persisted&&image.id){keepIds.push(image.id);}});
+selectedImages=restored.concat(existing);renderImages();
 if(missing>0){setEditorStatus(`有 ${missing} 张未上传的图片本地已失效，请重新选择`,'error',{duration:4000});}
 return keepIds;}
 async function loadDraft(){let draftData=null;try{draftData=localStorage.getItem(draftKey);}catch(e){return;}
@@ -156,17 +163,28 @@ async function publishPost(){
     if (isPublishing || (publishBtn && publishBtn.disabled)) {
         return;
     }
+    // 先占锁，避免等待草稿恢复期间被第二次点击穿透
+    isPublishing = true;
+    if (publishBtn) publishBtn.disabled = true;
+
+    // 草稿图片还在从 IndexedDB 恢复时先等它完成，避免发布时漏图
+    if (draftRestorePromise) {
+        setEditorStatus('正在恢复草稿图片...', 'info', {persistent: true});
+        try {
+            await Promise.race([draftRestorePromise, new Promise(function (resolve) { setTimeout(resolve, 5000); })]);
+        } catch (error) {}
+    }
 
     const title = document.getElementById('mobileEditorTitle')?.value || '';
     const content = document.getElementById('mobileEditorTextarea')?.value || '';
     if (!content.trim() && selectedImages.length === 0) {
+        isPublishing = false;
+        resetPublishButton();
         setEditorStatus('至少输入一点内容，或带上一张图片。', 'error');
         showToast('请输入内容或添加图片', 'error');
         return;
     }
 
-    isPublishing = true;
-    if (publishBtn) publishBtn.disabled = true;
     setPublishButtonState('发送中...');
     setEditorStatus('正在整理内容...', 'info', {persistent: true});
 
@@ -231,7 +249,7 @@ async function publishPost(){
 }
 async function uploadSelectedImages(csrfToken){if(selectedImages.length===0){return[];}
 const uploadedUrls=[];for(let index=0;index<selectedImages.length;index++){const image=selectedImages[index];if(image.url){uploadedUrls.push(image.url);continue;}
-if(image.uploadPromise){setPublishButtonState(`上传中 ${index+1}/${selectedImages.length}`);setEditorStatus(`正在等待第 ${index+1}张图片上传完成，共 ${selectedImages.length}张`,'info',{persistent:true});try{await image.uploadPromise;}catch(error){}}
+if(image.uploadPromise){setPublishButtonState(`上传中 ${index+1}/${selectedImages.length}`);setEditorStatus(`正在等待第 ${index+1}张图片上传完成，共 ${selectedImages.length}张`,'info',{persistent:true});let uploadTimer=null;try{await Promise.race([image.uploadPromise,new Promise(function(resolve,reject){uploadTimer=setTimeout(function(){reject(new Error('upload-timeout'));},60000);})]);}catch(error){if(!image.url){throw new Error(`第 ${index+1}张图片上传未完成，请稍后重试`);}}finally{if(uploadTimer){clearTimeout(uploadTimer);}}}
 if(image.url){uploadedUrls.push(image.url);continue;}
 setPublishButtonState(`上传中 ${index+1}/${selectedImages.length}`);setEditorStatus(`正在上传第 ${index+1}张图片，共 ${selectedImages.length}张`,'info',{persistent:true});
 let imageUrl;try{imageUrl=await uploadImageItem(image,csrfToken);}catch(error){throw new Error((error&&error.message)||`第 ${index+1}张图片上传失败`);}
