@@ -225,7 +225,7 @@ body.liquid-glass.dark-theme::before {
     display: flex;
     align-items: center;
     color: var(--heading-color);
-    font-size: 1.55rem;
+    font-size: 1.75rem;
     font-weight: 750;
     letter-spacing: -0.035em;
 }
