@@ -168,11 +168,15 @@ python3 -m backend.migrations status  # 查看已应用版本
 
 日志文件位置：`logs/`
 
-- `app.log` - 应用日志
-- `login.log` - 登录日志
-- `operation.log` - 操作日志
-- `error.log` - 错误日志
-- `sql.log` - SQL 查询日志
+- `app.log` - 应用日志（保留 30 天）
+- `login.log` - 登录日志（保留 180 天）
+- `operation.log` - 操作日志（保留 180 天）
+- `error.log` - 错误日志（保留 90 天）
+- `sql.log` - SQL 查询日志（保留 7 天）
+
+日志按天轮转为 `*.log.YYYY-MM-DD`；启动时自动清理过期文件，也可手动执行
+`python -m flask --app backend/app.py prune-logs [--dry-run]`。保留天数可用
+`LOG_RETENTION_<NAME>_DAYS` 环境变量覆盖，详见 `docs/ARCHITECTURE.md`。
 
 ---
 

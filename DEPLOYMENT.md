@@ -277,6 +277,15 @@ curl -fsS http://127.0.0.1:5001/readyz
 tail -f logs/sql.log
 ```
 
+### 日志保留与清理
+
+日志按天轮转为 `*.log.YYYY-MM-DD`，默认保留：`app.log` 30 天、`error.log` 90 天、`login.log`/`operation.log` 180 天、`sql.log` 7 天。
+
+- 无需配置外部 logrotate：应用启动时会按策略清理一次，运行期间轮转处理器也会自动删除超额文件。
+- 需要保留更久时，在 `.env` 中设置 `LOG_RETENTION_APP_DAYS`、`LOG_RETENTION_ERROR_DAYS`、`LOG_RETENTION_LOGIN_DAYS`、`LOG_RETENTION_OPERATION_DAYS`、`LOG_RETENTION_SQL_DAYS`。
+- 手动清理：`python -m flask --app backend/app.py prune-logs --dry-run`（预览）/ 去掉 `--dry-run`（执行）；启动时不清理可设 `LOG_CLEANUP_ON_STARTUP=0`。
+- 策略表以外的日志文件（如手动创建的 `dev-start.log`）不会被自动删除。
+
 ---
 
 ## 🔄 远程服务器升级

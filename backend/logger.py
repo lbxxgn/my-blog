@@ -5,9 +5,10 @@
 import logging
 import logging.handlers
 import os
+import re
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import traceback
 
 # 日志目录
@@ -25,6 +26,40 @@ SQL_LOG = LOG_DIR / 'sql.log'
 for log_file in [APP_LOG, LOGIN_LOG, OPERATION_LOG, ERROR_LOG, SQL_LOG]:
     if not log_file.exists():
         log_file.touch()
+
+# 轮转日志命名：<name>.log.YYYY-MM-DD[.gz]
+_ROTATED_LOG_RE = re.compile(r'^(?P<base>.+\.log)\.(?P<day>\d{4}-\d{2}-\d{2})(?:\.gz)?$')
+
+# 每类日志的默认保留天数：按用途分级，登录/操作审计留得久，SQL 日志只留一周。
+# 可通过环境变量 LOG_RETENTION_APP_DAYS / _ERROR_ / _LOGIN_ / _OPERATION_ / _SQL_ 覆盖。
+LOG_RETENTION_DEFAULT = {
+    'app.log': 30,
+    'error.log': 90,
+    'login.log': 180,
+    'operation.log': 180,
+    'sql.log': 7,
+}
+
+
+def _retention_days(log_name: str) -> int:
+    """读取某类日志的保留天数；环境变量缺失或非法时使用默认值。"""
+    default = LOG_RETENTION_DEFAULT[log_name]
+    env_key = f"LOG_RETENTION_{log_name.split('.')[0].upper()}_DAYS"
+    try:
+        return max(1, int(os.environ.get(env_key, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def get_log_retention_policy():
+    """返回当前生效的日志保留策略（文件名 -> 天数）。"""
+    return {name: _retention_days(name) for name in LOG_RETENTION_DEFAULT}
+
+
+def cleanup_on_startup_enabled() -> bool:
+    """是否在应用启动时清理一次过期日志（默认开启）。"""
+    return os.environ.get('LOG_CLEANUP_ON_STARTUP', 'true').lower() in ('true', '1', 'yes')
+
 
 LOG_FORMAT = '[%(asctime)s] %(levelname)s in %(module)s: %(message)s'
 MESSAGE_FORMAT = '%(message)s'
@@ -114,7 +149,7 @@ def _get_error_logger():
     logger.setLevel(logging.ERROR)
     logger.propagate = False
     if not any(getattr(h, _HANDLER_MARK, False) for h in logger.handlers):
-        logger.addHandler(_get_file_handler(ERROR_LOG, logging.ERROR, 90))
+        logger.addHandler(_get_file_handler(ERROR_LOG, logging.ERROR, _retention_days('error.log')))
     return logger
 
 
@@ -137,16 +172,68 @@ def _clear_owned_handlers():
     _file_handlers.clear()
 
 
+def cleanup_logs(log_dir=None, retentions=None, today=None, dry_run=False):
+    """删除超过保留期的轮转日志，返回被删除（dry_run 时为待删除）的路径。
+
+    以文件名中的轮转日期为准，不依赖文件 mtime；未出现在保留策略里的文件
+    （例如手动创建的 dev-start.log）一律不碰。``retentions`` 可覆盖默认策略，
+    便于测试或临时调整。
+    """
+    directory = Path(log_dir) if log_dir else LOG_DIR
+    if not directory.exists():
+        return []
+
+    policy = get_log_retention_policy()
+    if retentions:
+        policy.update(retentions)
+
+    current_day = today or date.today()
+    expired = []
+    for path in sorted(directory.iterdir()):
+        if not path.is_file():
+            continue
+        match = _ROTATED_LOG_RE.match(path.name)
+        if not match:
+            continue
+        base = match.group('base')
+        if base not in policy:
+            continue
+        try:
+            rotated_on = datetime.strptime(match.group('day'), '%Y-%m-%d').date()
+        except ValueError:
+            continue
+        if rotated_on >= current_day - timedelta(days=policy[base]):
+            continue
+        expired.append(path)
+
+    if not dry_run:
+        for path in expired:
+            try:
+                path.unlink()
+            except OSError as exc:
+                print(f'Failed to remove expired log {path}: {exc}')
+    return expired
+
+
 def setup_logging(app):
     """配置应用日志系统：项目内所有 logger 的日志都会落盘。"""
     _clear_owned_handlers()
 
+    # 轮转 handler 只在当天首次写入时才会删旧文件，长期停机后的残留由这里兜底
+    if cleanup_on_startup_enabled():
+        try:
+            removed = cleanup_logs()
+            if removed:
+                print(f'[logging] 已清理过期日志 {len(removed)} 个')
+        except Exception as exc:
+            print(f'[logging] 清理过期日志失败: {exc}')
+
     formatter = logging.Formatter(LOG_FORMAT, datefmt=DATE_FORMAT)
 
     # 错误日志处理器 - 按日期分割
-    error_handler = _get_file_handler(ERROR_LOG, logging.ERROR, 90)
+    error_handler = _get_file_handler(ERROR_LOG, logging.ERROR, _retention_days('error.log'))
     # 应用运行日志（INFO/WARNING），过滤 Flask 开发服务器的噪音
-    app_handler = _get_file_handler(APP_LOG, logging.INFO, 30)
+    app_handler = _get_file_handler(APP_LOG, logging.INFO, _retention_days('app.log'))
     if not any(isinstance(f, _LoggerPrefixFilter) for f in app_handler.filters):
         app_handler.addFilter(_LoggerPrefixFilter(('werkzeug',)))
     if not any(isinstance(f, _BelowLevelFilter) for f in app_handler.filters):
@@ -188,7 +275,7 @@ def log_login(username, success=True, error_msg=None):
         log_entry = f"[{timestamp}] FAILED - 用户: {username} - 原因: {error_msg}"
 
     try:
-        _get_audit_logger(LOGIN_LOGGER, LOGIN_LOG, 180).info(log_entry)
+        _get_audit_logger(LOGIN_LOGGER, LOGIN_LOG, _retention_days('login.log')).info(log_entry)
     except Exception as e:
         print(f"Failed to write login log: {e}")
 
@@ -202,7 +289,7 @@ def log_operation(user_id, username, action, details=None):
         log_entry += f" | 详情: {details}"
 
     try:
-        _get_audit_logger(OPERATION_LOGGER, OPERATION_LOG, 180).info(log_entry)
+        _get_audit_logger(OPERATION_LOGGER, OPERATION_LOG, _retention_days('operation.log')).info(log_entry)
     except Exception as e:
         print(f"Failed to write operation log: {e}")
 
@@ -248,6 +335,6 @@ def log_sql(operation, sql, params=None, result=None, execution_time=None):
             log_entry += " | 慢查询"
 
     try:
-        _get_audit_logger(SQL_LOGGER, SQL_LOG, 7).info(log_entry)
+        _get_audit_logger(SQL_LOGGER, SQL_LOG, _retention_days('sql.log')).info(log_entry)
     except Exception as e:
         print(f"Failed to write SQL log: {e}")

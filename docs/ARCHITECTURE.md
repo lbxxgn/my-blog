@@ -969,13 +969,24 @@ log_error(error, context='Error context')
 
 ### 日志文件
 
-| 文件 | 内容 |
-|------|------|
-| `logs/app.log` | 应用日志 |
-| `logs/error.log` | 错误日志 |
-| `logs/login.log` | 登录日志 |
-| `logs/operation.log` | 操作日志 |
-| `logs/sql.log` | SQL 查询日志 |
+| 文件 | 内容 | 默认保留 |
+|------|------|----------|
+| `logs/app.log` | 应用日志 | 30 天 |
+| `logs/error.log` | 错误日志 | 90 天 |
+| `logs/login.log` | 登录日志 | 180 天 |
+| `logs/operation.log` | 操作日志 | 180 天 |
+| `logs/sql.log` | SQL 查询日志 | 7 天 |
+
+日志每天零点轮转为 `app.log.2026-12-11` 这类文件。保留策略集中在 `backend/logger.py` 的 `LOG_RETENTION_DEFAULT`，可用环境变量 `LOG_RETENTION_APP_DAYS`、`LOG_RETENTION_ERROR_DAYS`、`LOG_RETENTION_LOGIN_DAYS`、`LOG_RETENTION_OPERATION_DAYS`、`LOG_RETENTION_SQL_DAYS` 覆盖。
+
+清理有两条路径：应用启动时 `setup_logging()` 会按策略扫一遍 `logs/`（兜底长期停机留下的旧文件，可用 `LOG_CLEANUP_ON_STARTUP=0` 关闭）；运行期间由轮转处理器在当天首次写入时删除超出保留数量的文件。需要手动清理时执行：
+
+```bash
+python -m flask --app backend/app.py prune-logs --dry-run   # 只列出
+python -m flask --app backend/app.py prune-logs             # 实际删除
+```
+
+未在策略表中的文件（例如手动创建的 `dev-start.log`）不会被自动删除。
 
 ---
 

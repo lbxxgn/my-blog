@@ -1,6 +1,7 @@
 """日志配置：确保 INFO 控制台输出走 stdout（否则被 systemd 归入 error.log）。"""
 import logging
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from flask import Flask
@@ -60,3 +61,44 @@ def test_logs_are_routed_by_type():
     assert '应用启动' not in sql_text
     assert 'SUCCESS - 用户: alice' in _read(log_module.LOGIN_LOG)
     assert '操作: demo-action' in _read(log_module.OPERATION_LOG)
+
+
+def test_cleanup_logs_removes_only_expired_rotated_files(tmp_path):
+    old = tmp_path / 'error.log.2020-01-01'
+    kept = tmp_path / f'error.log.{(date.today() - timedelta(days=1)).isoformat()}'
+    manual = tmp_path / 'manual.log.2020-01-01'
+    active = tmp_path / 'error.log'
+    for path in (old, kept, manual, active):
+        path.write_text('x', encoding='utf-8')
+
+    removed = log_module.cleanup_logs(log_dir=tmp_path, retentions={'error.log': 90})
+
+    assert removed == [old]
+    assert not old.exists()
+    assert kept.exists()
+    assert manual.exists(), '未在保留策略中的文件不应被删除'
+    assert active.exists(), '当前正在写入的日志文件不应被删除'
+
+
+def test_cleanup_logs_dry_run_keeps_files(tmp_path):
+    expired = tmp_path / 'sql.log.2020-01-01'
+    expired.write_text('x', encoding='utf-8')
+
+    removed = log_module.cleanup_logs(
+        log_dir=tmp_path, retentions={'sql.log': 7}, dry_run=True
+    )
+
+    assert removed == [expired]
+    assert expired.exists()
+
+
+def test_retention_policy_can_be_overridden_by_env(monkeypatch):
+    monkeypatch.setenv('LOG_RETENTION_SQL_DAYS', '3')
+
+    assert log_module.get_log_retention_policy()['sql.log'] == 3
+
+
+def test_cleanup_on_startup_can_be_disabled(monkeypatch):
+    monkeypatch.setenv('LOG_CLEANUP_ON_STARTUP', '0')
+
+    assert log_module.cleanup_on_startup_enabled() is False

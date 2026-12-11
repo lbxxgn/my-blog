@@ -1,5 +1,7 @@
 """``flask`` CLI 命令。"""
 
+import click
+
 __all__ = ['register_cli_commands']
 
 
@@ -54,3 +56,29 @@ def register_cli_commands(app):
                         print(f"[{user['username']}] 生成失败: {result.get('error')}")
                 except Exception as e:
                     print(f"[{user['username']}] 生成异常: {e}")
+
+    @app.cli.command('prune-logs')
+    @click.option('--dry-run', is_flag=True, help='只列出将被删除的文件，不实际删除')
+    def prune_logs_command(dry_run):
+        """按保留策略清理 logs/ 下过期的轮转日志"""
+        from backend.logger import (
+            cleanup_logs, cleanup_on_startup_enabled, get_log_retention_policy,
+        )
+
+        print('日志保留策略：')
+        for name, days in get_log_retention_policy().items():
+            print(f'  {name}: {days} 天')
+
+        if dry_run and cleanup_on_startup_enabled():
+            print('提示：应用启动时已清理过一次；如需完整预览，'
+                  '请设置 LOG_CLEANUP_ON_STARTUP=0 后再运行。')
+
+        expired = cleanup_logs(dry_run=dry_run)
+        if not expired:
+            print('没有需要清理的日志')
+            return
+
+        verb = '将删除' if dry_run else '已删除'
+        print(f'{verb} {len(expired)} 个文件：')
+        for path in expired:
+            print(f'  {path}')
