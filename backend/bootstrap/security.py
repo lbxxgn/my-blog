@@ -49,7 +49,8 @@ ROUTE_LIMITS = {
     'ai.generate_summary': '30 per hour',
     'ai.recommend_posts': '30 per hour',
     'ai.continue_writing': '20 per hour',
-    'ai.organize_content': '20 per hour',
+    # ai.organize_content 不单独限流：编辑器会在停止输入后自动调用，按小时
+    # 计数会误伤正常写作；仍受全局默认限额（1000/天、200/小时）约束。
     # 知识库 API
     'knowledge_base.plugin_submit': '50 per hour',
     'knowledge_base.sync_annotations': '50 per hour',
