@@ -202,7 +202,9 @@ def batch_publish():
                     log_sql('batch_publish', f'UPDATE posts SET is_published = {publish} WHERE id = {post_id}')
 
                     cursor.execute(
-                        'UPDATE posts SET is_published = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                        # 同时清空 publish_at：取消发布后避免到点被 publish_due_posts 自动重新发布；
+                        # 发布时也清掉，避免残留的定时时间导致后续取消发布后又被自动发布。
+                        'UPDATE posts SET is_published = ?, publish_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
                         (1 if publish else 0, post_id)
                     )
 

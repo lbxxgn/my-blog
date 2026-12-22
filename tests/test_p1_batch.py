@@ -152,7 +152,8 @@ class TestExportImport:
         uploads.mkdir(parents=True)
         (uploads / 'demo.jpg').write_bytes(b'jpg')
         monkeypatch.setattr(export, 'BASE_DIR', tmp_path)
-        create_post('Export post', 'body', True, None, test_user['id'])
+        create_post('Export post', '<p>body</p><img src="/static/uploads/images/demo.jpg">',
+                    True, None, test_user['id'])
         count, archive = export.export_full_archive(str(tmp_path / 'out'))
         assert count >= 1
         with zipfile.ZipFile(archive) as zf:

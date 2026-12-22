@@ -132,7 +132,11 @@ export function AiPanel({
         content,
       });
       const blocks = await editor.tryParseMarkdownToBlocks(continuation);
-      editor.insertBlocks(blocks, editor.document[editor.document.length - 1].id);
+      // 默认插入位置是 'before'（会插到最后一个块前面）；续写要接在文档末尾
+      const lastBlock = editor.document[editor.document.length - 1];
+      if (blocks.length > 0 && lastBlock) {
+        editor.insertBlocks(blocks, lastBlock.id, 'after');
+      }
       onDirty();
       setStatus('续写内容已插入，请记得保存');
     } catch (e) {

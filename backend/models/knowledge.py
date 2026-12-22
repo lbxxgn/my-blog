@@ -365,10 +365,11 @@ def get_all_knowledge_docs(viewer_id=None, viewer_role=None, scope='all', page=1
 def search_knowledge_docs(query, viewer_id=None, viewer_role=None, page=1, per_page=20,
                           category_id=None, status=None):
     """知识库搜索：权限过滤、目录/状态筛选、分页。"""
+    from backend.utils.text import escape_like
     visibility_sql, visibility_params = _knowledge_visibility_sql(viewer_id, viewer_role, include_drafts=True)
     where = ["posts.post_type = 'knowledge'", 'posts.deleted_at IS NULL',
-             '(posts.title LIKE ? OR posts.content LIKE ?)']
-    like = f'%{query}%'
+             "(posts.title LIKE ? ESCAPE '\\' OR posts.content LIKE ? ESCAPE '\\')"]
+    like = f'%{escape_like(query)}%'
     params = [like, like] + visibility_params
     if category_id:
         where.append('posts.category_id = ?')

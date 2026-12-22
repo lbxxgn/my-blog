@@ -1,7 +1,6 @@
 """静态资源版本管理、静态文件缓存头、Service Worker 与 Vite 资源解析。"""
 
 import json
-import os
 
 from flask import request
 
@@ -122,6 +121,7 @@ def register_asset_maintenance(app):
         try:
             from backend.models import get_db_context
             from backend.tasks.image_optimization_task import queue_image_optimization
+            from backend.utils.media_paths import storage_path_to_abs
 
             with get_db_context() as conn:
                 cursor = conn.cursor()
@@ -136,9 +136,11 @@ def register_asset_maintenance(app):
             requeued = 0
             for row in pending:
                 path = row['original_path']
+                # original_path 存的是相对项目根目录的路径，需还原成磁盘绝对路径再判断
+                abs_path = storage_path_to_abs(path)
                 # 原图已不存在时无法重新优化，跳过避免无效任务
-                if path and os.path.exists(path):
-                    queue_image_optimization(path)
+                if abs_path and abs_path.exists():
+                    queue_image_optimization(str(abs_path))
                     requeued += 1
             if requeued:
                 logger.info(f'恢复了 {requeued} 个待优化任务')

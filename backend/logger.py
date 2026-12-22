@@ -11,9 +11,9 @@ from pathlib import Path
 from datetime import date, datetime, timedelta
 import traceback
 
-# 日志目录
-LOG_DIR = Path(__file__).parent.parent / 'logs'
-LOG_DIR.mkdir(exist_ok=True)
+# 日志目录（可通过环境变量 LOG_DIR 覆盖；测试在 conftest 里指向临时目录）
+LOG_DIR = Path(os.environ.get('LOG_DIR') or (Path(__file__).parent.parent / 'logs'))
+LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 # 日志文件路径
 APP_LOG = LOG_DIR / 'app.log'

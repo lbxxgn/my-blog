@@ -9,10 +9,12 @@ from backend.models import (
 )
 from backend.auth_decorators import login_required, can_edit_post, can_delete_post, role_required, get_current_user
 from backend.logger import log_operation, api_internal_error
-from backend.config import UPLOAD_FOLDER
 from backend.utils.markdown_renderer import render_content, render_markdown
+import os
 import re
 from datetime import datetime
+
+from backend.utils.timezone import local_to_utc
 
 
 # _async_ai_title 在本模块未被直接调用，但 task_queue 通过
@@ -36,13 +38,19 @@ def _parse_tag_names(raw):
 
 
 def _normalize_publish_at(value):
-    """把 datetime-local 值转为 SQLite 时间；无效值返回 None。"""
+    """把 datetime-local 的本地时间转为 UTC 存储；无效值返回 None。
+
+    数据库时间统一为 naive UTC（见 backend/utils/timezone.py），
+    而 datetime-local 输入的是用户本地（UTC+8）时间，必须换算后再与
+    CURRENT_TIMESTAMP 比较，否则会晚 8 小时触发。
+    """
     raw = str(value or '').strip()
     if not raw:
         return None
     for fmt in ('%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d %H:%M:%S'):
         try:
-            return datetime.strptime(raw, fmt).strftime('%Y-%m-%d %H:%M:%S')
+            local_dt = datetime.strptime(raw, fmt)
+            return local_to_utc(local_dt).strftime('%Y-%m-%d %H:%M:%S')
         except ValueError:
             continue
     return None
@@ -86,7 +94,7 @@ def image_optimization_status(optimization_id):
         with get_db_context() as conn:
             cursor = conn.cursor()
             cursor.execute('''
-                SELECT status, thumbnail_path, medium_path, large_path,
+                SELECT status, thumbnail_path, medium_path, large_path, feed_path,
                        original_size, optimized_size
                 FROM optimized_images
                 WHERE id = ?
@@ -100,11 +108,17 @@ def image_optimization_status(optimization_id):
         if result['original_size'] and result['optimized_size']:
             compression_ratio = (1 - result['optimized_size'] / result['original_size']) * 100
 
-        # 转换相对路径为URL
+        # 转换存储路径（相对项目根目录或历史绝对路径）为 /static URL
+        from backend.utils.media_paths import storage_path_to_url
+
         def path_to_url(path):
             if not path:
                 return None
-            return url_for('static', filename=path.replace(str(UPLOAD_FOLDER.parent) + '/', '').replace('\\', '/'))
+            url = storage_path_to_url(path)
+            if url:
+                return url
+            # 兜底：无法识别时按文件名拼到 static 下
+            return url_for('static', filename=f'uploads/optimized/{os.path.basename(str(path))}')
 
         return jsonify({
             'success': True,
@@ -112,7 +126,8 @@ def image_optimization_status(optimization_id):
             'sizes': {
                 'thumbnail': path_to_url(result['thumbnail_path']),
                 'medium': path_to_url(result['medium_path']),
-                'large': path_to_url(result['large_path'])
+                'large': path_to_url(result['large_path']),
+                'feed': path_to_url(result['feed_path']) if 'feed_path' in result.keys() else None,
             } if result['status'] == 'completed' else None,
             'compression_ratio': compression_ratio
         })

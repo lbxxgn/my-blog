@@ -476,9 +476,11 @@ def search_posts(query, include_drafts=False, page=1, per_page=20, post_type_fil
     with get_db_context() as conn:
         cursor = conn.cursor()
 
-        # 构建LIKE搜索模式（对中文支持更好）
-        search_pattern = f'%{query}%'
-        where_conditions = ['posts.deleted_at IS NULL', '(posts.title LIKE ? OR posts.content LIKE ?)']
+        # 构建LIKE搜索模式（对中文支持更好）；转义用户输入里的 % _ \ 通配符
+        from backend.utils.text import escape_like
+        search_pattern = f'%{escape_like(query)}%'
+        where_conditions = ['posts.deleted_at IS NULL',
+                             "(posts.title LIKE ? ESCAPE '\\' OR posts.content LIKE ? ESCAPE '\\')"]
         params = [search_pattern, search_pattern]
 
         if not include_drafts:

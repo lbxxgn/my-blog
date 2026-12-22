@@ -7,6 +7,8 @@ from backend.models import create_optimized_image_record
 from backend.auth_decorators import login_required, role_required, api_key_required
 from backend.config import UPLOAD_FOLDER, ALLOWED_EXTENSIONS, MAX_IMAGE_BYTES
 from backend.utils.image_upload import ImageUploadError, store_image_upload
+from backend.utils.media_paths import to_storage_path
+from backend.utils.text import escape_like
 
 
 from . import admin_bp, mobile_bp, logger
@@ -40,7 +42,7 @@ def upload_image():
 
         image_hash = get_image_hash(str(stored.path))
         optimization_id = create_optimized_image_record(
-            original_path=str(stored.path),
+            original_path=to_storage_path(stored.path),
             original_hash=image_hash,
             status='pending'
         )
@@ -125,8 +127,8 @@ def media_library():
         try:
             for item in items:
                 item['references'] = conn.execute(
-                    'SELECT COUNT(*) AS c FROM posts WHERE deleted_at IS NULL AND content LIKE ?',
-                    (f'%{item["name"]}%',),
+                    "SELECT COUNT(*) AS c FROM posts WHERE deleted_at IS NULL AND content LIKE ? ESCAPE '\\'",
+                    (f'%{escape_like(item["name"])}%',),
                 ).fetchone()['c']
         finally:
             pass
@@ -145,8 +147,8 @@ def media_library_delete():
     with get_db_context() as conn:
         try:
             refs = conn.execute(
-                'SELECT COUNT(*) AS c FROM posts WHERE deleted_at IS NULL AND content LIKE ?',
-                (f'%{name}%',),
+                "SELECT COUNT(*) AS c FROM posts WHERE deleted_at IS NULL AND content LIKE ? ESCAPE '\\'",
+                (f'%{escape_like(name)}%',),
             ).fetchone()['c']
         finally:
             pass

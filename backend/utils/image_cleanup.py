@@ -464,3 +464,101 @@ def check_image_urls_with_progress(
         print()  # 进度条后换行
 
     return results
+
+
+# =============================================================================
+# 孤儿文件清理：扫描数据库所有文本字段，找出 uploads 下已无任何引用的文件
+# =============================================================================
+
+FILE_TOKEN_RE = re.compile(
+    r'[^/\s"\'<>()?#]+\.(?:jpe?g|png|gif|webp|bmp|avif|heic|heif|svg)',
+    re.IGNORECASE,
+)
+
+
+def collect_referenced_file_names(conn=None):
+    """收集数据库所有表中出现过的图片文件名（覆盖正文、草稿、修订、卡片、批注、设置等）。
+
+    不只看 posts.content：草稿和修订历史里也引用着图片，删掉对应文件会导致
+    恢复草稿/回滚修订时图片 404。
+    """
+    own = conn is None
+    if own:
+        conn = get_db_connection()
+    try:
+        tables = [
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+            if not row[0].startswith('posts_fts')
+        ]
+        names = set()
+        for table in tables:
+            rows = conn.execute(f'SELECT * FROM "{table}"').fetchall()
+            for row in rows:
+                for value in tuple(row):
+                    if isinstance(value, str) and '.' in value:
+                        names.update(FILE_TOKEN_RE.findall(value))
+        return names
+    finally:
+        if own:
+            conn.close()
+
+
+def find_orphan_uploads(conn=None, upload_folder=None):
+    """返回 uploads 下没有任何数据库引用的文件列表与统计。"""
+    from backend.config import UPLOAD_FOLDER
+    from pathlib import Path
+
+    names = collect_referenced_file_names(conn)
+    root = Path(upload_folder or UPLOAD_FOLDER)
+    orphans = []
+    total_files = 0
+    dirs = ('images', 'optimized', 'site')
+
+    def _scan(directory, skip_gitkeep=False):
+        nonlocal total_files
+        if not directory.is_dir():
+            return
+        for p in sorted(directory.iterdir()):
+            if not p.is_file():
+                continue
+            if skip_gitkeep and p.name == '.gitkeep':
+                continue
+            total_files += 1
+            if p.name not in names:
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    size = 0
+                orphans.append({'path': str(p), 'rel': str(p.relative_to(root)), 'size': size})
+
+    for sub in dirs:
+        _scan(root / sub)
+    _scan(root, skip_gitkeep=True)  # static/uploads 根目录散落的旧文件
+
+    return {
+        'total_files': total_files,
+        'referenced_names': len(names),
+        'orphan_count': len(orphans),
+        'orphan_bytes': sum(item['size'] for item in orphans),
+        'orphans': orphans,
+    }
+
+
+def cleanup_orphan_uploads(dry_run=True, upload_folder=None):
+    """清理 uploads 下无引用的孤儿文件；dry_run=True 时只返回清单不删除。"""
+    from pathlib import Path
+
+    report = find_orphan_uploads(upload_folder=upload_folder)
+    deleted = []
+    if not dry_run:
+        for item in report['orphans']:
+            try:
+                Path(item['path']).unlink()
+                deleted.append(item)
+            except OSError as exc:
+                print(f'   ⚠️ 删除失败: {item["path"]} ({exc})')
+    report['deleted_count'] = len(deleted)
+    report['deleted_bytes'] = sum(item['size'] for item in deleted)
+    return report

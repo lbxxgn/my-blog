@@ -266,8 +266,13 @@ uploadedUrls.push(imageUrl);}
 setPublishButtonState('发送中...');return uploadedUrls;}
 function preserveLeadingSpaces(text){// 将每行行首的空格/制表符转换为 &nbsp;，防止发布时被 trim 或 Markdown 吞掉
 return String(text||'').replace(/^[ \t]+/gm,function(match){const expanded=match.replace(/\t/g,'    ');return '&nbsp;'.repeat(expanded.length);});}
-function composePostContent(content,imageUrls){const trimmedContent=preserveLeadingSpaces(content).replace(/\s+$/,'');if(!imageUrls||imageUrls.length===0){return trimmedContent;}
-const imageMarkup=imageUrls.map(url=>`<img src="${escapeHtmlAttr(url)}"alt="">`).join('\n');return trimmedContent?`${trimmedContent}\n\n${imageMarkup}`:imageMarkup;}
+function composePostContent(content,imageUrls){// 纯文本须转为 HTML：转义特殊字符、保留行首缩进，并按段落包成 <p>，否则浏览器会把换行折叠成空格
+const text=String(content||'').replace(/\s+$/,'');
+const parts=[];
+if(text){const escaped=escapeHtml(text);
+preserveLeadingSpaces(escaped).split(/\r?\n/).forEach(line=>{parts.push(`<p>${line||'<br>'}</p>`);});}
+(imageUrls||[]).forEach(url=>{parts.push(`<p><img src="${escapeHtmlAttr(url)}" alt=""></p>`);});
+return parts.join('')||'<p><br></p>';}
 async function dataUrlToFile(dataUrl,fallbackName){if(!dataUrl||typeof dataUrl!=='string'||!dataUrl.startsWith('data:')){return null;}
 const response=await fetch(dataUrl);const blob=await response.blob();const mimeType=blob.type||'image/png';const extension=mimeType.split('/')[1]||'png';return new File([blob],fallbackName.replace(/\.\w+$/,`.${extension}`),{type:mimeType});}
 async function parseJsonResponse(response){const responseClone=response.clone();try{return await response.json();}catch(error){const text=await responseClone.text();return{success:false,error:text||'服务器返回了无法解析的响应'};}}
@@ -280,7 +285,7 @@ let html='<span class="tag-suggest-hint">选择标签</span>';suggestions.forEac
 bar.innerHTML=html;bar.style.display='flex';bar.querySelectorAll('[data-suggest-tag]').forEach(btn=>{btn.addEventListener('click',function(){applySuggestedTag(this.getAttribute('data-suggest-tag'));});});}
 function applySuggestedTag(name){const textarea=document.getElementById('mobileEditorTextarea');const bar=document.getElementById('mobileEditorTagSuggest');if(!name)return;mergeTagNames(parseTagNames(name));if(textarea&&activeHashToken){textarea.value=textarea.value.slice(0,activeHashToken.start)+textarea.value.slice(activeHashToken.end);textarea.selectionStart=textarea.selectionEnd=activeHashToken.start;textarea.focus();}
 activeHashToken=null;if(bar)bar.style.display='none';saveDraft();updatePublishButton();showToast(`已添加标签 #${name}`);}
-function buildTitleFromContent(content,imageCount=0){const normalized=String(content||'').replace(/<img[^>]*>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/gi,' ').replace(/\s+/g,' ').trim();const fallbackDate=formatMobilePostDate();if(!normalized){return imageCount>0?`图片随记 · ${fallbackDate}`:`移动随记 · ${fallbackDate}`;}
+function buildTitleFromContent(content,imageCount=0){const normalized=String(content||'').replace(/<img[^>]*>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/gi,' ').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();const fallbackDate=formatMobilePostDate();if(!normalized){return imageCount>0?`图片随记 · ${fallbackDate}`:`移动随记 · ${fallbackDate}`;}
 const titleCandidate=normalized.replace(/[。！？!?.，,、；;：:]+$/,'').slice(0,24).trim();if(titleCandidate.length>=6){return titleCandidate;}
 return`${titleCandidate||'移动随记'}· ${fallbackDate}`;}
 function formatMobilePostDate(){const now=new Date();const year=now.getFullYear();const month=String(now.getMonth()+1).padStart(2,'0');const day=String(now.getDate()).padStart(2,'0');return`${year}-${month}-${day}`;}

@@ -27,7 +27,8 @@ from backend.utils.image_cleanup import (
     check_image_url,
     check_image_urls_with_progress,
     print_cleanup_report,
-    CleanupLogger
+    CleanupLogger,
+    cleanup_orphan_uploads,
 )
 from backend.models import get_db_context
 from backend.config import get_backup_path
@@ -427,6 +428,9 @@ def main():
   # 检查外部图片可访问性
   python backend/image_cleanup_tool.py check-external
 
+  # 扫描/清理 uploads 下无引用的孤儿文件（默认只试运行）
+  python backend/image_cleanup_tool.py orphans --dry-run
+
   # 执行清理（不试运行）
   python backend/image_cleanup_tool.py local --force
         '''
@@ -434,7 +438,7 @@ def main():
 
     parser.add_argument(
         'mode',
-        choices=['local', 'all', 'fast-clean', 'check-external'],
+        choices=['local', 'all', 'fast-clean', 'check-external', 'orphans'],
         help='操作模式'
     )
 
@@ -507,6 +511,24 @@ def main():
 
     elif args.mode == 'check-external':
         check_external_images(show_progress=not args.no_progress)
+
+    elif args.mode == 'orphans':
+        print('🧹 孤儿文件清理（uploads 下无数据库引用的图片）\n')
+        print(f'{"="*60}')
+        print(f'试运行: {"是 (使用 --force 执行实际删除)" if dry_run else "否"}')
+        print(f'{"="*60}\n')
+        report = cleanup_orphan_uploads(dry_run=dry_run)
+        mb = report['orphan_bytes'] / 1024 / 1024
+        print(f"扫描文件: {report['total_files']} 个，数据库引用文件名: {report['referenced_names']} 个")
+        print(f"孤儿文件: {report['orphan_count']} 个，占用 {mb:.1f} MB")
+        for item in report['orphans'][:30]:
+            print(f"   - {item['rel']} ({item['size'] / 1024:.0f} KB)")
+        if len(report['orphans']) > 30:
+            print(f"   ... 还有 {len(report['orphans']) - 30} 个")
+        if dry_run:
+            print('\n💡 试运行未删除任何文件；确认无误后加 --force 执行实际删除')
+        else:
+            print(f"\n✅ 已删除 {report['deleted_count']} 个文件，释放 {report['deleted_bytes'] / 1024 / 1024:.1f} MB")
 
     print(f'\n💡 提示：数据库备份保存在: {get_backup_path()}')
 

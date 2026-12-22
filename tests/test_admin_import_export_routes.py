@@ -69,7 +69,9 @@ class TestExportRoutes:
         assert [post['title'] for post in data['posts']] == ['Exported Post']
 
     def test_export_markdown_returns_zip_with_posts_and_images(self, client, test_admin_user, export_env, temp_db):
-        create_post('Markdown Export', 'hello', True, None, test_admin_user['id'])
+        (export_env / 'static' / 'uploads' / 'images' / 'orphan.jpg').write_bytes(b'orphan')
+        create_post('Markdown Export', '<p>hello</p><img src="/static/uploads/images/keep.jpg">',
+                    True, None, test_admin_user['id'])
         _login(client, test_admin_user)
 
         response = client.get('/admin/export/markdown')
@@ -79,10 +81,13 @@ class TestExportRoutes:
             names = zf.namelist()
         assert any(name.startswith('posts/') and name.endswith('.md') for name in names)
         assert any(name == 'images/keep.jpg' for name in names)
+        # 只复制正文引用的图片，未被引用的孤儿图不进入导出包
+        assert 'images/orphan.jpg' not in names
         assert 'README.md' in names
 
     def test_export_full_contains_json_and_images(self, client, test_admin_user, export_env, temp_db):
-        create_post('Full Export', 'hello', True, None, test_admin_user['id'])
+        create_post('Full Export', '<p>hello</p><img src="/static/uploads/images/keep.jpg">',
+                    True, None, test_admin_user['id'])
         _login(client, test_admin_user)
 
         response = client.get('/admin/export/full')

@@ -2,13 +2,23 @@
 Pytest 配置和测试固件 (fixtures)
 """
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# 必须在导入任何 backend 模块之前设置：backend.app 在导入时就会执行 setup_logging
+# 并创建/缓存文件 handler，backend.config 也在导入时确定 EXPORT_DIR。
+# 否则 pytest 会把日志写进项目 logs/、把导出文件写进项目 exports/。
+_TEST_RUNTIME_DIR = Path(tempfile.mkdtemp(prefix='myblog_pytest_'))
+os.environ['LOG_DIR'] = str(_TEST_RUNTIME_DIR / 'logs')
+os.environ['EXPORT_DIR'] = str(_TEST_RUNTIME_DIR / 'exports')
+atexit.register(shutil.rmtree, _TEST_RUNTIME_DIR, ignore_errors=True)
 
 # 同时保留项目根目录和 backend 目录，兼容现有测试导入风格
 sys.path.insert(0, str(PROJECT_ROOT))

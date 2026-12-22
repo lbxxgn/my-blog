@@ -363,7 +363,7 @@
     "type": "table",
     "name": "optimized_images",
     "table": "optimized_images",
-    "sql": "CREATE TABLE optimized_images (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        original_path TEXT NOT NULL,\n        original_hash TEXT,\n        thumbnail_path TEXT,\n        medium_path TEXT,\n        large_path TEXT,\n        original_size INTEGER,\n        optimized_size INTEGER,\n        status TEXT DEFAULT 'pending',\n        error_message TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        completed_at TIMESTAMP\n    )"
+    "sql": "CREATE TABLE optimized_images (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        original_path TEXT NOT NULL,\n        original_hash TEXT,\n        thumbnail_path TEXT,\n        medium_path TEXT,\n        large_path TEXT,\n        original_size INTEGER,\n        optimized_size INTEGER,\n        status TEXT DEFAULT 'pending',\n        error_message TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        completed_at TIMESTAMP,\n        feed_path TEXT\n    )"
   },
   {
     "type": "table",

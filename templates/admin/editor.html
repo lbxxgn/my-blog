@@ -109,7 +109,7 @@
                         <div>
                             <label for="publish_at">定时发布</label>
                             <input type="datetime-local" id="publish_at" name="publish_at"
-                                   value="{{ post.publish_at|replace(' ', 'T')|truncate(16, true, '') if post and post.publish_at else '' }}">
+                                   value="{{ post.publish_at|localtime|replace(' ', 'T')|truncate(16, true, '') if post and post.publish_at else '' }}">
                         </div>
                     </div>
                 </details>

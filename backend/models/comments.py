@@ -79,9 +79,16 @@ def ensure_optimized_images_table():
                 status TEXT DEFAULT 'pending',
                 error_message TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                completed_at TIMESTAMP
+                completed_at TIMESTAMP,
+                feed_path TEXT
             )
         ''')
+        # 兼容旧表：ensure 时补上 feed_path 列
+        try:
+            from backend.utils.sqlite_schema import add_columns_if_missing
+            add_columns_if_missing(conn, 'optimized_images', [('feed_path', 'TEXT')])
+        except Exception:
+            pass
         cursor.execute('''
             CREATE INDEX IF NOT EXISTS idx_optimized_status
             ON optimized_images(status)
@@ -97,8 +104,11 @@ def ensure_optimized_images_table():
 
 
 def create_optimized_image_record(original_path, status='pending', original_hash=None):
-    """创建图片优化追踪记录。"""
+    """创建图片优化追踪记录（路径统一存相对项目根目录的格式）。"""
+    from backend.utils.media_paths import to_storage_path
+
     ensure_optimized_images_table()
+    original_path = to_storage_path(original_path)
 
     with get_db_context() as conn:
         cursor = conn.cursor()

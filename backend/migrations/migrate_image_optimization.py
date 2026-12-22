@@ -20,7 +20,8 @@ CREATE_TABLE = '''
         status TEXT DEFAULT 'pending',
         error_message TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        completed_at TIMESTAMP
+        completed_at TIMESTAMP,
+        feed_path TEXT
     )
 '''
 

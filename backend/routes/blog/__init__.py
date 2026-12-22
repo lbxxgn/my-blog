@@ -12,6 +12,7 @@ import re
 from backend.models import get_db_context
 from backend.config import BASE_DIR
 from backend.utils.hdr import hdr_master_path_for, hdr_mime_type
+from backend.utils.media_paths import to_storage_path
 
 logger = logging.getLogger(__name__)
 
@@ -49,15 +50,18 @@ IMG_SRC_ATTR_PATTERN = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 
 
 def _optimized_abs_to_url(abs_path, project_root):
-    """把优化图绝对路径转成可访问的 /static URL；越界或文件不存在则返回 None。"""
+    """把优化图路径（相对项目根目录的存储路径，或历史绝对路径）转成可访问的 /static URL；
+    越界或文件不存在则返回 None。"""
     try:
-        path = os.path.normpath(str(abs_path or ''))
+        rel = to_storage_path(abs_path)
+        if not rel or rel.startswith('/'):
+            return None
         root = os.path.normpath(str(project_root))
+        path = os.path.normpath(os.path.join(root, rel))
         if not path.startswith(root + os.sep):
             return None
-        rel = path[len(root):].lstrip('/')
         if (project_root / rel).exists():
-            return '/' + rel
+            return '/' + rel.lstrip('/')
     except Exception:
         return None
     return None
@@ -103,7 +107,7 @@ def get_optimized_image_url(original_url, size='medium'):
         if size not in valid_sizes:
             logger.warning(f"Invalid size parameter: {size}, using 'medium'")
             size = 'medium'
-        resolved_size = 'medium' if size == 'feed' else size
+        resolved_size = size
 
         # 项目根目录：用 config.BASE_DIR，避免依赖 __file__ 的层级（拆包后易错）
         project_root = BASE_DIR
@@ -128,6 +132,8 @@ def get_optimized_image_url(original_url, size='medium'):
         # 从URL构建完整文件路径
         # /static/uploads/images/xxx.jpg -> /path/to/project/static/uploads/images/xxx.jpg
         full_path = project_root / original_url.lstrip('/')
+        # 库里统一存相对 BASE_DIR 的路径；同时兼容未迁移的历史绝对路径
+        storage_rel = to_storage_path(full_path)
 
         # 查询数据库获取优化后的图片路径（SELECT * 兼容没有 feed_path 列的旧库）
         with get_db_context() as conn:
@@ -136,9 +142,11 @@ def get_optimized_image_url(original_url, size='medium'):
             cursor.execute('''
                 SELECT *
                 FROM optimized_images
-                WHERE original_path = ?
+                WHERE (original_path = ? OR original_path = ? OR original_path LIKE ?)
                 AND status = 'completed'
-            ''', (str(full_path),))
+                ORDER BY id DESC
+                LIMIT 1
+            ''', (storage_rel, str(full_path), '%/' + storage_rel))
 
             result = cursor.fetchone()
 
@@ -296,14 +304,18 @@ def get_optimized_srcset(original_url):
                             candidates.append(candidate)
             elif '/uploads/images/' in original_url:
                 full_path = project_root / original_url.split('?', 1)[0].lstrip('/')
+                storage_rel = to_storage_path(full_path)
                 with get_db_context() as conn:
                     row = conn.execute(
                         '''
                         SELECT *
                         FROM optimized_images
-                        WHERE original_path = ? AND status = 'completed'
+                        WHERE (original_path = ? OR original_path = ? OR original_path LIKE ?)
+                          AND status = 'completed'
+                        ORDER BY id DESC
+                        LIMIT 1
                         ''',
-                        (str(full_path),),
+                        (storage_rel, str(full_path), '%/' + storage_rel),
                     ).fetchone()
                 candidates = _row_optimized_sizes(row, project_root)
 

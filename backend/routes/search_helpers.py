@@ -14,6 +14,7 @@ from flask import url_for
 from backend.ai_services.embeddings import embed_text, get_embedding_config
 from backend.models import get_db_context, get_user_by_id, post_listing_visibility
 from backend.models.embeddings import search_similar
+from backend.utils.text import escape_like
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def unified_search(user_id, query, limit=6):
     if not query:
         return result
 
-    pattern = f'%{query}%'
+    pattern = f'%{escape_like(query)}%'
     with get_db_context() as conn:
         try:
             cursor = conn.cursor()
@@ -66,7 +67,7 @@ def unified_search(user_id, query, limit=6):
                 SELECT id, type, title, content, created_at
                 FROM posts
                 WHERE is_published = 1 AND post_type = 'blog' AND deleted_at IS NULL
-                  AND (title LIKE ? OR content LIKE ?)
+                  AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
                 ORDER BY created_at DESC LIMIT ?
             ''', (pattern, pattern, limit))
             for row in cursor.fetchall():
@@ -84,7 +85,7 @@ def unified_search(user_id, query, limit=6):
                 SELECT id, title, content
                 FROM posts
                 WHERE post_type = 'knowledge' AND deleted_at IS NULL AND author_id = ?
-                  AND (title LIKE ? OR content LIKE ?)
+                  AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
                 ORDER BY created_at DESC LIMIT ?
             ''', (user_id, pattern, pattern, limit))
             for row in cursor.fetchall():
@@ -106,14 +107,14 @@ def search_cards_and_annotations(user_id, query, limit=20):
     result = {'cards': [], 'annotations': []}
     if not user_id or not query:
         return result
-    pattern = f'%{query}%'
+    pattern = f'%{escape_like(query)}%'
     with get_db_context() as conn:
         try:
             cursor = conn.cursor()
             cursor.execute('''
                 SELECT id, title, content, status, created_at
                 FROM cards
-                WHERE user_id = ? AND (title LIKE ? OR content LIKE ?)
+                WHERE user_id = ? AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
                 ORDER BY created_at DESC LIMIT ?
             ''', (user_id, pattern, pattern, limit))
             for row in cursor.fetchall():
@@ -127,7 +128,7 @@ def search_cards_and_annotations(user_id, query, limit=20):
             cursor.execute('''
                 SELECT id, source_url, annotation_text, note, created_at
                 FROM card_annotations
-                WHERE user_id = ? AND (annotation_text LIKE ? OR note LIKE ? OR source_url LIKE ?)
+                WHERE user_id = ? AND (annotation_text LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR source_url LIKE ? ESCAPE '\\')
                 ORDER BY created_at DESC LIMIT ?
             ''', (user_id, pattern, pattern, pattern, limit))
             for row in cursor.fetchall():

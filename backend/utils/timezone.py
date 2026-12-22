@@ -31,6 +31,11 @@ def to_local(dt):
     return dt + LOCAL_OFFSET
 
 
+def local_to_utc(dt):
+    """naive 本地（UTC+8）datetime -> naive UTC datetime"""
+    return dt - LOCAL_OFFSET
+
+
 def utc_to_local(value, fmt=DEFAULT_FMT):
     """UTC 时间（字符串或 datetime）-> 本地（UTC+8）格式化字符串。
 

@@ -87,11 +87,27 @@ class TestOptimizedLookup:
 
         assert result == '/static/uploads/optimized/hash123_medium.webp'
 
+    def test_feed_size_prefers_feed_path(self, project, temp_db):
+        _touch(project, 'static/uploads/images/photo.jpg')
+        medium = _touch(project, 'static/uploads/optimized/hash123_medium.webp')
+        feed = _touch(project, 'static/uploads/optimized/hash123_feed.webp')
+        _insert_image_record(
+            str(project / 'static/uploads/images/photo.jpg'),
+            medium_path=str(medium),
+            feed_path=str(feed),
+        )
+
+        result = blog_routes.get_optimized_image_url(
+            '/static/uploads/images/photo.jpg', 'feed'
+        )
+
+        assert result == '/static/uploads/optimized/hash123_feed.webp'
+
 
 class TestOriginalPathMismatch:
-    """original_path 必须与当前部署的绝对路径完全一致。"""
+    """original_path 规范化：相对路径与旧绝对路径（含旧项目目录）都能命中。"""
 
-    def test_record_from_another_machine_is_not_used(self, project, temp_db):
+    def test_legacy_absolute_path_from_another_machine_is_matched_via_suffix(self, project, temp_db):
         _touch(project, 'static/uploads/images/photo.jpg')
         _touch(project, 'static/uploads/optimized/hash123_medium.webp')
         _insert_image_record(
@@ -103,21 +119,21 @@ class TestOriginalPathMismatch:
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
-        assert result == '/static/uploads/images/photo.jpg'
+        assert result == '/static/uploads/optimized/hash123_medium.webp'
 
-    def test_relative_original_path_is_not_matched(self, project, temp_db):
+    def test_relative_original_path_is_matched(self, project, temp_db):
         _touch(project, 'static/uploads/images/photo.jpg')
         _touch(project, 'static/uploads/optimized/hash123_medium.webp')
         _insert_image_record(
             'static/uploads/images/photo.jpg',
-            medium_path=str(project / 'static/uploads/optimized/hash123_medium.webp'),
+            medium_path='static/uploads/optimized/hash123_medium.webp',
         )
 
         result = blog_routes.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
-        assert result == '/static/uploads/images/photo.jpg'
+        assert result == '/static/uploads/optimized/hash123_medium.webp'
 
     def test_pending_record_is_ignored(self, project, temp_db):
         _touch(project, 'static/uploads/images/photo.jpg')

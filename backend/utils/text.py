@@ -11,7 +11,17 @@ __all__ = [
     'truncate_text',
     'auto_title',
     'heuristic_summary',
+    'escape_like',
 ]
+
+
+def escape_like(value):
+    """转义 SQL LIKE 模式里的通配符（配合 ``ESCAPE '\\'`` 使用）。
+
+    用户搜索 ``100%`` 或 ``a_b`` 时，不转义会把 ``%``/``_`` 当成通配符，
+    返回大量无关结果。
+    """
+    return str(value or '').replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
 
 def strip_html_tags(html_content):

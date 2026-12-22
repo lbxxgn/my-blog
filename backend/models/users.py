@@ -183,14 +183,19 @@ def get_all_users():
 
 
 def create_user(username, password_hash, role='author', display_name=None, bio=None):
-    """创建新用户（扩展版，支持角色和显示名称）"""
+    """创建新用户（扩展版，支持角色和显示名称）
+
+    AI 配置必须显式写入：旧库（经由 migrate_ai_features 迁移）里
+    users.ai_provider 的列默认值仍是已废弃的 'openai'，不写会落到旧默认值上。
+    """
     with get_db_context() as conn:
         cursor = conn.cursor()
         try:
             cursor.execute('''
-                INSERT INTO users (username, password_hash, role, display_name, bio)
-                VALUES (?, ?, ?, ?, ?)
-            ''', (username, password_hash, role, display_name, bio))
+                INSERT INTO users (username, password_hash, role, display_name, bio,
+                                   ai_provider, ai_model)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''', (username, password_hash, role, display_name, bio, 'dashscope', 'qwen-turbo'))
             return cursor.lastrowid
         except sqlite3.IntegrityError:
             return None

@@ -101,6 +101,9 @@ UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 # 全量备份存放目录（可通过环境变量 BACKUP_DIR 覆盖）
 BACKUP_DIR = Path(os.environ.get('BACKUP_DIR') or (BASE_DIR / 'backups'))
 
+# 后台导出产物目录（可通过环境变量 EXPORT_DIR 覆盖；测试在 conftest 里指向临时目录）
+EXPORT_DIR = Path(os.environ.get('EXPORT_DIR') or (BASE_DIR / 'exports'))
+
 # 自动备份策略（默认每周一次，只保留最近 5 份自动备份）
 BACKUP_SCHEDULE_ENABLED = (
     os.environ.get('BACKUP_SCHEDULE_ENABLED', 'True').lower() in ('true', '1', 'yes')
