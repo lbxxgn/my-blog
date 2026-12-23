@@ -115,6 +115,48 @@
   },
   {
     "type": "index",
+    "name": "idx_companion_conversation_general",
+    "table": "companion_conversations",
+    "sql": "CREATE UNIQUE INDEX idx_companion_conversation_general\n            ON companion_conversations(user_id) WHERE post_id IS NULL\n        "
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_conversation_post",
+    "table": "companion_conversations",
+    "sql": "CREATE UNIQUE INDEX idx_companion_conversation_post\n            ON companion_conversations(user_id, post_id) WHERE post_id IS NOT NULL\n        "
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_evidence_memory",
+    "table": "companion_memory_evidence",
+    "sql": "CREATE INDEX idx_companion_evidence_memory ON companion_memory_evidence(memory_id)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_memories_user",
+    "table": "companion_memories",
+    "sql": "CREATE INDEX idx_companion_memories_user ON companion_memories(user_id, status, updated_at DESC)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_memory_events_user",
+    "table": "companion_memory_events",
+    "sql": "CREATE INDEX idx_companion_memory_events_user\n            ON companion_memory_events(user_id, created_at DESC, id DESC)\n        "
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_messages_conversation",
+    "table": "companion_messages",
+    "sql": "CREATE INDEX idx_companion_messages_conversation ON companion_messages(conversation_id, id)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_reviews_user",
+    "table": "companion_reviews",
+    "sql": "CREATE INDEX idx_companion_reviews_user\n            ON companion_reviews(user_id, period DESC)\n        "
+  },
+  {
+    "type": "index",
     "name": "idx_created_at",
     "table": "posts",
     "sql": "CREATE INDEX idx_created_at ON posts(created_at DESC)"
@@ -303,7 +345,7 @@
     "type": "table",
     "name": "ai_tag_history",
     "table": "ai_tag_history",
-    "sql": "CREATE TABLE ai_tag_history (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            post_id INTEGER NOT NULL,\n            user_id INTEGER NOT NULL,\n            prompt TEXT,\n            generated_tags TEXT,\n            model_used TEXT,\n            tokens_used INTEGER,\n            cost DECIMAL(10, 6),\n            currency TEXT DEFAULT 'USD',\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,\n            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n        )"
+    "sql": "CREATE TABLE \"ai_tag_history\" (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    post_id INTEGER,\n                    user_id INTEGER NOT NULL,\n                    prompt TEXT,\n                    generated_tags TEXT,\n                    model_used TEXT,\n                    tokens_used INTEGER,\n                    cost DECIMAL(10, 6),\n                    currency TEXT DEFAULT 'USD',\n                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,\n                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n                )"
   },
   {
     "type": "table",
@@ -340,6 +382,54 @@
     "name": "comments",
     "table": "comments",
     "sql": "CREATE TABLE comments (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            post_id INTEGER NOT NULL,\n            author_name TEXT NOT NULL,\n            author_email TEXT,\n            content TEXT NOT NULL,\n            is_visible BOOLEAN DEFAULT 1,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n        )"
+  },
+  {
+    "type": "table",
+    "name": "companion_conversations",
+    "table": "companion_conversations",
+    "sql": "CREATE TABLE \"companion_conversations\" (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    user_id INTEGER NOT NULL,\n                    post_id INTEGER,\n                    title TEXT NOT NULL,\n                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n                    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n                )"
+  },
+  {
+    "type": "table",
+    "name": "companion_memories",
+    "table": "companion_memories",
+    "sql": "CREATE TABLE companion_memories (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        kind TEXT NOT NULL,\n        content TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'candidate',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_memory_events",
+    "table": "companion_memory_events",
+    "sql": "CREATE TABLE companion_memory_events (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                memory_id INTEGER NOT NULL,\n                user_id INTEGER NOT NULL,\n                event_type TEXT NOT NULL,\n                content TEXT NOT NULL,\n                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                FOREIGN KEY (memory_id) REFERENCES companion_memories(id) ON DELETE CASCADE,\n                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n            )"
+  },
+  {
+    "type": "table",
+    "name": "companion_memory_evidence",
+    "table": "companion_memory_evidence",
+    "sql": "CREATE TABLE companion_memory_evidence (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        memory_id INTEGER NOT NULL,\n        post_id INTEGER NOT NULL,\n        quote TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (memory_id) REFERENCES companion_memories(id) ON DELETE CASCADE,\n        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,\n        UNIQUE(memory_id, post_id, quote)\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_messages",
+    "table": "companion_messages",
+    "sql": "CREATE TABLE companion_messages (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        conversation_id INTEGER NOT NULL,\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, sources_json TEXT NOT NULL DEFAULT '[]',\n        FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_post_analysis",
+    "table": "companion_post_analysis",
+    "sql": "CREATE TABLE companion_post_analysis (\n        user_id INTEGER NOT NULL,\n        post_id INTEGER NOT NULL,\n        content_hash TEXT NOT NULL,\n        analyzed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        PRIMARY KEY (user_id, post_id),\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_reviews",
+    "table": "companion_reviews",
+    "sql": "CREATE TABLE companion_reviews (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                user_id INTEGER NOT NULL,\n                period TEXT NOT NULL,\n                status TEXT NOT NULL DEFAULT 'pending',\n                content TEXT NOT NULL DEFAULT '',\n                sources_json TEXT NOT NULL DEFAULT '[]',\n                source_count INTEGER NOT NULL DEFAULT 0,\n                model TEXT,\n                tokens_used INTEGER NOT NULL DEFAULT 0,\n                error TEXT,\n                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                UNIQUE(user_id, period),\n                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n            )"
+  },
+  {
+    "type": "table",
+    "name": "companion_settings",
+    "table": "companion_settings",
+    "sql": "CREATE TABLE companion_settings (\n        user_id INTEGER PRIMARY KEY,\n        enabled BOOLEAN NOT NULL DEFAULT 0,\n        include_private BOOLEAN NOT NULL DEFAULT 0,\n        include_unpublished BOOLEAN NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",

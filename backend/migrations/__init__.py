@@ -53,6 +53,8 @@ MIGRATIONS = [
     ('015_background_tasks', '持久化后台任务队列', 'backend.migrations.migrate_background_tasks', 'migrate'),
     ('016_drop_duplicate_index', '移除冗余索引 idx_post_type', 'backend.migrations.migrate_drop_duplicate_index', 'migrate'),
     ('017_optimized_image_paths', '优化图路径规范化（绝对路径改相对路径并回填 feed_path）', 'backend.migrations.migrate_optimized_image_paths', 'migrate'),
+    ('018_companion', '个人成长伴侣设置、记忆、证据与单篇对话', 'backend.migrations.migrate_companion', 'migrate'),
+    ('019_companion_phase2', '伴侣自由对话、历史引用、记忆事件与月度回顾', 'backend.migrations.migrate_companion_phase2', 'migrate'),
 ]
 
 

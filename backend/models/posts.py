@@ -106,6 +106,7 @@ def create_post(title, content, is_published=False, category_id=None, author_id=
 
         conn.commit()
         _enqueue_post_embedding(post_id, post_type)
+        _enqueue_companion_analysis(post_id, author_id)
         return post_id
 
 def update_post(post_id, title, content, is_published, category_id=None, access_level=None, access_password=None, type=None, content_format=None):
@@ -166,6 +167,7 @@ def update_post(post_id, title, content, is_published, category_id=None, access_
 
         conn.commit()
         _enqueue_post_embedding(post_id)
+        _enqueue_companion_analysis(post_id)
         return True
 
 def delete_post(post_id):
@@ -743,6 +745,15 @@ def verify_post_password(post_id, password):
         logger.info(f"[Password Verify] Password match: {result}")
 
         return result
+
+
+def _enqueue_companion_analysis(post_id, user_id=None):
+    """保存日常记录后更新伴侣记忆；任何失败都不影响文章写入。"""
+    try:
+        from backend.tasks.companion_task import enqueue_companion_analysis
+        enqueue_companion_analysis(post_id, user_id)
+    except Exception:
+        pass
 
 
 # ==================== Embedding 钩子（best-effort，绝不阻断写路径） ====================

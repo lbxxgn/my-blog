@@ -8,7 +8,7 @@ __all__ = ['register_blueprints']
 
 def register_blueprints(app):
     from backend.routes import (
-        admin_bp, ai_bp, api_bp, auth_bp, blog_bp, knowledge_base_bp, knowledge_bp,
+        admin_bp, ai_bp, api_bp, auth_bp, blog_bp, companion_bp, knowledge_base_bp, knowledge_bp,
     )
     from backend.routes.admin import mobile_bp
     from backend.routes.drafts import drafts_bp
@@ -26,6 +26,7 @@ def register_blueprints(app):
         (knowledge_bp, '/knowledge'),
         (drafts_bp, ''),
         (review_bp, ''),
+        (companion_bp, ''),
         (legacy_bp, ''),
         # 移动端（无 CSRF 保护，使用 API Key 认证；路由见 admin/media.py）
         (mobile_bp, '/mobile'),

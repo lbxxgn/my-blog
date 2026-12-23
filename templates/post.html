@@ -137,6 +137,12 @@
         </div>
     </div>
     {% endif %}
+    {% if session.get('user_id') == post.author_id %}
+    <div class="precipitate-section post-ai-actions">
+        <a class="btn btn-sm" href="{{ url_for('companion.companion_page', post_id=post.id) }}">和伴侣聊聊这篇</a>
+        <span class="precipitate-hint">伴侣只读取你在隐私设置中允许的日常记录。</span>
+    </div>
+    {% endif %}
 
     <!-- QR Code Modal -->
     <div class="modal-overlay">
