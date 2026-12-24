@@ -131,24 +131,19 @@
 
 .companion-home-widget {
     border-color: color-mix(in srgb, var(--primary-color) 22%, var(--border-color));
+    padding: 14px;
 }
 
 .companion-home-header {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 10px;
+    margin-bottom: 6px;
 }
 
 .companion-home-header .widget-title {
-    margin: 0 0 3px;
-}
-
-.companion-home-header p {
     margin: 0;
-    color: var(--text-secondary);
-    font-size: 12px;
 }
 
 .companion-inline-link {
@@ -162,7 +157,7 @@
     text-decoration: none;
     white-space: nowrap;
     font-size: 12px;
-    padding: 3px 0;
+    padding: 0;
 }
 
 .companion-full-link:hover,
@@ -171,25 +166,6 @@
     text-decoration: underline;
 }
 
-.companion-home-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 8px;
-}
-
-.companion-home-chips button {
-    border: 1px solid var(--border-color);
-    border-radius: 999px;
-    background: var(--bg-color);
-    color: var(--text-secondary);
-    cursor: pointer;
-    font-size: 11px;
-    line-height: 1.4;
-    padding: 4px 9px;
-}
-
-.companion-home-chips button:hover,
 .companion-prompt-chips button:hover {
     border-color: var(--primary-color);
     color: var(--primary-color);
@@ -207,9 +183,10 @@
 }
 
 .companion-home-messages {
-    min-height: 110px;
-    max-height: 260px;
-    padding: 6px 0 10px;
+    min-height: 220px;
+    max-height: min(48vh, 400px);
+    gap: 8px;
+    padding: 4px 4px 8px 0;
 }
 
 .companion-message {
@@ -249,8 +226,13 @@
 
 .companion-home-messages .companion-message {
     font-size: 13px;
-    max-width: 94%;
-    padding: 8px 10px;
+    line-height: 1.6;
+    max-width: 100%;
+    padding: 7px 10px;
+}
+
+.companion-home-messages .companion-message.is-user {
+    max-width: 88%;
 }
 
 .companion-home-messages .companion-message-role {
@@ -316,10 +298,14 @@
     padding: 12px;
 }
 
-.companion-home-form,
 .companion-chat-form {
     border-top: 1px solid var(--border-color);
     padding-top: 10px;
+}
+
+.companion-home-form {
+    border-top: 1px solid var(--border-color);
+    padding-top: 8px;
 }
 
 .companion-home-input-row {
@@ -331,7 +317,7 @@
 .companion-home-input-row textarea {
     flex: 1;
     min-width: 0;
-    min-height: 58px;
+    min-height: 40px;
     max-height: 110px;
     resize: none;
     border: 1px solid var(--border-color);
@@ -341,7 +327,7 @@
     font: inherit;
     font-size: 13px;
     line-height: 1.5;
-    padding: 9px 10px;
+    padding: 8px 10px;
 }
 
 .companion-home-input-row textarea:focus {
@@ -379,27 +365,15 @@
     opacity: .6;
 }
 
-.companion-home-meta {
-    align-items: center;
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 7px;
-    min-height: 24px;
-}
-
-.companion-home-meta select {
-    border: 0;
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: pointer;
-    font-size: 11px;
-    padding: 2px 0;
-}
-
-.companion-home-meta .companion-status {
-    text-align: right;
+.companion-home-status {
+    display: block;
+    font-size: 12px;
     line-height: 1.4;
+    margin-top: 6px;
+}
+
+.companion-home-status:empty {
+    display: none;
 }
 
 .companion-status {
