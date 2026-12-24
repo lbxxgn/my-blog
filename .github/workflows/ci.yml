@@ -35,6 +35,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend assets required by backend tests
+        run: ./scripts/build-frontend.sh
+
       - name: Run checks
         run: make check
 
@@ -122,4 +132,6 @@ jobs:
       - name: Audit Python dependencies
         run: |
           python -m pip install --upgrade pip pip-audit
-          pip-audit -r requirements.txt
+          # 临时例外：项目未使用 ImageMath；PyPI 尚未发布修复版 13.1.0，发布后升级并移除此项。
+          # https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940

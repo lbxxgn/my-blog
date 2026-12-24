@@ -974,9 +974,10 @@
 
     .kb-search-bar input {
         grid-column: 1 / -1;
+        width: 100%;
+        min-width: 0;
     }
 
-    .kb-search-bar input,
     .kb-search-bar .u-box-sm {
         width: 100%;
         min-width: 0;

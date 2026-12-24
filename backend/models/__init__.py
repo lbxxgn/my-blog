@@ -10,6 +10,7 @@
 - tags.py          标签
 - comments.py      评论与图片优化记录
 - cards.py         卡片与标注
+- companion.py     个人成长伴侣设置、记忆、单篇与连续对话、月度回顾
 - revisions.py     文章修订历史
 - site_settings.py 站点键值配置
 - ai_catalog.py    AI 提供商与模型目录
@@ -30,6 +31,7 @@ from . import (
     cards,
     categories,
     comments,
+    companion,
     db,
     knowledge,
     posts,
@@ -42,7 +44,7 @@ from . import (
 
 # 聚合顺序即文档顺序；同一名称不应出现在两个模块的 __all__ 中
 _MODULES = (
-    db, utils, tags, categories, users, cards, posts, comments,
+    db, utils, tags, categories, users, cards, posts, comments, companion,
     knowledge, revisions, site_settings, ai_catalog,
 )
 

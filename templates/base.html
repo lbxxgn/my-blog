@@ -88,6 +88,7 @@
                     <li><a href="{{ url_for('admin.admin_dashboard') }}">内容</a></li>
                     <li><a href="{{ url_for('knowledge.index') }}">知识库</a></li>
                     <li><a href="{{ url_for('review.review_page') }}">回顾</a></li>
+                    <li><a href="{{ url_for('companion.companion_page') }}">伴侣</a></li>
                     {% if session.get('role') == 'admin' %}
                     <li class="dropdown">
                         <button type="button" class="dropdown-toggle" aria-expanded="false">
@@ -143,6 +144,7 @@
                         <span class="admin-sidebar-label">工具</span>
                         <a href="{{ url_for('knowledge.index') }}">知识库</a>
                         <a href="{{ url_for('review.review_page') }}">回顾</a>
+                        <a href="{{ url_for('companion.companion_page') }}">伴侣</a>
                         <a href="{{ url_for('admin.export_page') }}" class="{% if request.path.startswith('/admin/export') %}active{% endif %}" {% if request.path.startswith('/admin/export') %}aria-current="page"{% endif %}>数据导出</a>
                         <a href="{{ url_for('admin.import_page') }}" class="{% if request.path.startswith('/admin/import') %}active{% endif %}" {% if request.path.startswith('/admin/import') %}aria-current="page"{% endif %}>数据导入</a>
                     </div>
@@ -311,6 +313,10 @@
                     <a href="{{ url_for('review.review_page') }}" class="profile-link">
                         
                         <span class="profile-link-label">回顾</span>
+                        <span>→</span>
+                    </a>
+                    <a href="{{ url_for('companion.companion_page') }}" class="profile-link">
+                        <span class="profile-link-label">伴侣</span>
                         <span>→</span>
                     </a>
                     <a href="{{ url_for('auth.change_password') }}" class="profile-link">

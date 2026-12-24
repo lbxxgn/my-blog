@@ -112,6 +112,12 @@ def _run_task(app, task):
     elif kind == 'embedding':
         from backend.tasks.embedding_task import process_embedding
         process_embedding(payload['source_type'], payload['source_id'])
+    elif kind == 'companion_extract':
+        from backend.tasks.companion_task import process_companion_analysis
+        process_companion_analysis(payload['user_id'], payload['post_id'])
+    elif kind == 'companion_monthly':
+        from backend.services.companion_review import process_monthly_review
+        process_monthly_review(payload['user_id'], payload['period'])
     else:
         raise ValueError(f'unknown task kind: {kind}')
 
