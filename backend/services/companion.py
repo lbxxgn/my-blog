@@ -32,7 +32,7 @@ from backend.ai_services.companion import (
 logger = logging.getLogger(__name__)
 
 MEMORY_KINDS = {'experience', 'preference', 'theme', 'pattern', 'change'}
-CHAT_MODES = {'understand', 'clarify', 'perspective', 'decision'}
+CHAT_MODES = {'chat', 'understand', 'clarify', 'perspective', 'decision'}
 
 
 class CompanionContentError(Exception):

@@ -105,7 +105,7 @@
                 if (input) input.focus();
                 return;
             }
-            var mode = modeSelect ? modeSelect.value : 'understand';
+            var mode = modeSelect ? modeSelect.value : (urls.defaultMode || 'understand');
             render(state.messages);
             global.Companion.appendMessageNode(
                 messagesEl, 'user', message || '请先读读这条记录', 'is-pending');

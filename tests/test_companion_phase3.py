@@ -147,6 +147,10 @@ def test_home_studio_admin_and_article_entry_placement(client, test_user):
     home = client.get('/').get_data(as_text=True)
     assert 'companion-home-widget' in home
     assert 'data-compact="1"' in home
+    assert 'data-default-mode="chat"' in home
+    assert 'companion-home-chips' not in home
+    assert 'data-chat-prompt' not in home
+    assert 'data-chat-mode' not in home
 
     index_template = Path('templates/index.html').read_text(encoding='utf-8')
     assert (
@@ -391,7 +395,8 @@ def test_decision_validation_and_profile_api(client, test_user, monkeypatch):
     user_id = test_user['id']
     _enable(user_id)
     _configure_ai(user_id)
-    _use_provider(monkeypatch, Phase3Provider())
+    provider = Phase3Provider()
+    _use_provider(monkeypatch, provider)
     _login(client, test_user)
 
     assert client.post('/api/companion/decisions', json={
@@ -410,6 +415,16 @@ def test_decision_validation_and_profile_api(client, test_user, monkeypatch):
         'message': '一个需要选择的念头', 'mode': 'decision', 'compact': True,
     })
     assert chat_response.status_code == 200, chat_response.get_json()
+
+    natural_chat = client.post('/api/companion/general-conversation', json={
+        'message': '周末想出去走走，你觉得爬山还是逛公园好？', 'mode': 'chat', 'compact': True,
+    })
+    assert natural_chat.status_code == 200, natural_chat.get_json()
+    chat_prompt = provider.calls[-1]['prompt']
+    assert '直接给出具体回应' in chat_prompt
+    assert '不急着给建议' not in chat_prompt
+    assert '220 字以内' in chat_prompt
+
     assert client.post('/api/companion/general-conversation', json={
         'message': '坏模式', 'mode': 'unknown',
     }).status_code == 400

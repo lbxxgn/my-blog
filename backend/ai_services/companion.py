@@ -155,6 +155,7 @@ def generate_general_response(user_id, memories, history, message, related_recor
                               decision_context='', compact=False):
     provider = provider or create_companion_provider(user_id)
     mode_instructions = {
+        'chat': '像熟悉的朋友一样自然聊天：对方想倾诉时先理解接住，对方提问、讨论或征求意见时直接给出具体回应、看法或建议，不绕弯子，不强行共情，也不刻意反问。',
         'understand': '先准确理解对方的处境与感受，接住情绪，不急着给建议。',
         'clarify': '帮助区分事实、感受、猜测和真正需要思考的问题。',
         'perspective': '提供一个有依据的不同角度，指出可能被忽略的因素或内在矛盾。',
