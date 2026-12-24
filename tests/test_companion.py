@@ -52,7 +52,7 @@ class FakeProvider:
                     },
                 ],
             }, ensure_ascii=False)
-        elif '证据约束的自然回应' in prompt:
+        elif '直接回对方这句话' in prompt:
             text = json.dumps({
                 'reply': '你记录里的矛盾值得继续看看。你真正担心的是时间不够，还是事情并不符合你的期待？',
                 'used_post_ids': [], 'used_hypothesis_ids': [], 'used_assertion_ids': [],

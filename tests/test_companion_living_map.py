@@ -55,6 +55,7 @@ from backend.services.companion_decision import (
     review_decision_card,
 )
 from backend.utils.timezone import local_now, local_to_utc
+from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -115,7 +116,7 @@ class LivingProvider:
             return self._result({
                 'reply': self.last_blind_reply, 'used_post_ids': [], 'key_conditions': ['现金流底线'],
             })
-        if '证据约束的自然回应' in prompt:
+        if CHAT_RESPONSE_MARKER in prompt:
             if self.chat_handler:
                 data = self.chat_handler(prompt)
                 if data is not None:
@@ -261,7 +262,7 @@ def test_blind_context_and_chat_strictly_isolated_from_labels_and_history(test_u
     assert result['blind_comparison']
 
     blind_prompts = [c['prompt'] for c in provider.calls if '不带过去印象的独立盲评' in c['prompt']]
-    full_prompts = [c['prompt'] for c in provider.calls if '证据约束的自然回应' in c['prompt']]
+    full_prompts = [c['prompt'] for c in provider.calls if CHAT_RESPONSE_MARKER in c['prompt']]
     assert len(blind_prompts) == 1
     assert len(full_prompts) == 1
     blind_prompt = blind_prompts[0]
@@ -281,7 +282,7 @@ def test_blind_context_and_chat_strictly_isolated_from_labels_and_history(test_u
     assert provider.last_blind_reply in full_prompt
     assert '<independent_blind_review>' in full_prompt
     blind_index = next(i for i, c in enumerate(provider.calls) if '不带过去印象的独立盲评' in c['prompt'])
-    full_index = next(i for i, c in enumerate(provider.calls) if '证据约束的自然回应' in c['prompt'])
+    full_index = next(i for i, c in enumerate(provider.calls) if CHAT_RESPONSE_MARKER in c['prompt'])
     assert blind_index < full_index
 
     # 消息持久化 meta，GET 会话接口原样返回双视角卡数据。

@@ -56,6 +56,29 @@
                     <input type="checkbox" name="proactive_enabled" {% if settings.proactive_enabled %}checked{% endif %}>
                     <span><strong>允许低频主动接回（出现在你们的对话流里）</strong><small>只接回到期回看、约定续聊、重要新证据或直接冲突；间隔至少 3 天、同话题冷却 14 天、夜间 22:00–08:00 安静，没话说就保持沉默。你还可选外部定时命令 flask companion-proactive。</small></span>
                 </label>
+                <div class="companion-setting-row companion-voice-settings" style="display:block">
+                    <strong>伴侣性格与说话方式</strong>
+                    <small>留空时使用内置的自然朋友人设。想让它有自己的名字、性格底色和说话习惯，可以直接写一段话（1500 字内）。</small>
+                    <textarea name="persona_prompt" rows="3" maxlength="1500" style="width:100%;margin-top:6px" placeholder="例如：你叫阿迟，跟作者认识两年了。说话直、短，有点冷幽默，不怕泼冷水但绝不损人。你自己最烦形式主义……">{{ settings.persona_prompt }}</textarea>
+                </div>
+                <div class="companion-setting-row" style="display:flex;gap:16px;flex-wrap:wrap">
+                    <label style="flex:1;min-width:200px">
+                        <strong>思考强度</strong><br>
+                        <select name="chat_thinking_level">
+                            <option value="auto" {% if settings.chat_thinking_level == 'auto' %}selected{% endif %}>自动按场景（闲聊不思考，深聊低思考）</option>
+                            <option value="off" {% if settings.chat_thinking_level == 'off' %}selected{% endif %}>始终关闭思考（最像聊天）</option>
+                            <option value="low" {% if settings.chat_thinking_level == 'low' %}selected{% endif %}>低思考（low）</option>
+                            <option value="high" {% if settings.chat_thinking_level == 'high' %}selected{% endif %}>高思考（high）</option>
+                            <option value="max" {% if settings.chat_thinking_level == 'max' %}selected{% endif %}>最大思考（max）</option>
+                        </select>
+                        <small>非思考模式下温度才会生效；DeepSeek 思考开启时模型会自动忽略温度参数。</small>
+                    </label>
+                    <label style="flex:1;min-width:200px">
+                        <strong>伴侣专用对话模型</strong><br>
+                        <input type="text" name="chat_model" maxlength="120" style="width:100%" value="{{ settings.chat_model }}" placeholder="留空沿用 AI 设置（如改填 deepseek-v4-pro）">
+                        <small>只影响对话回复，不影响后台打标签与记忆抽取（后台仍用 AI 设置里的模型）。</small>
+                    </label>
+                </div>
                 <fieldset class="companion-source-filter-fieldset">
                     <legend>不参与长期理解的分类（勾选后排除）</legend>
                     <p>排除后不会进入画像、假设和自动检索；你仍可主动聊里面的具体文章。不勾选任何项即全部参与。</p>

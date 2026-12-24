@@ -162,15 +162,24 @@ def api_companion_settings():
     for key in ('excluded_category_ids', 'excluded_tag_ids'):
         if key in data and not isinstance(data[key], list):
             return jsonify({'success': False, 'error': f'{key} 应为 ID 数组'}), 400
-    settings = update_companion_settings(
-        session['user_id'],
-        enabled=bool(data.get('enabled', current['enabled'])),
-        include_private=bool(data.get('include_private', current['include_private'])),
-        include_unpublished=bool(data.get('include_unpublished', current['include_unpublished'])),
-        excluded_category_ids=data.get('excluded_category_ids', current['excluded_category_ids']),
-        excluded_tag_ids=data.get('excluded_tag_ids', current['excluded_tag_ids']),
-        proactive_enabled=bool(data.get('proactive_enabled', current.get('proactive_enabled', True))),
-    )
+    for key in ('persona_prompt', 'chat_thinking_level', 'chat_model'):
+        if key in data and not isinstance(data[key], str):
+            return jsonify({'success': False, 'error': f'{key} 应为字符串'}), 400
+    try:
+        settings = update_companion_settings(
+            session['user_id'],
+            enabled=bool(data.get('enabled', current['enabled'])),
+            include_private=bool(data.get('include_private', current['include_private'])),
+            include_unpublished=bool(data.get('include_unpublished', current['include_unpublished'])),
+            excluded_category_ids=data.get('excluded_category_ids', current['excluded_category_ids']),
+            excluded_tag_ids=data.get('excluded_tag_ids', current['excluded_tag_ids']),
+            proactive_enabled=bool(data.get('proactive_enabled', current.get('proactive_enabled', True))),
+            persona_prompt=data.get('persona_prompt', current.get('persona_prompt', '')),
+            chat_thinking_level=data.get('chat_thinking_level', current.get('chat_thinking_level', 'auto')),
+            chat_model=data.get('chat_model', current.get('chat_model', '')),
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
     return jsonify({'success': True, 'settings': settings})
 
 
