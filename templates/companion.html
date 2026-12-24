@@ -171,6 +171,37 @@
                     <a class="btn btn-sm" href="{{ url_for('companion.companion_admin_page') }}">依据与纠正</a>
                 </div>
                 {{ companion_profile_panel(profile) }}
+
+                <div class="companion-hypotheses-section" id="companion-hypotheses-section"
+                     data-hypotheses-url="{{ url_for('companion.api_companion_hypotheses') }}"
+                     data-full-chat-url="{{ url_for('companion.companion_page') }}">
+                    <div class="companion-hypotheses-heading">
+                        <div>
+                            <h3>它正在验证的理解</h3>
+                            <p>单篇观察不会直接变成这里。只有达到独立天数与时间跨度门槛的推断，或你明确表达过的内容，才进入正式画像。</p>
+                        </div>
+                        <select id="companion-hypothesis-filter" aria-label="筛选理解状态">
+                            <option value="supported,confirmed,contested">支持、确认与有争议的</option>
+                            <option value="candidate,supported,confirmed,contested">包含还在验证中的</option>
+                        </select>
+                    </div>
+                    <div id="companion-active-question" class="companion-active-question" hidden></div>
+                    <div class="companion-hypothesis-list" id="companion-hypothesis-list">
+                        <p class="companion-empty">正在读取证据假设…</p>
+                    </div>
+                </div>
+
+                {% if profile_versions %}
+                <details class="companion-version-history">
+                    <summary>最近的画像版本（可回看认识怎样变化）</summary>
+                    {% for version in profile_versions %}
+                    <div class="companion-version-item">
+                        <strong>#{{ version.id }} · {{ (version.created_at|localtime)[:16] }}</strong>
+                        <span>{{ version.trigger_summary }}</span>
+                    </div>
+                    {% endfor %}
+                </details>
+                {% endif %}
             </div>
         </section>
     </div>

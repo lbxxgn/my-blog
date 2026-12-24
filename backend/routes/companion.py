@@ -4,6 +4,25 @@ import logging
 
 from flask import Blueprint, flash, jsonify, render_template, request, session
 
+from backend.models import (
+    get_db_context,
+    get_all_categories,
+    get_all_tags,
+    set_companion_post_excluded,
+    add_companion_user_assertion,
+    list_companion_user_assertions,
+    set_companion_user_assertion_status,
+    deactivate_memory_assertions,
+    ensure_confirmed_memory_assertions,
+    list_companion_hypotheses,
+    get_companion_hypothesis,
+    list_companion_profile_versions,
+    get_companion_understanding_run,
+    update_companion_understanding_run,
+    get_companion_understanding_counts,
+    force_reinclude_companion_post,
+)
+
 from backend.auth_decorators import login_required
 from backend.logger import log_error
 from backend.models import (
@@ -33,6 +52,11 @@ from backend.services.companion_review import (
     validate_companion_period,
 )
 from backend.services.companion_profile import profile_payload, request_profile_update
+from backend.services.companion_understanding import (
+    start_backfill_run,
+    understanding_status_payload,
+    apply_hypothesis_feedback,
+)
 from backend.services.companion_decision import (
     CompanionReviewError,
     create_decision_card,
@@ -81,6 +105,9 @@ def companion_page():
         settings=settings,
         selected_post=selected_post,
         profile=profile_payload(user_id),
+        hypotheses=list_companion_hypotheses(
+            user_id, statuses=['supported', 'confirmed', 'contested'], limit=30),
+        profile_versions=list_companion_profile_versions(user_id, limit=6),
         ai_configured=_ai_configured(user_id),
     )
 
@@ -99,6 +126,12 @@ def companion_admin_page():
         reviews=[_review_for_page(item) for item in list_companion_reviews(user_id)],
         current_period=current_companion_period(),
         ai_configured=_ai_configured(user_id),
+        categories=get_all_categories(post_type='blog', only_with_posts=True, space='blog'),
+        tags=get_all_tags(post_type='blog'),
+        assertions=list_companion_user_assertions(user_id, active_only=False, limit=100),
+        hypotheses=list_companion_hypotheses(
+            user_id, statuses=['supported', 'confirmed', 'contested'], limit=30),
+        profile_versions=list_companion_profile_versions(user_id, limit=6),
     )
 
 
@@ -109,11 +142,16 @@ def api_companion_settings():
     if not isinstance(data, dict):
         return jsonify({'success': False, 'error': '请求格式不正确'}), 400
     current = get_companion_settings(session['user_id'])
+    for key in ('excluded_category_ids', 'excluded_tag_ids'):
+        if key in data and not isinstance(data[key], list):
+            return jsonify({'success': False, 'error': f'{key} 应为 ID 数组'}), 400
     settings = update_companion_settings(
         session['user_id'],
         enabled=bool(data.get('enabled', current['enabled'])),
         include_private=bool(data.get('include_private', current['include_private'])),
         include_unpublished=bool(data.get('include_unpublished', current['include_unpublished'])),
+        excluded_category_ids=data.get('excluded_category_ids', current['excluded_category_ids']),
+        excluded_tag_ids=data.get('excluded_tag_ids', current['excluded_tag_ids']),
     )
     return jsonify({'success': True, 'settings': settings})
 
@@ -127,15 +165,7 @@ def api_companion_bootstrap():
     if not _ai_configured(user_id):
         return jsonify({'success': False, 'error': '请先配置对话模型'}), 400
     result = enqueue_recent_analysis(user_id, limit=10)
-    try:
-        _profile, profile_requested = request_profile_update(user_id)
-    except CompanionContentError as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
-    return jsonify({
-        'success': True,
-        **result,
-        'profile_requested': profile_requested,
-    }), 202
+    return jsonify({'success': True, **result, 'legacy': True}), 202
 
 
 @companion_bp.route('/api/companion/memories')
@@ -155,13 +185,43 @@ def api_companion_memory_update(memory_id):
     content = data.get('content')
     if content is not None and status is None:
         status = 'confirmed'
+    user_id = session['user_id']
+    with get_db_context() as conn:
+        old_row = conn.execute(
+            'SELECT content FROM companion_memories WHERE id = ? AND user_id = ?',
+            (memory_id, user_id),
+        ).fetchone()
     try:
-        updated = update_companion_memory(
-            session['user_id'], memory_id, status=status, content=content)
+        updated = update_companion_memory(user_id, memory_id, status=status, content=content)
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
     if not updated:
         return jsonify({'success': False, 'error': '记忆不存在或没有需要更新的内容'}), 404
+    new_content = (content or (old_row['content'] if old_row else '')).strip()
+    try:
+        if status in ('rejected', 'outdated'):
+            deactivate_memory_assertions(user_id, memory_id)
+            default_text = (
+                '这条旧理解不符合我，请不要再用它描述我。' if status == 'rejected'
+                else '这条理解以前可能适用，现在已经变了。'
+            )
+            add_companion_user_assertion(
+                user_id,
+                content=(data.get('correction') or default_text),
+                kind='correction', source='feedback', memory_id=memory_id,
+                reason_type=(data.get('reason_type') or ('changed' if status == 'outdated' else 'wrong')),
+                suppressed_content=old_row['content'] if old_row else '',
+            )
+        elif status == 'confirmed':
+            add_companion_user_assertion(
+                user_id, content=f'我确认这个理解：{new_content}',
+                kind='statement', source='feedback', memory_id=memory_id,
+                reason_type='user_confirmed', supersede_previous=True,
+            )
+            ensure_confirmed_memory_assertions(user_id)
+        request_profile_update(user_id)
+    except Exception:
+        pass
     return jsonify({'success': True})
 
 
@@ -258,7 +318,12 @@ def api_companion_general_chat():
 @companion_bp.route('/api/companion/profile', methods=['GET'])
 @login_required
 def api_companion_profile_get():
-    return jsonify({'success': True, 'profile': profile_payload(session['user_id'])})
+    user_id = session['user_id']
+    return jsonify({
+        'success': True,
+        'profile': profile_payload(user_id),
+        'versions': list_companion_profile_versions(user_id, limit=6),
+    })
 
 
 @companion_bp.route('/api/companion/profile/generate', methods=['POST'])
@@ -267,11 +332,175 @@ def api_companion_profile_generate():
     user_id = session['user_id']
     if not _ai_configured(user_id):
         return jsonify({'success': False, 'error': '请先在 AI 设置中配置对话模型'}), 400
+    settings = get_companion_settings(user_id)
+    if not settings['enabled']:
+        return jsonify({'success': False, 'error': '请先在伴侣设置中开启功能'}), 400
+    counts = get_companion_understanding_counts(user_id, settings)
+    processed_any = sum(
+        counts['observation_posts'].get(key, 0) for key in ('done', 'noise'))
+    if not processed_any and not counts['assertions']:
+        try:
+            run, _requested = start_backfill_run(user_id, days=90)
+        except Exception as exc:
+            return jsonify({'success': False, 'error': str(exc)}), 400
+        return jsonify({
+            'success': True, 'started_backfill': True, 'run': run,
+            'profile': profile_payload(user_id),
+        }), 202
     try:
         profile, requested = request_profile_update(user_id)
     except CompanionContentError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
     return jsonify({'success': True, 'requested': requested, 'profile': profile}), 202
+
+
+@companion_bp.route('/api/companion/understanding/backfill', methods=['POST'])
+@login_required
+def api_companion_backfill_start():
+    user_id = session['user_id']
+    data = request.get_json(silent=True) or {}
+    try:
+        run, requested = start_backfill_run(user_id, days=data.get('days', 90))
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    return jsonify({'success': True, 'requested': requested, 'run': run}), 202
+
+
+@companion_bp.route('/api/companion/understanding/status', methods=['GET'])
+@login_required
+def api_companion_understanding_status():
+    return jsonify({'success': True, **understanding_status_payload(session['user_id'])})
+
+
+@companion_bp.route('/api/companion/understanding/cancel', methods=['POST'])
+@login_required
+def api_companion_backfill_cancel():
+    data = request.get_json(silent=True) or {}
+    try:
+        run_id = int(data.get('run_id'))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': '无效的任务 ID'}), 400
+    run = get_companion_understanding_run(session['user_id'], run_id)
+    if not run:
+        return jsonify({'success': False, 'error': '回填任务不存在'}), 404
+    if run['status'] in ('pending', 'running'):
+        update_companion_understanding_run(run_id, {'status': 'cancelled', 'error': None})
+        run = get_companion_understanding_run(session['user_id'], run_id)
+    return jsonify({'success': True, 'run': run})
+
+
+@companion_bp.route('/api/companion/exclusions', methods=['POST'])
+@login_required
+def api_companion_exclusion_toggle():
+    data = request.get_json(silent=True) or {}
+    post_id = data.get('post_id') if isinstance(data, dict) else None
+    if isinstance(post_id, bool) or not isinstance(post_id, int) or post_id <= 0:
+        return jsonify({'success': False, 'error': '无效的记录 ID'}), 400
+    excluded = bool(data.get('excluded'))
+    if not set_companion_post_excluded(session['user_id'], post_id, excluded):
+        return jsonify({'success': False, 'error': '记录不存在或不属于你的日常记录'}), 404
+    return jsonify({'success': True, 'post_id': post_id, 'excluded': excluded})
+
+
+@companion_bp.route('/api/companion/assertions', methods=['GET'])
+@login_required
+def api_companion_assertions():
+    return jsonify({
+        'success': True,
+        'assertions': list_companion_user_assertions(
+            session['user_id'], active_only=False, limit=300),
+    })
+
+
+@companion_bp.route('/api/companion/assertions', methods=['POST'])
+@login_required
+def api_companion_assertion_create():
+    data = request.get_json(silent=True) or {}
+    content = data.get('content') if isinstance(data, dict) else None
+    kind = data.get('kind', 'statement') if isinstance(data, dict) else 'statement'
+    suppressed = data.get('suppressed_content', '') if isinstance(data, dict) else ''
+    reason_type = data.get('reason_type', '') if isinstance(data, dict) else ''
+    try:
+        assertion = add_companion_user_assertion(
+            session['user_id'], content=content, kind=kind,
+            source='feedback' if suppressed else 'manual',
+            reason_type=reason_type, suppressed_content=suppressed)
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    try:
+        request_profile_update(session['user_id'])
+    except Exception:
+        pass
+    return jsonify({'success': True, 'assertion': assertion}), 201
+
+
+@companion_bp.route('/api/companion/assertions/<int:assertion_id>', methods=['PATCH'])
+@login_required
+def api_companion_assertion_update(assertion_id):
+    data = request.get_json(silent=True) or {}
+    status = data.get('status') if isinstance(data, dict) else None
+    try:
+        updated = set_companion_user_assertion_status(session['user_id'], assertion_id, status)
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    if not updated:
+        return jsonify({'success': False, 'error': '这条记录不存在'}), 404
+    try:
+        request_profile_update(session['user_id'])
+    except Exception:
+        pass
+    return jsonify({'success': True})
+
+
+@companion_bp.route('/api/companion/hypotheses', methods=['GET'])
+@login_required
+def api_companion_hypotheses():
+    raw_status = request.args.get('status', '')
+    statuses = None
+    if raw_status:
+        allowed = {'candidate', 'supported', 'confirmed', 'contested', 'outdated', 'rejected'}
+        requested = [item.strip() for item in raw_status.split(',') if item.strip()]
+        if set(requested) - allowed:
+            return jsonify({'success': False, 'error': '无效的假设状态'}), 400
+        statuses = requested
+    items = list_companion_hypotheses(session['user_id'], statuses=statuses, limit=100)
+    return jsonify({'success': True, 'hypotheses': items})
+
+
+@companion_bp.route('/api/companion/hypotheses/<int:hypothesis_id>', methods=['PATCH'])
+@login_required
+def api_companion_hypothesis_feedback(hypothesis_id):
+    if not get_companion_hypothesis(session['user_id'], hypothesis_id):
+        return jsonify({'success': False, 'error': '这条理解不存在'}), 404
+    data = request.get_json(silent=True) or {}
+    try:
+        assertion = apply_hypothesis_feedback(
+            session['user_id'], hypothesis_id,
+            data.get('feedback') if isinstance(data, dict) else None,
+            data.get('correction', '') if isinstance(data, dict) else '',
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    item = get_companion_hypothesis(session['user_id'], hypothesis_id)
+    return jsonify({'success': True, 'hypothesis': item, 'assertion': assertion})
+
+
+@companion_bp.route('/api/companion/understanding/posts/<int:post_id>/reinclude', methods=['POST'])
+@login_required
+def api_companion_noise_reinclude(post_id):
+    if not force_reinclude_companion_post(session['user_id'], post_id):
+        return jsonify({'success': False, 'error': '记录不存在或不属于你的日常记录'}), 404
+    from backend.services.task_queue import enqueue
+    enqueue(
+        'companion_observe',
+        {'user_id': session['user_id'], 'post_id': post_id},
+        dedupe_key=f'companion-observe:{session["user_id"]}:{post_id}',
+    )
+    return jsonify({'success': True}), 202
 
 
 @companion_bp.route('/api/companion/decisions', methods=['GET'])

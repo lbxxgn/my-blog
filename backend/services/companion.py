@@ -11,23 +11,16 @@ from backend.models import (
     save_memory_candidate,
     get_companion_analysis_hash,
     mark_companion_post_analyzed,
-    get_or_create_conversation,
-    get_or_create_general_conversation,
     get_general_conversation,
     get_conversation_for_post,
     get_companion_conversation,
-    add_companion_message,
     list_companion_messages,
     save_ai_tag_history,
     list_companion_decisions_for_context,
+    build_companion_scope,
 )
-from backend.services.companion_profile import get_profile_ai_context
 from backend.utils.text import strip_html_tags, truncate_text
-from backend.ai_services.companion import (
-    extract_memory_candidates,
-    generate_post_response,
-    generate_general_response,
-)
+from backend.ai_services.companion import extract_memory_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +32,8 @@ class CompanionContentError(Exception):
     pass
 
 
-def _scope_conditions(settings):
-    conditions = ["post_type = 'blog'", "type IN ('post', 'note')", 'deleted_at IS NULL']
-    if not settings.get('include_unpublished'):
-        conditions.append('is_published = 1')
-    if not settings.get('include_private'):
-        conditions.append("access_level = 'public'")
-    return conditions
+def _scope_conditions(settings, user_id=None, longterm=False):
+    return build_companion_scope(user_id or 0, settings, longterm=longterm)
 
 
 def _prepare_post(row):
@@ -56,16 +44,17 @@ def _prepare_post(row):
     return post
 
 
-def get_companion_post(user_id, post_id, settings=None):
+def get_companion_post(user_id, post_id, settings=None, longterm=False):
     settings = settings or get_companion_settings(user_id)
     if not settings.get('enabled'):
         raise CompanionContentError('请先在伴侣设置中开启功能')
-    conditions = _scope_conditions(settings)
+    conditions, params = _scope_conditions(settings, user_id=user_id, longterm=longterm)
     conditions.extend(('id = ?', 'author_id = ?'))
+    params.extend((post_id, user_id))
     with get_db_context() as conn:
         row = conn.execute(
             f"SELECT * FROM posts WHERE {' AND '.join(conditions)}",
-            (post_id, user_id),
+            params,
         ).fetchone()
     if not row:
         raise CompanionContentError('记录不存在，或当前内容范围不允许伴侣读取')
@@ -76,8 +65,10 @@ def list_companion_posts(user_id, limit=50):
     settings = get_companion_settings(user_id)
     if not settings.get('enabled'):
         return []
-    conditions = _scope_conditions(settings)
+    conditions, params = _scope_conditions(settings, user_id=user_id, longterm=True)
     conditions.append('author_id = ?')
+    params.append(user_id)
+    params.append(min(max(int(limit), 1), 500))
     with get_db_context() as conn:
         rows = conn.execute(
             f'''
@@ -85,7 +76,7 @@ def list_companion_posts(user_id, limit=50):
             FROM posts WHERE {' AND '.join(conditions)}
             ORDER BY created_at DESC, id DESC LIMIT ?
             ''',
-            (user_id, min(max(int(limit), 1), 100)),
+            params,
         ).fetchall()
     return [_prepare_post(row) for row in rows]
 
@@ -183,45 +174,16 @@ def conversation_payload(user_id, post_id, limit=100):
 
 
 def chat_about_post(user_id, post_id, message='', mode='understand', provider=None):
+    from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
-    message = (message or '').strip()
-    if len(message) > 4000:
-        raise ValueError('这条消息不能超过 4000 字')
     settings = get_companion_settings(user_id)
     post = get_companion_post(user_id, post_id, settings=settings)
-    conversation = get_or_create_conversation(
-        user_id, post_id, f"关于《{post['title'] or '未命名记录'}》的对话")
-
-    history = list_companion_messages(conversation['id'], limit=12)
-    if not message and history:
-        return {
-            'conversation_id': conversation['id'],
-            'answer': next((item['content'] for item in reversed(history)
-                            if item['role'] == 'assistant'), ''),
-            'messages': history,
-            'existing': True,
-        }
-
-    answer, result = generate_post_response(
-        post,
-        get_memory_context(user_id, settings=settings),
-        history,
-        message=message,
-        mode=mode,
-        provider=provider,
-        profile=get_profile_ai_context(user_id),
-    )
-    if message:
-        add_companion_message(conversation['id'], 'user', message)
-    add_companion_message(conversation['id'], 'assistant', answer)
-    _record_usage(user_id, post_id, 'companion_chat', result)
-    return {
-        'conversation_id': conversation['id'],
-        'answer': answer,
-        'messages': list_companion_messages(conversation['id']),
-        'existing': False,
-    }
+    try:
+        return run_deep_chat(
+            user_id, message, mode=mode, provider=provider, post=post, compact=False)
+    except UnderstandingScopeError as exc:
+        raise CompanionContentError(str(exc)) from exc
 
 
 def get_owned_conversation(user_id, conversation_id):
@@ -320,39 +282,11 @@ def _decision_history_context(user_id, limit=6):
 
 
 def chat_general(user_id, message, mode='understand', provider=None, compact=False):
+    from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
-    message = (message or '').strip()
-    if not message:
-        raise ValueError('请先写下想聊的内容')
-    if len(message) > 4000:
-        raise ValueError('这条消息不能超过 4000 字')
-    settings = get_companion_settings(user_id)
-    if not settings.get('enabled'):
-        raise CompanionContentError('请先在伴侣设置中开启功能')
-
-    conversation = get_or_create_general_conversation(user_id)
-    history = list_companion_messages(conversation['id'], limit=12)
-    related = find_related_records(user_id, message, limit=6 if mode == 'decision' else 4)
-    answer, result = generate_general_response(
-        user_id,
-        get_memory_context(user_id, settings=settings),
-        history,
-        message,
-        related,
-        mode=mode,
-        provider=provider,
-        profile=get_profile_ai_context(user_id),
-        decision_context=_decision_history_context(user_id),
-        compact=bool(compact),
-    )
-    sources = [_source_payload(post) for post in related]
-    add_companion_message(conversation['id'], 'user', message)
-    add_companion_message(conversation['id'], 'assistant', answer, sources=sources)
-    _record_usage(user_id, None, 'companion_general_chat', result)
-    return {
-        'conversation_id': conversation['id'],
-        'answer': answer,
-        'sources': sources,
-        'messages': list_companion_messages(conversation['id'], limit=20 if compact else 100),
-    }
+    try:
+        return run_deep_chat(
+            user_id, message, mode=mode, provider=provider, compact=bool(compact))
+    except UnderstandingScopeError as exc:
+        raise CompanionContentError(str(exc)) from exc

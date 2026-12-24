@@ -39,7 +39,41 @@ class Phase3Provider:
 
     def generate_text(self, prompt, system_prompt=None, temperature=0.7, max_tokens=2000):
         self.calls.append({'prompt': prompt, 'system_prompt': system_prompt})
-        if '提取少量' in prompt:
+        if '作者原文细读与噪声分离' in prompt:
+            author = prompt.split('<author_text>\n', 1)[1].split('\n</author_text>', 1)[0]
+            quote = '我需要更多可以自主安排的时间' if '我需要更多可以自主安排的时间' in author else ' '.join(author.split())[:40]
+            text = json.dumps({
+                'source_class': 'self_reflection', 'noise_reason': '',
+                'observations': [{
+                    'kind': 'explicit_value', 'summary': '作者明确表达重视自主安排的时间',
+                    'quote': quote, 'situation': '工作安排',
+                }],
+            }, ensure_ascii=False)
+        elif '跨时间证据模式提案' in prompt:
+            obs_block = prompt.split('<observations>\n', 1)[1].split('\n</observations>', 1)[0]
+            ids = [int(value) for value in re.findall(r'^ID (\d+)', obs_block, re.MULTILINE)][:3]
+            text = json.dumps({'updates': [{
+                'existing_id': None, 'basis_kind': 'explicit', 'dimension': 'values',
+                'statement': '作者明确重视自主安排的节奏', 'scope_condition': '工作安排',
+                'horizon': 'long_term', 'observation_ids': ids,
+                'support_queries': ['自主 节奏'], 'counter_queries': ['被迫 安排'],
+            }]}, ensure_ascii=False)
+        elif '支持证据与反例核验' in prompt:
+            text = json.dumps({'reviews': []}, ensure_ascii=False)
+        elif '当前问题证据重排' in prompt:
+            match = re.search(r'记录 ID (\d+)[^\n]*\n作者原文候选片段：([^\n]+)', prompt)
+            selected = ([{'post_id': int(match.group(1)), 'excerpt': match.group(2)[:350], 'reason': '相关'}]
+                        if match else [])
+            text = json.dumps({'selected': selected}, ensure_ascii=False)
+        elif '证据约束的自然回应' in prompt:
+            block_match = re.search(r'<related_evidence>(.*?)</related_evidence>', prompt, re.DOTALL)
+            pids = [int(value) for value in re.findall(r'记录 ID (\d+)', block_match.group(1) if block_match else '')][:1]
+            aids = [int(value) for value in re.findall(r'断言 ID (\d+)', prompt)][:2]
+            text = json.dumps({
+                'reply': '我听见你既想往前走，又不愿丢掉心里那份踏实。我们先不急着选边。',
+                'used_post_ids': pids, 'used_hypothesis_ids': [], 'used_assertion_ids': aids,
+            }, ensure_ascii=False)
+        elif '提取少量' in prompt:
             text = json.dumps({
                 'memories': [{
                     'kind': 'preference',
@@ -172,7 +206,8 @@ def test_home_studio_admin_and_article_entry_placement(client, test_user):
     assert admin_response.status_code == 200
     admin = admin_response.get_data(as_text=True)
     assert 'companion-settings-form' in admin
-    assert '具体线索与纠正' in admin
+    assert '旧版候选线索' in admin
+    assert '你明确告诉它的事实与纠正' in admin
     assert '每月自我理解' in admin
     assert '和一篇记录聊聊' not in admin
 
@@ -201,8 +236,20 @@ def test_profile_is_cohesive_and_stale_profile_never_bypasses_scope(test_user, m
     _enable(user_id, include_private=True)
     provider = Phase3Provider()
 
-    save_memory_candidate(user_id, 'preference', '作者重视自主节奏', public_post, '我需要更多可以自主安排的时间')
-    save_memory_candidate(user_id, 'pattern', '作者可能强烈保护私人节奏', private_post, private_quote)
+    from backend.models import (
+        save_companion_hypothesis, link_companion_hypothesis_evidence,
+        recalculate_companion_hypothesis,
+    )
+    hid = save_companion_hypothesis(user_id, {
+        'basis_kind': 'explicit', 'statement': '作者明确重视自主节奏', 'horizon': 'long_term',
+    })
+    link_companion_hypothesis_evidence(
+        user_id, hid, public_post, '我需要更多可以自主安排的时间', 'support',
+        observed_at='2026-12-01', weight=1.0)
+    link_companion_hypothesis_evidence(
+        user_id, hid, private_post, private_quote, 'support',
+        observed_at='2026-12-10', weight=1.0)
+    recalculate_companion_hypothesis(user_id, hid)
 
     from backend.services.companion_profile import process_companion_profile
     profile = process_companion_profile(user_id, provider=provider)
@@ -232,7 +279,16 @@ def test_post_permission_change_invalidates_profile_for_ai_without_flag(test_use
     secret_quote = '这篇记录转为私密后不能继续送给模型'
     post_id = _post(user_id, '后来转私密的记录', f'<p>{secret_quote}。</p>')
     _enable(user_id, include_private=False)
-    save_memory_candidate(user_id, 'theme', '作者关注一个私密主题', post_id, secret_quote)
+    from backend.models import (
+        save_companion_hypothesis, link_companion_hypothesis_evidence,
+        recalculate_companion_hypothesis,
+    )
+    hid = save_companion_hypothesis(user_id, {
+        'basis_kind': 'explicit', 'statement': '作者明确关注这个主题', 'horizon': 'long_term',
+    })
+    link_companion_hypothesis_evidence(
+        user_id, hid, post_id, secret_quote, 'support', observed_at='2026-12-01', weight=1.0)
+    recalculate_companion_hypothesis(user_id, hid)
     provider = Phase3Provider()
 
     from backend.services.companion_profile import process_companion_profile
@@ -262,14 +318,14 @@ def test_new_record_worker_schedules_profile_synthesis(test_user, app_with_alias
             "SELECT kind, status FROM background_tasks WHERE payload LIKE ? ORDER BY id",
             (f'%{user_id}%',),
         ).fetchall()
-    profile_tasks = [dict(row) for row in tasks if row['kind'] == 'companion_profile']
+    consolidate_tasks = [dict(row) for row in tasks if row['kind'] == 'companion_consolidate']
     assert post_id
-    assert len(profile_tasks) == 1
-    assert profile_tasks[0]['status'] == 'pending'
+    assert len(consolidate_tasks) == 1
+    assert consolidate_tasks[0]['status'] == 'pending'
 
     with get_db_context() as conn:
         conn.execute(
-            "UPDATE background_tasks SET run_after = '2000-01-01 00:00:00' WHERE kind = 'companion_profile'"
+            "UPDATE background_tasks SET run_after = '2000-01-01 00:00:00' WHERE kind = 'companion_consolidate'"
         )
     run_pending_tasks(app_with_aliases)
     profile = get_companion_profile(user_id)
@@ -334,7 +390,7 @@ def test_decision_card_full_lifecycle_updates_future_understanding(client, test_
     assert '<decision_history>' in chat_prompt
     assert '主管后来真的让我独立负责一个小项目' in chat_prompt
     assert reviewed_card['outcome_insight'] in chat_prompt
-    assert '不要替对方做选择' in chat_prompt
+    assert '不替对方做决定' in chat_prompt
 
     refreshed_profile = process_companion_profile(user_id, provider=provider)
     assert refreshed_profile['is_stale'] is False
@@ -411,6 +467,7 @@ def test_decision_validation_and_profile_api(client, test_user, monkeypatch):
 
     profile_response = client.post('/api/companion/profile/generate', json={})
     assert profile_response.status_code == 202
+    assert profile_response.get_json()['started_backfill'] is True
     chat_response = client.post('/api/companion/general-conversation', json={
         'message': '一个需要选择的念头', 'mode': 'decision', 'compact': True,
     })
@@ -450,38 +507,41 @@ def test_phase3_writes_require_csrf(csrf_client, test_user):
     }).status_code == 400
 
 
-def test_profile_list_draft_is_rewritten_into_prose(test_user):
-    class ListThenProseProvider(Phase3Provider):
+def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
+    from backend.models import add_companion_user_assertion
+
+    class StructuredListProvider(Phase3Provider):
         def generate_text(self, prompt, system_prompt=None, temperature=0.7, max_tokens=2000):
-            if '把下面这段人物画像草稿改写' in prompt:
-                self.calls.append({'prompt': prompt, 'system_prompt': system_prompt})
-                return {
-                    'text': PROFILE_TEXT,
-                    'tokens_used': 20,
-                    'input_tokens': 10,
-                    'output_tokens': 10,
-                    'model': 'rewrite-model',
-                    'cost': 0,
-                    'currency': 'CNY',
-                }
             result = super().generate_text(prompt, system_prompt, temperature, max_tokens)
             if '请为这个人写一篇完整的自我画像' in prompt:
-                result['text'] = '## 你的特点\n- 你重视自由\n- 你也需要稳定\n- 你正在变化'
+                ref = 'a:' + re.search(r'\[a:(\d+)', prompt).group(1)
+                result['text'] = json.dumps({
+                    'paragraphs': [
+                        {'text': '- ' + PROFILE_TEXT.split('\n\n')[0], 'evidence_refs': [ref]},
+                        {'text': '- ' + PROFILE_TEXT.split('\n\n')[1], 'evidence_refs': [ref]},
+                    ],
+                    'change_summary': ['依据你的直接表达整理'],
+                }, ensure_ascii=False)
             return result
 
     user_id = test_user['id']
     post_id = _post(user_id)
     _enable(user_id)
-    save_memory_candidate(user_id, 'preference', '作者重视自主', post_id, '我需要更多可以自主安排的时间')
-    provider = ListThenProseProvider()
+    save_memory_candidate(user_id, 'pattern', '绝不使用的旧候选噪声', post_id, '我需要更多可以自主安排的时间')
+    assertion = add_companion_user_assertion(
+        user_id, content='我重视有边界感的自主安排', kind='statement', source='manual')
+    provider = StructuredListProvider()
 
     from backend.services.companion_profile import process_companion_profile
     profile = process_companion_profile(user_id, provider=provider)
-    assert profile['content'] == PROFILE_TEXT
+    prompt = provider.calls[-1]['prompt']
+    assert '我重视有边界感的自主安排' in prompt
+    assert '绝不使用的旧候选噪声' not in prompt
     assert '<ul>' not in profile['content_html']
-    assert len(provider.calls) == 2
-    assert '彻底去掉标题' in provider.calls[1]['prompt']
-    assert profile['model'] == 'rewrite-model'
+    assert '- ' not in profile['content']
+    assert len(profile['paragraphs']) == 2
+    assert profile['paragraphs'][0]['notes']
+    assert str(assertion['id']) in profile['paragraphs'][0]['notes'][0] or '你的直接表达' in profile['paragraphs'][0]['notes'][0]
 
 
 def test_phase3_migration_is_idempotent(tmp_path, monkeypatch):

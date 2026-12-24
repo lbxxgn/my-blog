@@ -1,6 +1,7 @@
 """个人伴侣的设置、长期线索、完整画像、连续对话、决策卡片与月度回顾。"""
 
 import json
+import re
 import sqlite3
 
 from .db import get_db_context
@@ -40,10 +41,37 @@ __all__ = [
     'list_companion_decisions_for_context',
     'update_companion_decision',
     'delete_companion_decision',
+    'build_companion_scope',
+    'list_companion_profile_versions',
 ]
 
 MEMORY_KINDS = {'experience', 'preference', 'theme', 'pattern', 'change'}
 MEMORY_STATUSES = {'candidate', 'confirmed', 'rejected', 'outdated'}
+
+
+def _int_list(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or '[]')
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value:
+        if isinstance(item, bool):
+            continue
+        try:
+            number = int(item)
+        except (TypeError, ValueError):
+            continue
+        if number > 0 and number not in result:
+            result.append(number)
+        if len(result) >= 500:
+            break
+    return result
 
 
 def get_companion_settings(user_id):
@@ -51,6 +79,8 @@ def get_companion_settings(user_id):
         'enabled': False,
         'include_private': False,
         'include_unpublished': False,
+        'excluded_category_ids': [],
+        'excluded_tag_ids': [],
     }
     try:
         with get_db_context() as conn:
@@ -59,30 +89,95 @@ def get_companion_settings(user_id):
                 (user_id,),
             ).fetchone()
     except sqlite3.OperationalError:
-        return defaults
+        return dict(defaults)
     if not row:
-        return defaults
-    return {key: bool(row[key]) for key in defaults}
+        return dict(defaults)
+    result = {
+        key: bool(row[key]) for key in ('enabled', 'include_private', 'include_unpublished')
+    }
+    keys = set(row.keys())
+    result['excluded_category_ids'] = (
+        _int_list(row['excluded_category_ids_json']) if 'excluded_category_ids_json' in keys else [])
+    result['excluded_tag_ids'] = (
+        _int_list(row['excluded_tag_ids_json']) if 'excluded_tag_ids_json' in keys else [])
+    return result
 
 
 def update_companion_settings(user_id, enabled=False, include_private=False,
-                              include_unpublished=False):
+                              include_unpublished=False, excluded_category_ids=None,
+                              excluded_tag_ids=None):
+    current = get_companion_settings(user_id)
+    excluded_categories = _int_list(
+        current['excluded_category_ids'] if excluded_category_ids is None else excluded_category_ids)
+    excluded_tags = _int_list(
+        current['excluded_tag_ids'] if excluded_tag_ids is None else excluded_tag_ids)
     with get_db_context() as conn:
         conn.execute(
             '''
             INSERT INTO companion_settings (
-                user_id, enabled, include_private, include_unpublished
-            ) VALUES (?, ?, ?, ?)
+                user_id, enabled, include_private, include_unpublished,
+                excluded_category_ids_json, excluded_tag_ids_json
+            ) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 enabled = excluded.enabled,
                 include_private = excluded.include_private,
                 include_unpublished = excluded.include_unpublished,
+                excluded_category_ids_json = excluded.excluded_category_ids_json,
+                excluded_tag_ids_json = excluded.excluded_tag_ids_json,
                 updated_at = CURRENT_TIMESTAMP
             ''',
-            (user_id, int(enabled), int(include_private), int(include_unpublished)),
+            (
+                user_id, int(enabled), int(include_private), int(include_unpublished),
+                json.dumps(excluded_categories), json.dumps(excluded_tags),
+            ),
         )
         _mark_profile_stale(conn, user_id)
     return get_companion_settings(user_id)
+
+
+def build_companion_scope(user_id, settings, longterm=False, prefix=''):
+    """生成统一的文章读取条件与参数；长期理解额外排除指定来源。"""
+    if prefix and not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*\.', prefix):
+        raise ValueError('无效的 SQL 表别名')
+    column = lambda name: f'{prefix}{name}'
+    conditions = [
+        f"{column('post_type')} = 'blog'",
+        f"{column('type')} IN ('post', 'note')",
+        f'{column("deleted_at")} IS NULL',
+    ]
+    params = []
+    if not settings.get('include_unpublished'):
+        conditions.append(f'{column("is_published")} = 1')
+    if not settings.get('include_private'):
+        conditions.append(f"{column('access_level')} = 'public'")
+
+    if longterm:
+        conditions.append(
+            f'NOT EXISTS (SELECT 1 FROM companion_excluded_posts cep '
+            f'WHERE cep.post_id = {column("id")} AND cep.user_id = ?)'
+        )
+        params.append(user_id)
+        conditions.append(
+            f'NOT EXISTS (SELECT 1 FROM companion_observation_posts cop '
+            f'WHERE cop.post_id = {column("id")} AND cop.user_id = ? AND cop.status = \'noise\')'
+        )
+        params.append(user_id)
+        category_ids = _int_list(settings.get('excluded_category_ids'))
+        if category_ids:
+            placeholders = ', '.join('?' for _ in category_ids)
+            conditions.append(
+                f"({column('category_id')} IS NULL OR {column('category_id')} NOT IN ({placeholders}))"
+            )
+            params.extend(category_ids)
+        tag_ids = _int_list(settings.get('excluded_tag_ids'))
+        if tag_ids:
+            placeholders = ', '.join('?' for _ in tag_ids)
+            conditions.append(
+                f'NOT EXISTS (SELECT 1 FROM post_tags cpt '
+                f'WHERE cpt.post_id = {column("id")} AND cpt.tag_id IN ({placeholders}))'
+            )
+            params.extend(tag_ids)
+    return conditions, params
 
 
 def _mark_profile_stale(conn, user_id):
@@ -222,34 +317,24 @@ def list_companion_memory_events(user_id, limit=40):
     return [dict(row) for row in rows]
 
 
-def _evidence_scope_conditions(settings, memory_alias='m'):
-    conditions = [
-        f'{memory_alias}.id = e.memory_id',
-        'p.author_id = m.user_id',
-        "p.post_type = 'blog'",
-        "p.type IN ('post', 'note')",
-        'p.deleted_at IS NULL',
-    ]
-    if not settings.get('include_unpublished'):
-        conditions.append('p.is_published = 1')
-    if not settings.get('include_private'):
-        conditions.append("p.access_level = 'public'")
-    return conditions
+def _evidence_scope_conditions(user_id, settings, longterm=True):
+    scope_conditions, scope_params = build_companion_scope(
+        user_id, settings, longterm=longterm, prefix='p.')
+    conditions = ['e.memory_id = m.id', 'p.author_id = m.user_id'] + scope_conditions
+    return conditions, scope_params
 
 
 def get_memory_context(user_id, limit=30, settings=None):
-    conditions = [
-        'm.user_id = ?',
-        "m.status IN ('candidate', 'confirmed')",
-    ]
+    conditions = ['m.user_id = ?', "m.status = 'confirmed'"]
     params = [user_id]
     if settings is not None:
-        evidence_conditions = _evidence_scope_conditions(settings)
+        evidence_conditions, evidence_params = _evidence_scope_conditions(user_id, settings)
         conditions.append(
             'EXISTS (SELECT 1 FROM companion_memory_evidence e '
             'JOIN posts p ON p.id = e.post_id WHERE '
             + ' AND '.join(evidence_conditions) + ')'
         )
+        params.extend(evidence_params)
     params.append(limit)
     with get_db_context() as conn:
         rows = conn.execute(
@@ -266,24 +351,23 @@ def get_memory_context(user_id, limit=30, settings=None):
 
 
 def get_profile_memory_material(user_id, settings, limit=60):
-    evidence_conditions = _evidence_scope_conditions(settings)
+    evidence_conditions, scope_params = _evidence_scope_conditions(user_id, settings)
     scope_sql = ' AND '.join(evidence_conditions)
     with get_db_context() as conn:
         rows = conn.execute(
             f'''
             SELECT m.id, m.kind, m.content, m.status, m.updated_at
             FROM companion_memories m
-            WHERE m.user_id = ? AND m.status IN ('candidate', 'confirmed')
+            WHERE m.user_id = ? AND m.status = 'confirmed'
               AND EXISTS (
                   SELECT 1 FROM companion_memory_evidence e
                   JOIN posts p ON p.id = e.post_id
                   WHERE {scope_sql}
               )
-            ORDER BY CASE m.status WHEN 'confirmed' THEN 0 ELSE 1 END,
-                     m.updated_at DESC, m.id DESC
+            ORDER BY m.updated_at DESC, m.id DESC
             LIMIT ?
             ''',
-            (user_id, limit),
+            (user_id, *scope_params, limit),
         ).fetchall()
         memories = [dict(row) for row in rows]
         if not memories:
@@ -299,7 +383,7 @@ def get_profile_memory_material(user_id, settings, limit=60):
             WHERE e.memory_id IN ({placeholders}) AND m.user_id = ? AND {scope_sql}
             ORDER BY e.id DESC
             ''',
-            (*ids, user_id),
+            (*ids, user_id, *scope_params),
         ).fetchall()
 
     grouped = {memory_id: [] for memory_id in ids}
@@ -364,6 +448,13 @@ def delete_companion_memory(user_id, memory_id):
             return False
         conn.execute('DELETE FROM companion_memory_evidence WHERE memory_id = ?', (memory_id,))
         conn.execute('DELETE FROM companion_memory_events WHERE memory_id = ?', (memory_id,))
+        try:
+            conn.execute(
+                "UPDATE companion_user_assertions SET status = 'superseded', updated_at = CURRENT_TIMESTAMP WHERE memory_id = ? AND user_id = ?",
+                (memory_id, user_id),
+            )
+        except sqlite3.OperationalError:
+            pass
         cursor = conn.execute('DELETE FROM companion_memories WHERE id = ?', (memory_id,))
         if cursor.rowcount:
             _mark_profile_stale(conn, user_id)
@@ -627,15 +718,22 @@ def _profile_dict(row, user_id=None):
             'source_count': 0,
             'decision_count': 0,
             'is_stale': True,
+            'paragraphs': [],
+            'change_summary': [],
             'error': None,
             'updated_at': None,
         }
     profile = dict(row)
-    try:
-        profile['sources'] = json.loads(profile.pop('sources_json') or '[]')
-    except (KeyError, json.JSONDecodeError):
-        profile['sources'] = []
-        profile.pop('sources_json', None)
+    for field, target in (
+        ('sources_json', 'sources'),
+        ('paragraphs_json', 'paragraphs'),
+        ('change_summary_json', 'change_summary'),
+    ):
+        try:
+            profile[target] = json.loads(profile.pop(field) or '[]')
+        except (KeyError, json.JSONDecodeError):
+            profile[target] = []
+            profile.pop(field, None)
     profile['is_stale'] = bool(profile.get('is_stale'))
     return profile
 
@@ -691,14 +789,18 @@ def mark_companion_profile_running(user_id):
 
 
 def complete_companion_profile(user_id, content, sources, source_count, decision_count,
-                               source_signature, model=None, tokens_used=0, is_stale=False):
+                               source_signature, model=None, tokens_used=0, is_stale=False,
+                               paragraphs=None, change_summary=None, trigger_summary=''):
+    paragraphs = paragraphs or []
+    change_summary = change_summary or []
     with get_db_context() as conn:
         conn.execute(
             '''
             INSERT INTO companion_profile (
                 user_id, status, content, sources_json, source_count, decision_count,
-                source_signature, is_stale, model, tokens_used
-            ) VALUES (?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?)
+                source_signature, is_stale, model, tokens_used,
+                paragraphs_json, change_summary_json
+            ) VALUES (?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 status = 'ready',
                 content = excluded.content,
@@ -709,6 +811,8 @@ def complete_companion_profile(user_id, content, sources, source_count, decision
                 is_stale = excluded.is_stale,
                 model = excluded.model,
                 tokens_used = excluded.tokens_used,
+                paragraphs_json = excluded.paragraphs_json,
+                change_summary_json = excluded.change_summary_json,
                 error = NULL,
                 updated_at = CURRENT_TIMESTAMP
             ''',
@@ -722,9 +826,47 @@ def complete_companion_profile(user_id, content, sources, source_count, decision
                 int(is_stale),
                 model,
                 tokens_used,
+                json.dumps(paragraphs, ensure_ascii=False),
+                json.dumps(change_summary, ensure_ascii=False),
             ),
         )
+        conn.execute(
+            '''
+            INSERT INTO companion_profile_versions (
+                user_id, content, paragraphs_json, change_summary_json,
+                sources_json, source_signature, trigger_summary
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''',
+            (
+                user_id, content, json.dumps(paragraphs, ensure_ascii=False),
+                json.dumps(change_summary, ensure_ascii=False),
+                json.dumps(sources, ensure_ascii=False), source_signature, trigger_summary[:500],
+            ),
+        )
+        conn.execute(
+            '''
+            DELETE FROM companion_profile_versions
+            WHERE user_id = ? AND id NOT IN (
+                SELECT id FROM companion_profile_versions
+                WHERE user_id = ? ORDER BY id DESC LIMIT 20
+            )
+            ''',
+            (user_id, user_id),
+        )
     return get_companion_profile(user_id)
+
+
+def list_companion_profile_versions(user_id, limit=10):
+    with get_db_context() as conn:
+        rows = conn.execute(
+            '''
+            SELECT id, user_id, content, source_signature, trigger_summary, created_at
+            FROM companion_profile_versions
+            WHERE user_id = ? ORDER BY id DESC LIMIT ?
+            ''',
+            (user_id, min(max(int(limit), 1), 20)),
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def fail_companion_profile(user_id, error):

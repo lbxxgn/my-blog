@@ -34,7 +34,10 @@
             if (global.history && global.history.replaceState) {
                 global.history.replaceState(null, '', global.location.pathname + global.location.search + (name === 'chat' ? '' : '#' + name));
             }
-            if (name === 'profile' && profileController) profileController.refresh();
+            if (name === 'profile') {
+                if (profileController) profileController.refresh();
+                loadHypotheses(false);
+            }
             if (name === 'decisions') loadDecisions(false);
         }
 
@@ -415,6 +418,181 @@
                 listEl.appendChild(h('p', 'companion-empty', error.message));
             }
         }
+
+        var hypothesesSection = document.getElementById('companion-hypotheses-section');
+        var hypothesesList = document.getElementById('companion-hypothesis-list');
+        var hypothesisFilter = document.getElementById('companion-hypothesis-filter');
+        var activeQuestionBox = document.getElementById('companion-active-question');
+
+        function horizonLabel(value) {
+            return { long_term: '长期尺度', stage: '阶段尺度', current: '近期状态' }[value] || value;
+        }
+
+        function buildHypothesisCard(item) {
+            var card = h('article', 'companion-hypothesis-card is-' + item.status);
+            card.dataset.hypothesisId = item.id;
+            var labels = {
+                candidate: '待验证 · 暂不进入稳定画像',
+                supported: '多证据支持',
+                confirmed: '你确认过',
+                contested: '存在争议 · 带条件看待',
+            };
+            var top = h('div', 'hypothesis-card-top');
+            top.appendChild(h('span', 'hypothesis-status-badge', labels[item.status] || item.status));
+            top.appendChild(h('span', 'hypothesis-meta-text', horizonLabel(item.horizon) + ' · 独立 ' + (item.independent_days || 0) + ' 天'));
+            card.appendChild(top);
+            card.appendChild(h('h4', '', item.statement));
+            if (item.scope_condition) {
+                card.appendChild(h('p', 'hypothesis-scope', '适用条件：' + item.scope_condition));
+            }
+            card.appendChild(h('p', 'hypothesis-counts', '支持材料 ' + (item.support_count || 0) + ' 段 · 反例/不同情境 ' + (item.counter_count || 0) + ' 段'));
+
+            var supports = (item.evidence || []).filter(function (ev) { return ev.polarity === 'support'; });
+            var counters = (item.evidence || []).filter(function (ev) { return ev.polarity === 'counter'; });
+            if (supports.length || counters.length) {
+                var evidenceDetails = h('details', 'hypothesis-evidence-details');
+                evidenceDetails.appendChild(h('summary', '', '看看支持原文和反例'));
+                [['support', '支持它的原文', supports], ['counter', '不同情境 / 反例', counters]].forEach(function (group) {
+                    if (!group[2].length) return;
+                    var block = h('div', 'hypothesis-evidence-group is-' + group[0]);
+                    block.appendChild(h('strong', '', group[1]));
+                    group[2].slice(0, 6).forEach(function (ev) {
+                        var quote = h('blockquote', '', '“' + ev.quote + '”');
+                        var link = h('a', '', (ev.post_title || '来源记录') + ' · ' + (ev.observed_at || ''));
+                        link.href = ev.url;
+                        quote.appendChild(link);
+                        block.appendChild(quote);
+                    });
+                    evidenceDetails.appendChild(block);
+                });
+                card.appendChild(evidenceDetails);
+            }
+
+            var actions = h('div', 'hypothesis-card-actions');
+            var accurateButton = h('button', 'btn btn-sm', '说得准');
+            accurateButton.type = 'button';
+            accurateButton.addEventListener('click', async function () {
+                accurateButton.disabled = true;
+                try {
+                    await global.Companion.request(
+                        hypothesesSection.dataset.hypothesesUrl + '/' + item.id,
+                        global.Companion.jsonOptions('PATCH', { feedback: 'accurate' }));
+                    global.Companion.toast('已记下你的确认');
+                    await loadHypotheses(true);
+                    profileController.refresh();
+                } catch (error) {
+                    global.Companion.toast(error.message, 'error');
+                    accurateButton.disabled = false;
+                }
+            });
+            actions.appendChild(accurateButton);
+
+            var correctDetails = h('details', 'hypothesis-correct-details');
+            correctDetails.appendChild(h('summary', 'btn btn-sm', '纠正它'));
+            var form = h('form', 'hypothesis-correct-form');
+            var reasonSelect = document.createElement('select');
+            reasonSelect.name = 'feedback';
+            reasonSelect.innerHTML = '<option value="overgeneralized">以偏概全，缺条件</option><option value="inaccurate">不符合我</option><option value="changed">以前对，现在变了</option><option value="not_me">把别人或引文当成我</option>';
+            var correctionInput = document.createElement('textarea');
+            correctionInput.name = 'correction';
+            correctionInput.rows = 2;
+            correctionInput.maxLength = 2000;
+            correctionInput.placeholder = '用你的原话说说：到底是什么条件、什么地方不一样？';
+            var submit = h('button', 'btn btn-sm btn-primary', '保存我的纠正');
+            submit.type = 'submit';
+            form.appendChild(reasonSelect);
+            form.appendChild(correctionInput);
+            form.appendChild(submit);
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                submit.disabled = true;
+                try {
+                    await global.Companion.request(
+                        hypothesesSection.dataset.hypothesesUrl + '/' + item.id,
+                        global.Companion.jsonOptions('PATCH', {
+                            feedback: reasonSelect.value,
+                            correction: correctionInput.value
+                        }));
+                    global.Companion.toast('已按你的原话更新约束，并安排重新收窄这条理解');
+                    await loadHypotheses(true);
+                    profileController.refresh();
+                } catch (error) {
+                    global.Companion.toast(error.message, 'error');
+                    submit.disabled = false;
+                }
+            });
+            correctDetails.appendChild(form);
+            actions.appendChild(correctDetails);
+            card.appendChild(actions);
+            return card;
+        }
+
+        async function loadHypotheses(force) {
+            if (!hypothesesSection || !hypothesesList) return;
+            if (hypothesesSection.dataset.loaded === '1' && !force) return;
+            try {
+                var query = hypothesisFilter ? hypothesisFilter.value : 'supported,confirmed,contested';
+                var data = await global.Companion.request(
+                    hypothesesSection.dataset.hypothesesUrl + '?status=' + encodeURIComponent(query));
+                hypothesesList.textContent = '';
+                hypothesesSection.dataset.loaded = '1';
+                if (!data.hypotheses.length) {
+                    var empty = h('p', 'companion-empty', '还没有跨时间验证后的模式假设。先在后台回填近期记录，或直接告诉我你的明确偏好。');
+                    hypothesesList.appendChild(empty);
+                } else {
+                    data.hypotheses.forEach(function (item) {
+                        hypothesesList.appendChild(buildHypothesisCard(item));
+                    });
+                }
+                renderActiveQuestion(data.hypotheses);
+            } catch (error) {
+                hypothesesList.textContent = '';
+                hypothesesList.appendChild(h('p', 'companion-empty', error.message));
+            }
+        }
+
+        function renderActiveQuestion(items) {
+            if (!activeQuestionBox) return;
+            var contested = (items || []).find(function (item) { return item.status === 'contested'; });
+            activeQuestionBox.textContent = '';
+            if (!contested || global.sessionStorage.getItem('companionSkipQuestion') === String(contested.id)) {
+                activeQuestionBox.hidden = true;
+                return;
+            }
+            activeQuestionBox.hidden = false;
+            activeQuestionBox.appendChild(h('strong', '', '有个地方我还没拿准'));
+            activeQuestionBox.appendChild(h('p', '',
+                '关于「' + contested.statement + '」，不同记录里的你有些不一样。真正让结果不同的因素通常是什么？'));
+            var buttons = h('div', 'companion-active-question-actions');
+            var answerButton = h('button', 'btn btn-sm btn-primary', '去对话里告诉它');
+            answerButton.type = 'button';
+            answerButton.addEventListener('click', function () {
+                activateTab('chat', false);
+                var input = studio.querySelector('.companion-chat-surface [data-chat-input]');
+                var mode = studio.querySelector('.companion-chat-surface select[data-chat-mode]');
+                if (mode) mode.value = 'clarify';
+                if (input) {
+                    input.value = '其实我的情况是：关于「' + contested.statement.slice(0, 60) + '」，';
+                    input.focus();
+                    input.setSelectionRange(input.value.length, input.value.length);
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            });
+            var skipButton = h('button', 'btn btn-sm', '暂不讨论');
+            skipButton.type = 'button';
+            skipButton.addEventListener('click', function () {
+                global.sessionStorage.setItem('companionSkipQuestion', String(contested.id));
+                activeQuestionBox.hidden = true;
+            });
+            buttons.appendChild(answerButton);
+            buttons.appendChild(skipButton);
+            activeQuestionBox.appendChild(buttons);
+        }
+
+        if (hypothesisFilter) {
+            hypothesisFilter.addEventListener('change', function () { loadHypotheses(true); });
+        }
+        loadHypotheses(false);
 
         var initialTab = global.location.hash === '#decisions' ? 'decisions'
             : global.location.hash === '#profile' && !studio.dataset.selectedPostId ? 'profile' : 'chat';

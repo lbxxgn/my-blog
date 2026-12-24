@@ -56,6 +56,7 @@ MIGRATIONS = [
     ('018_companion', '个人成长伴侣设置、记忆、证据与单篇对话', 'backend.migrations.migrate_companion', 'migrate'),
     ('019_companion_phase2', '伴侣自由对话、历史引用、记忆事件与月度回顾', 'backend.migrations.migrate_companion_phase2', 'migrate'),
     ('020_companion_phase3', '伴侣完整自我画像与决策卡片闭环', 'backend.migrations.migrate_companion_phase3', 'migrate'),
+    ('021_companion_understanding', '伴侣证据观察、反证假设、正式纠正与来源过滤', 'backend.migrations.migrate_companion_understanding', 'migrate'),
 ]
 
 

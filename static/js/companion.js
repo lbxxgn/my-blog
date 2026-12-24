@@ -75,6 +75,46 @@
                 details.appendChild(links);
                 item.appendChild(details);
             }
+
+            if (message.role === 'assistant' && !options.compact) {
+                var correctButton = element('button', 'companion-bubble-correct', '这句理解偏了');
+                correctButton.type = 'button';
+                item.appendChild(correctButton);
+                correctButton.addEventListener('click', function () {
+                    if (item.querySelector('.companion-bubble-correct-form')) return;
+                    correctButton.hidden = true;
+                    var form = element('form', 'companion-bubble-correct-form');
+                    var input = document.createElement('textarea');
+                    input.rows = 2;
+                    input.maxLength = 2000;
+                    input.placeholder = '一句话说说哪里不对、以前不是这样或现在已经变了…';
+                    input.required = true;
+                    var submit = element('button', 'btn btn-sm btn-primary', '记住纠正');
+                    submit.type = 'submit';
+                    form.appendChild(input);
+                    form.appendChild(submit);
+                    item.appendChild(form);
+                    input.focus();
+                    form.addEventListener('submit', async function (event) {
+                        event.preventDefault();
+                        submit.disabled = true;
+                        try {
+                            await request('/api/companion/assertions', jsonOptions('POST', {
+                                content: input.value,
+                                kind: 'correction',
+                                suppressed_content: String(message.content || '').slice(0, 800),
+                                reason_type: 'user_feedback'
+                            }));
+                            form.remove();
+                            correctButton.textContent = '已记住你的纠正';
+                            toast('已优先记住你的纠正，画像也会据此调整');
+                        } catch (error) {
+                            submit.disabled = false;
+                            toast(error.message, 'error');
+                        }
+                    });
+                });
+            }
             container.appendChild(item);
         });
         container.scrollTop = container.scrollHeight;
@@ -87,6 +127,51 @@
         container.appendChild(item);
         container.scrollTop = container.scrollHeight;
         return item;
+    }
+
+    function renderProfileParagraphs(container, profile) {
+        container.textContent = '';
+        if (profile.paragraphs && profile.paragraphs.length) {
+            profile.paragraphs.forEach(function (paragraph) {
+                var wrap = element('div', 'companion-portrait-paragraph');
+                var body = element('div', 'companion-portrait-paragraph-text');
+                body.innerHTML = paragraph.html || '';
+                wrap.appendChild(body);
+                if ((paragraph.sources && paragraph.sources.length)
+                        || (paragraph.counter_sources && paragraph.counter_sources.length)
+                        || (paragraph.notes && paragraph.notes.length)) {
+                    var details = element('details', 'companion-paragraph-evidence');
+                    var summary = '这段的依据';
+                    if (paragraph.sources && paragraph.sources.length) summary += ' · ' + paragraph.sources.length + ' 篇记录';
+                    if (paragraph.counter_sources && paragraph.counter_sources.length) summary += ' · ' + paragraph.counter_sources.length + ' 条反例';
+                    details.appendChild(element('summary', '', summary));
+                    (paragraph.notes || []).forEach(function (note) {
+                        details.appendChild(element('p', 'companion-evidence-note', note));
+                    });
+                    [['sources', '支持依据', false], ['counter_sources', '保留的反例/边界', true]].forEach(function (group) {
+                        var items = paragraph[group[0]] || [];
+                        if (!items.length) return;
+                        var links = element('div', 'companion-evidence-links' + (group[2] ? ' is-counter' : ''));
+                        links.appendChild(element('strong', '', group[1]));
+                        items.forEach(function (source) {
+                            var link = element('a', '', source.title || '未命名记录');
+                            link.href = source.url;
+                            links.appendChild(link);
+                        });
+                        details.appendChild(links);
+                    });
+                    wrap.appendChild(details);
+                }
+                container.appendChild(wrap);
+            });
+        } else if (profile.content_html) {
+            container.innerHTML = profile.content_html;
+        } else {
+            var empty = element('div', 'companion-profile-empty');
+            empty.appendChild(element('p', '', '我还在慢慢认识你。'));
+            empty.appendChild(element('p', '', '第一次生成时会先细读近期记录、排除噪声并核验反例。'));
+            container.appendChild(empty);
+        }
     }
 
     function bindProfile(root) {
@@ -126,17 +211,7 @@
                     : profile.content ? (profile.is_stale ? '更新完整画像' : '重新归纳画像')
                     : '生成我的完整画像';
             }
-            if (contentEl) {
-                contentEl.textContent = '';
-                if (profile.content_html) {
-                    contentEl.innerHTML = profile.content_html;
-                } else {
-                    var empty = element('div', 'companion-profile-empty');
-                    empty.appendChild(element('p', '', '我还在慢慢认识你。'));
-                    empty.appendChild(element('p', '', '写几篇日常记录，或先和我聊聊最近在意的事，再来生成完整画像。'));
-                    contentEl.appendChild(empty);
-                }
-            }
+            if (contentEl) renderProfileParagraphs(contentEl, profile);
             if (metaEl) {
                 if (profile.content) {
                     metaEl.textContent = '综合了 ' + (profile.source_count || 0) + ' 篇来源记录'
@@ -179,22 +254,61 @@
             }
         }
 
-        if (button) {
-            button.addEventListener('click', async function () {
-                clearTimer();
-                button.disabled = true;
-                statusEl.textContent = '正在加入画像归纳任务…';
-                try {
-                    var data = await request(urls.generateUrl, jsonOptions('POST', {}));
-                    apply(data.profile, data.requested
-                        ? '正在重新理解你，完成后这里会自动更新。'
-                        : '画像任务已经在进行中了，完成后会自动更新。');
-                    timer = global.setTimeout(function () { refresh(true); }, 1200);
-                } catch (error) {
-                    button.disabled = false;
-                    statusEl.textContent = error.message;
+        async function startProfileRequest(allowBackfill) {
+            clearTimer();
+            button.disabled = true;
+            statusEl.textContent = allowBackfill
+                ? '正在准备证据层材料，首次会自动细读近 90 天记录…'
+                : '正在加入画像归纳任务…';
+            try {
+                var data = await request(urls.generateUrl, jsonOptions('POST', {}));
+                if (data.started_backfill && data.run) {
+                    apply(data.profile, '先细读近期记录并区分你的原话与噪声，完成后会自动生成完整画像。');
+                    button.disabled = true;
+                    pollBackfill(data.run.id);
+                    return;
                 }
-            });
+                apply(data.profile, data.requested
+                    ? '正在基于用户原话、验证假设与反例重新理解你，完成后自动更新。'
+                    : '画像任务已经在进行中了，完成后会自动更新。');
+                timer = global.setTimeout(function () { refresh(true); }, 1200);
+            } catch (error) {
+                button.disabled = false;
+                statusEl.textContent = error.message;
+            }
+        }
+
+        async function pollBackfill(runId) {
+            try {
+                var data = await request(urls.understandingStatusUrl);
+                var run = data.run;
+                if (run && String(run.id) === String(runId) && (run.status === 'pending' || run.status === 'running')) {
+                    var total = run.total_posts || 0;
+                    statusEl.textContent = '正在细读近期记录（已处理 ' + (run.processed_posts || 0)
+                        + (total ? '/' + total : '') + ' 篇，已区分噪声 ' + (run.noise_posts || 0) + ' 篇）…';
+                    button.disabled = true;
+                    timer = global.setTimeout(function () { pollBackfill(runId); }, 2000);
+                    return;
+                }
+                if (run && run.status === 'failed') {
+                    button.disabled = false;
+                    statusEl.textContent = run.error || '前期回填失败，请到伴侣设置里查看详情后重试。';
+                    return;
+                }
+                if (run && run.status === 'cancelled') {
+                    button.disabled = false;
+                    statusEl.textContent = '已取消本次回填，已处理的部分仍然保留。';
+                    return;
+                }
+                startProfileRequest(false);
+            } catch (error) {
+                button.disabled = false;
+                statusEl.textContent = error.message;
+            }
+        }
+
+        if (button) {
+            button.addEventListener('click', function () { startProfileRequest(true); });
         }
 
         var controller = {
