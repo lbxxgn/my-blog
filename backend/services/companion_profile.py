@@ -1,4 +1,4 @@
-"""把正式断言、已验证/有争议假设与选择后果归纳成带段落依据的完整画像。"""
+"""把正式断言、回路/章节与独特结果、选择后果归纳成带段落依据的完整画像（只给用户本人阅读）。"""
 import hashlib
 import json
 from datetime import timedelta
@@ -46,6 +46,7 @@ def profile_payload(user_id):
 
 
 def get_profile_ai_context(user_id):
+    """兼容保留：校验画像来源签名与权限是否仍有效。对话与决策提示词均不再读取完整画像。"""
     profile = get_companion_profile(user_id)
     if not profile.get('content') or profile.get('is_stale'):
         return ''
@@ -106,12 +107,15 @@ def _material(user_id, settings):
                 key: item.get(key) for key in (
                     'id', 'status', 'basis_kind', 'statement', 'scope_condition', 'horizon',
                     'confidence_level', 'support_count', 'counter_count', 'independent_days',
-                    'last_observed_at',
+                    'last_observed_at', 'hypothesis_kind', 'loop', 'exception_count', 'last_exception_at',
                 )
             } | {
                 'evidence': sorted(
                     (ev['post_id'], ev['quote'], ev['polarity'], ev['observed_at'])
                     for ev in item.get('evidence', [])
+                ) + sorted(
+                    (ev['post_id'], ev['quote'], 'exception', ev['observed_at'])
+                    for ev in item.get('exception_evidence', [])
                 )
             }
             for item in hypotheses
@@ -120,7 +124,7 @@ def _material(user_id, settings):
             {
                 key: item.get(key) for key in (
                     'id', 'final_choice', 'choice_reason', 'expected_outcome',
-                    'outcome', 'outcome_insight', 'updated_at',
+                    'outcome', 'outcome_insight', 'updated_at', 'falsifier_signal',
                 )
             }
             for item in decisions
@@ -189,7 +193,9 @@ def _resolve_paragraphs(raw_paragraphs, material):
                     hyp = None
                 if not hyp:
                     continue
-                for ev in [e for e in hyp['evidence'] if e['polarity'] == 'support'][:4]:
+                positive_evs = [e for e in hyp['evidence'] if e['polarity'] == 'support'][:4]
+                positive_evs += (hyp.get('exception_evidence') or [])[:2]
+                for ev in positive_evs:
                     source = {'id': ev['post_id'], 'title': ev.get('post_title') or '未命名记录', 'url': ev.get('url') or f"/post/{ev['post_id']}"}
                     if all(s['id'] != source['id'] for s in sources):
                         sources.append(source)

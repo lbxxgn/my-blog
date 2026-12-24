@@ -27,6 +27,7 @@
                         enabled: settingsForm.elements.enabled.checked,
                         include_private: settingsForm.elements.include_private.checked,
                         include_unpublished: settingsForm.elements.include_unpublished.checked,
+                        proactive_enabled: settingsForm.elements.proactive_enabled.checked,
                         excluded_category_ids: checkedValues('excluded_category_ids'),
                         excluded_tag_ids: checkedValues('excluded_tag_ids')
                     }));
@@ -253,6 +254,144 @@
             });
         }
         loadAssertions();
+
+        var ruleForm = document.getElementById('companion-rule-form');
+        var ruleStatus = document.getElementById('companion-rule-status');
+        var rulesActiveEl = document.getElementById('companion-rules-active');
+        var rulesProposedEl = document.getElementById('companion-rules-proposed');
+        var misreadsEl = document.getElementById('companion-misreads-list');
+
+        function buildRuleItem(item) {
+            var row = h('div', 'companion-rule-admin-item');
+            var body = h('div');
+            body.appendChild(h('p', '', item.rule));
+            var metaParts = [];
+            if (item.condition) metaParts.push('适用：' + item.condition);
+            metaParts.push(item.source_type === 'inferred' ? 'AI 从纠正里推测' : '你明确要求');
+            if (item.evidence_text && item.evidence_text !== item.rule) metaParts.push('依据：' + item.evidence_text.slice(0, 60));
+            body.appendChild(h('small', '', metaParts.join(' · ')));
+            row.appendChild(body);
+            var actions = h('div', 'companion-rule-actions');
+            if (item.status === 'proposed') {
+                var approve = h('button', 'btn btn-sm btn-primary', '确认生效');
+                approve.type = 'button';
+                approve.addEventListener('click', async function () {
+                    approve.disabled = true;
+                    try {
+                        await global.Companion.request(urls.rulesUrl + '/' + item.id,
+                            global.Companion.jsonOptions('PATCH', { status: 'active' }));
+                        loadRules();
+                    } catch (error) {
+                        global.Companion.toast(error.message, 'error');
+                        approve.disabled = false;
+                    }
+                });
+                actions.appendChild(approve);
+            }
+            var revoke = h('button', 'btn btn-sm', item.status === 'proposed' ? '忽略' : '撤销');
+            revoke.type = 'button';
+            revoke.addEventListener('click', async function () {
+                revoke.disabled = true;
+                try {
+                    await global.Companion.request(urls.rulesUrl + '/' + item.id,
+                        global.Companion.jsonOptions('PATCH', { status: 'superseded' }));
+                    loadRules();
+                } catch (error) {
+                    global.Companion.toast(error.message, 'error');
+                    revoke.disabled = false;
+                }
+            });
+            actions.appendChild(revoke);
+            row.appendChild(actions);
+            return row;
+        }
+
+        async function loadRules() {
+            if (!rulesActiveEl || !rulesProposedEl) return;
+            try {
+                var data = await global.Companion.request(urls.rulesUrl);
+                var active = data.rules.filter(function (item) { return item.status === 'active'; });
+                var proposed = data.rules.filter(function (item) { return item.status === 'proposed'; });
+                rulesActiveEl.textContent = '';
+                rulesProposedEl.textContent = '';
+                if (!active.length) rulesActiveEl.appendChild(h('p', 'companion-empty', '还没有生效中的相处规则。'));
+                active.forEach(function (item) { rulesActiveEl.appendChild(buildRuleItem(item)); });
+                if (!proposed.length) rulesProposedEl.appendChild(h('p', 'companion-empty', '目前没有待确认的候选规则。'));
+                proposed.forEach(function (item) { rulesProposedEl.appendChild(buildRuleItem(item)); });
+            } catch (error) {
+                rulesActiveEl.textContent = '';
+                rulesActiveEl.appendChild(h('p', 'companion-empty', error.message));
+            }
+        }
+
+        if (ruleForm) {
+            ruleForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                var button = ruleForm.querySelector('button[type="submit"]');
+                button.disabled = true;
+                ruleStatus.textContent = '正在保存…';
+                try {
+                    await global.Companion.request(urls.rulesUrl, global.Companion.jsonOptions('POST', {
+                        rule: ruleForm.elements.rule.value,
+                        condition: ruleForm.elements.condition.value
+                    }));
+                    ruleForm.reset();
+                    ruleStatus.textContent = '已保存并立即生效。';
+                    loadRules();
+                } catch (error) {
+                    ruleStatus.textContent = error.message;
+                } finally {
+                    button.disabled = false;
+                }
+            });
+            loadRules();
+        }
+
+        async function loadMisreads() {
+            if (!misreadsEl) return;
+            try {
+                var data = await global.Companion.request(urls.misreadsUrl);
+                misreadsEl.textContent = '';
+                var active = data.misreads.filter(function (item) { return item.status === 'active'; });
+                if (!active.length) {
+                    misreadsEl.appendChild(h('p', 'companion-empty', '还没有误读笔记。当你纠正它或点“这句理解偏了”后，它会记下自己容易看错的地方。'));
+                }
+                active.forEach(function (item) {
+                    var card = h('div', 'companion-misread-admin-item');
+                    var body = h('div');
+                    body.appendChild(h('strong', '', '它容易误读成：' + item.mistaken_frame));
+                    card.appendChild(body);
+                    var right = h('div', 'companion-misread-arrow');
+                    right.appendChild(h('p', '', '你纠正为：“' + (item.user_correction_quote || item.corrected_frame) + '”'));
+                    right.appendChild(h('small', '',
+                        '正确理解：' + item.corrected_frame + ' · 已提醒自检 ' + (item.occurrences || 1) + ' 次'));
+                    right.appendChild(buildMisreadArchiveButton(item));
+                    card.appendChild(right);
+                    misreadsEl.appendChild(card);
+                });
+            } catch (error) {
+                misreadsEl.textContent = '';
+                misreadsEl.appendChild(h('p', 'companion-empty', error.message));
+            }
+        }
+
+        function buildMisreadArchiveButton(item) {
+            var button = h('button', 'btn btn-sm', '停用这条');
+            button.type = 'button';
+            button.addEventListener('click', async function () {
+                button.disabled = true;
+                try {
+                    await global.Companion.request(urls.misreadsUrl + '/' + item.id,
+                        global.Companion.jsonOptions('PATCH', { status: 'archived' }));
+                    loadMisreads();
+                } catch (error) {
+                    global.Companion.toast(error.message, 'error');
+                    button.disabled = false;
+                }
+            });
+            return button;
+        }
+        loadMisreads();
 
         document.querySelectorAll('[data-memory-status]').forEach(function (button) {
             button.addEventListener('click', async function () {

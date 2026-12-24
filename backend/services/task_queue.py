@@ -131,6 +131,9 @@ def _run_task(app, task):
         from backend.tasks.companion_understanding_task import process_backfill_batch_task
         process_backfill_batch_task(
             payload['run_id'], attempts=task['attempts'], max_attempts=task['max_attempts'])
+    elif kind == 'companion_proactive':
+        from backend.tasks.companion_understanding_task import process_proactive_task
+        process_proactive_task(payload['user_id'])
     else:
         raise ValueError(f'unknown task kind: {kind}')
 

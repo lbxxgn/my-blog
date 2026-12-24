@@ -102,6 +102,7 @@ my-blog/
 │   │   ├── cards.py            # 卡片与标注
 │   │   ├── companion.py        # 伴侣设置、线索、完整画像、对话、决策卡与月度回顾
 │   │   ├── companion_understanding.py # 证据观察、反证假设、正式断言、排除与回填模型
+│   │   ├── companion_living.py # 相处规则、AI 误读笔记、长期问题与主动回看频控
 │   │   ├── embeddings.py       # 向量存取与相似度检索（带进程内缓存）
 │   │   ├── revisions.py        # 文章/文档修订历史与回收站辅助
 │   │   ├── ai_catalog.py       # AI 提供商与模型目录（站点级）
@@ -130,8 +131,9 @@ my-blog/
 │   │   ├── companion.py        # 伴侣记忆提取、范围控制、相关检索与对话编排
 │   │   ├── companion_review.py # 伴侣月度自我理解回顾
 │   │   ├── companion_understanding.py # 正文分离、观察细读、反证检索、对话证据包与回填
-│   │   ├── companion_profile.py # 基于断言与验证假设的完整画像、段落依据与版本
-│   │   ├── companion_decision.py # 决策卡分析、本人选择与结果回看
+│   │   ├── companion_profile.py # 人读的完整画像小册子（不进模型对话上下文）、段落依据与版本
+│   │   ├── companion_living.py # 议程/跨概念检索、盲评隔离上下文、误读自检与低频主动引擎
+│   │   ├── companion_decision.py # 决策卡盲评对照分析、本人选择与结果回看里程碑
 │   │   └── weekly_review.py    # 每周回顾生成
 │   │
 │   ├── ai_services/            # AI 服务层
@@ -552,9 +554,9 @@ CREATE TABLE ai_tag_history (
 );
 ```
 
-#### 个人伴侣表（018～021）
+#### 个人伴侣表（018～022）
 
-- `companion_settings`：是否启用，以及是否包含私密 / 密码保护、未发布内容。
+- `companion_settings`：是否启用，以及是否包含私密 / 密码保护、未发布内容；022 增 `proactive_enabled`、`last_proactive_at`。
 - `companion_memories`：线索类型、内容和 `candidate / confirmed / rejected / outdated` 状态。
 - `companion_memory_evidence`：线索对应的日常记录 ID 与逐字原文引用。
 - `companion_post_analysis`：文章分析指纹，避免相同内容重复调用 AI。
@@ -569,8 +571,10 @@ CREATE TABLE ai_tag_history (
 - `companion_user_assertions`：用户原话、正式纠正、确认过的旧表述及被否定旧说法（仅在证据仍允许时随提示发送）；状态可撤销。
 - `companion_understanding_runs`：回填范围、游标、处理/噪声/失败/观察计数、状态；部分唯一索引限制单用户一个活跃回填。
 - `companion_profile_versions`：最近 20 版完整画像与段落依据快照；`companion_profile` 增 `paragraphs_json`、`change_summary_json`。`companion_conversations` 增摘要文本与已摘要消息 ID。
+- 022 增量字段：`companion_hypotheses` 增 `hypothesis_kind`（loop/chapter/pattern）、`loop_json`、`exception_count`、`last_exception_at`；`companion_hypothesis_evidence.polarity` 支持 `exception`（独特结果/另一条路，不计入反例也不刷支持天数，在 chapter 上可作正向支持）；`companion_decisions` 增 `falsifier_signal`、`prediction_confidence`、`blind_analysis_json`、`perspective_diff`；`companion_messages` 增 `kind`（message/milestone/proactive）与 `meta_json`（盲评对照、里程碑、真实生成时间）。
+- 022 新表：`companion_interaction_rules`（explicit 默认 active，inferred 默认 proposed 待确认）、`companion_misreads`（AI 自身误读框架、纠正原话与次数，非用户缺点）、`companion_inquiry_threads`（最多 3 个 active，关联多个可并存的 hypothesis_ids 与续聊日）、`companion_nudge_topics`（每话题冷却、snooze 与静音）。
 
-所有查询限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，排除知识库、卡片、批注、分类/标签排除、单篇排除和已判噪声（长期范围）；显式单篇聊天不应用单篇/分类排除。新引擎不读取 `candidate` 旧记忆，只读取正式断言、验证假设和通过重排的作者正文片段。画像标脏后只向本人展示旧版，送模型前还必须同时满足 `is_stale=0` 与当前动态证据签名一致；假设只要有任一证据不在当前长期范围内，整条不送模型。019/020 历史迁移说明见对应版本；021 只加列、新建表与索引，不重建旧表。
+所有查询限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，排除知识库、卡片、批注、分类/标签排除、单篇排除和已判噪声（长期范围）；显式单篇聊天不应用单篇/分类排除。新引擎不读取 `candidate` 旧记忆，只读取正式断言、验证假设和通过重排的作者正文片段。**完整画像只供 UI 阅读，不进入对话、盲评、决策或回看 prompt**。盲评上下文单独构造：只含当前处境与按 `build_companion_scope` 过滤的作者原文片段，不含画像、断言、假设、误读、规则、历史对话或回看启发；盲评先独立运行，随后把盲评结果作为对照材料交给全视角比较。假设只要有任一证据不在当前长期范围内，整条不送模型。019/020/021 历史迁移说明见对应版本；021/022 只加列、新建表与索引，不重建旧表。
 
 ---
 
@@ -1054,7 +1058,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `021_companion_understanding`。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 只加列和新表/索引实现深度理解引擎。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `022_companion_living_map`。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段（只加列与新表/索引，不重建旧表）。
 
 ```bash
 # 应用所有待执行迁移

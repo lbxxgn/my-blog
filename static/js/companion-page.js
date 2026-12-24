@@ -39,6 +39,7 @@
                 loadHypotheses(false);
             }
             if (name === 'decisions') loadDecisions(false);
+            if (name === 'chat') loadLivingContext();
         }
 
         tabButtons.forEach(function (button, index) {
@@ -72,6 +73,9 @@
             createForm.elements.expected_outcome.value = prefill.expected_outcome || '';
             createForm.elements.risks.value = prefill.risks || '';
             createForm.elements.review_at.value = prefill.review_at || defaultReviewDate();
+            if (createForm.elements.falsifier_signal) {
+                createForm.elements.falsifier_signal.value = prefill.falsifier_signal || '';
+            }
             activateTab('decisions', false);
             createForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
             (prefill.situation ? createForm.elements.options : createForm.elements.situation).focus();
@@ -95,8 +99,10 @@
                     options: createForm.elements.options.value,
                     expected_outcome: createForm.elements.expected_outcome.value,
                     risks: createForm.elements.risks.value,
-                    review_at: createForm.elements.review_at.value
+                    review_at: createForm.elements.review_at.value,
+                    falsifier_signal: createForm.elements.falsifier_signal ? createForm.elements.falsifier_signal.value : ''
                 };
+                globalStatus.textContent = '伴侣正在用“熟悉你的证据视角”和“不带过去印象的盲评视角”分别分析…';
                 var data = await global.Companion.request(decisionsUrl, global.Companion.jsonOptions('POST', payload, 0));
                 createForm.reset();
                 createForm.hidden = true;
@@ -141,6 +147,23 @@
                 core.appendChild(h('p', 'decision-core-sub', analysis.underlying_question));
             }
             box.appendChild(core);
+
+            var blind = decision.blind_analysis || {};
+            if (blind.summary || (blind.key_tradeoffs && blind.key_tradeoffs.length)) {
+                var blindBox = h('div', 'companion-decision-blind');
+                blindBox.appendChild(h('strong', '', '不带过去印象的盲评视角（只看这次处境与选项）'));
+                if (blind.core_question) blindBox.appendChild(h('p', '', '核心权衡：' + blind.core_question));
+                if (blind.summary) blindBox.appendChild(h('p', '', blind.summary));
+                appendListSection(blindBox, '关键取舍', blind.key_tradeoffs || [], 'is-satisfies');
+                appendListSection(blindBox, '最容易误判的地方', blind.watch_out_for || [], 'is-unknowns');
+                box.appendChild(blindBox);
+            }
+            if (decision.perspective_diff) {
+                var diffBox = h('div', 'companion-decision-diff');
+                diffBox.appendChild(h('strong', '', '两种视角的分歧与互补'));
+                diffBox.appendChild(h('p', '', decision.perspective_diff));
+                box.appendChild(diffBox);
+            }
 
             if (analysis.criteria && analysis.criteria.length) {
                 var criteriaSection = h('div', 'decision-analysis-section');
@@ -278,6 +301,13 @@
             choiceGrid.appendChild(fieldLabel('为什么这么选', textInput('choice_reason', decision.choice_reason, '那一刻真正说服你的理由…', true)));
             choiceGrid.appendChild(fieldLabel('你期待会发生什么', textInput('expected_outcome', decision.expected_outcome, '之后对照现实时，这里会很重要…', true)));
             choiceGrid.appendChild(fieldLabel('仍然担心什么', textInput('risks', decision.risks, '把担心留下来，回看时才知道准不准…', true)));
+            choiceGrid.appendChild(fieldLabel('证伪信号（出现什么事实就要重新审视判断）',
+                textInput('falsifier_signal', decision.falsifier_signal || (decision.analysis && decision.analysis.falsifier_signal) || '', '具体可观察的现实信号…', true)));
+            var confidenceInput = textInput('prediction_confidence', String(decision.prediction_confidence != null ? decision.prediction_confidence : 50), '');
+            confidenceInput.type = 'number';
+            confidenceInput.min = '0';
+            confidenceInput.max = '100';
+            choiceGrid.appendChild(fieldLabel('当前把握度（0～100%）', confidenceInput));
             choiceForm.appendChild(choiceGrid);
             var choiceActions = h('div', 'companion-form-actions');
             var choiceSubmit = h('button', 'btn btn-sm btn-primary', '保存我的选择');
@@ -293,14 +323,16 @@
                         review_at: reviewInput.value,
                         choice_reason: choiceForm.elements.choice_reason.value,
                         expected_outcome: choiceForm.elements.expected_outcome.value,
-                        risks: choiceForm.elements.risks.value
+                        risks: choiceForm.elements.risks.value,
+                        falsifier_signal: choiceForm.elements.falsifier_signal.value,
+                        prediction_confidence: Number(choiceForm.elements.prediction_confidence.value || 50)
                     };
                     var data = await global.Companion.request(
                         decisionsUrl + '/' + decision.id, global.Companion.jsonOptions('PATCH', payload));
                     card.replaceWith(buildDecisionCard(data.decision));
-                    globalStatus.textContent = decision.final_choice
-                        ? '你的选择记录已更新。'
-                        : (payload.final_choice ? '已记下你的选择。等现实给出回应后，我们再一起回看。' : '选择记录已保存。');
+                    globalStatus.textContent = payload.final_choice
+                        ? '已记下你的选择，并作为里程碑放进我们的对话主线。等现实给出回应后一起回看。'
+                        : '选择记录已更新。';
                 } catch (error) {
                     globalStatus.textContent = error.message;
                     choiceSubmit.disabled = false;
@@ -441,18 +473,40 @@
             top.appendChild(h('span', 'hypothesis-status-badge', labels[item.status] || item.status));
             top.appendChild(h('span', 'hypothesis-meta-text', horizonLabel(item.horizon) + ' · 独立 ' + (item.independent_days || 0) + ' 天'));
             card.appendChild(top);
+            var kindBadges = { loop: '处境回路', chapter: '正在展开的章节', pattern: '有条件倾向' };
+            card.appendChild(h('span', 'hypothesis-meta-text', kindBadges[item.hypothesis_kind] || '有条件倾向'));
             card.appendChild(h('h4', '', item.statement));
             if (item.scope_condition) {
                 card.appendChild(h('p', 'hypothesis-scope', '适用条件：' + item.scope_condition));
             }
-            card.appendChild(h('p', 'hypothesis-counts', '支持材料 ' + (item.support_count || 0) + ' 段 · 反例/不同情境 ' + (item.counter_count || 0) + ' 段'));
+            var loopLabels = {
+                trigger: '触发', interpretation: '担心/解读', impulse_action: '行动',
+                short_term_benefit: '短期保护', long_term_cost: '长期代价', protection_intent: '保护意图'
+            };
+            var loop = item.loop || {};
+            var loopParts = Object.keys(loopLabels)
+                .filter(function (key) { return loop[key]; })
+                .map(function (key) { return loopLabels[key] + '：' + loop[key]; });
+            if (loopParts.length) {
+                card.appendChild(h('p', 'hypothesis-loop-summary', loopParts.join(' · ')));
+            }
+            card.appendChild(h('p', 'hypothesis-counts',
+                '支持材料 ' + (item.support_count || 0) + ' 段 · 反例 ' + (item.counter_count || 0)
+                + ' 段 · 独特结果（另一条路）' + (item.exception_count || 0) + ' 次'));
 
             var supports = (item.evidence || []).filter(function (ev) { return ev.polarity === 'support'; });
             var counters = (item.evidence || []).filter(function (ev) { return ev.polarity === 'counter'; });
-            if (supports.length || counters.length) {
+            var exceptions = item.exception_evidence && item.exception_evidence.length
+                ? item.exception_evidence
+                : (item.evidence || []).filter(function (ev) { return ev.polarity === 'exception'; });
+            if (supports.length || counters.length || exceptions.length) {
                 var evidenceDetails = h('details', 'hypothesis-evidence-details');
-                evidenceDetails.appendChild(h('summary', '', '看看支持原文和反例'));
-                [['support', '支持它的原文', supports], ['counter', '不同情境 / 反例', counters]].forEach(function (group) {
+                evidenceDetails.appendChild(h('summary', '', '看看支持、反例与独特结果'));
+                [
+                    ['support', '支持它的原文', supports],
+                    ['counter', '反例 / 反驳证据', counters],
+                    ['exception', '独特结果 / 另一条路的证据', exceptions]
+                ].forEach(function (group) {
                     if (!group[2].length) return;
                     var block = h('div', 'hypothesis-evidence-group is-' + group[0]);
                     block.appendChild(h('strong', '', group[1]));
@@ -593,6 +647,139 @@
             hypothesisFilter.addEventListener('change', function () { loadHypotheses(true); });
         }
         loadHypotheses(false);
+
+        var livingNotesBox = studio.querySelector('[data-living-notes]');
+        var livingThreadList = studio.querySelector('[data-thread-list]');
+        var threadForm = studio.querySelector('[data-thread-form]');
+        var threadInput = studio.querySelector('[data-thread-input]');
+        var threadStatus = studio.querySelector('[data-thread-status]');
+        var gotoProfileButton = studio.querySelector('[data-goto-profile]');
+        var threadsUrl = studio.dataset.threadsUrl || '/api/companion/threads';
+
+        if (global.window && global.window.innerWidth < 1120) {
+            studio.querySelectorAll('.companion-living-card').forEach(function (card) {
+                card.open = false;
+            });
+        }
+
+        function fillPromptAndFocus(text) {
+            var chatInput = studio.querySelector('.companion-chat-surface [data-chat-input]');
+            activateTab('chat', false);
+            if (!chatInput) return;
+            chatInput.value = text;
+            chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+            chatInput.focus();
+            chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+        }
+
+        function buildThreadRow(thread) {
+            var row = h('div', 'companion-living-thread-row');
+            row.appendChild(h('p', '', (thread.status === 'active' ? '● ' : thread.status === 'paused' ? 'Ⅱ ' : '✓ ') + thread.question));
+            var meta = h('div', 'companion-living-thread-meta');
+            if (thread.status !== 'resolved') {
+                var dateInput = document.createElement('input');
+                dateInput.type = 'date';
+                dateInput.value = thread.next_follow_up_at || '';
+                dateInput.title = '约定续聊日期（留空则不约定）';
+                dateInput.setAttribute('aria-label', '约定续聊日期');
+                dateInput.addEventListener('change', async function () {
+                    try {
+                        await global.Companion.request(threadsUrl + '/' + thread.id,
+                            global.Companion.jsonOptions('PATCH', { next_follow_up_at: dateInput.value }));
+                        if (threadStatus) threadStatus.textContent = dateInput.value ? '已约定 ' + dateInput.value + ' 接着聊' : '已取消续聊约定';
+                        loadLivingContext();
+                    } catch (error) {
+                        if (threadStatus) threadStatus.textContent = error.message;
+                    }
+                });
+                meta.appendChild(dateInput);
+                var toggleButton = h('button', 'btn btn-sm', thread.status === 'active' ? '放一放' : '重新推进');
+                toggleButton.type = 'button';
+                toggleButton.addEventListener('click', async function () {
+                    toggleButton.disabled = true;
+                    try {
+                        await global.Companion.request(threadsUrl + '/' + thread.id,
+                            global.Companion.jsonOptions('PATCH', { status: thread.status === 'active' ? 'paused' : 'active' }));
+                        loadLivingContext();
+                    } catch (error) {
+                        if (threadStatus) threadStatus.textContent = error.message;
+                        toggleButton.disabled = false;
+                    }
+                });
+                meta.appendChild(toggleButton);
+                var resolveButton = h('button', 'btn btn-sm', '有答案了');
+                resolveButton.type = 'button';
+                resolveButton.addEventListener('click', async function () {
+                    resolveButton.disabled = true;
+                    try {
+                        await global.Companion.request(threadsUrl + '/' + thread.id,
+                            global.Companion.jsonOptions('PATCH', { status: 'resolved' }));
+                        loadLivingContext();
+                    } catch (error) {
+                        if (threadStatus) threadStatus.textContent = error.message;
+                        resolveButton.disabled = false;
+                    }
+                });
+                meta.appendChild(resolveButton);
+            }
+            row.appendChild(meta);
+            return row;
+        }
+
+        async function loadLivingContext() {
+            if (!livingNotesBox || !studio.dataset.livingContextUrl) return;
+            try {
+                var data = await global.Companion.request(studio.dataset.livingContextUrl);
+                livingNotesBox.textContent = '';
+                var notes = data.notes || [];
+                if (!notes.length) {
+                    livingNotesBox.appendChild(h('p', 'companion-status', '还没有正在悬着的理解。多聊几句或回填一些日常记录后，这里会慢慢长出便签。'));
+                } else {
+                    notes.forEach(function (note) {
+                        var card = h('div', 'companion-living-note');
+                        card.appendChild(h('span', 'companion-living-note-title', note.title));
+                        card.appendChild(h('p', '', note.text));
+                        var chatBtn = h('button', 'btn btn-sm', '接着聊这句');
+                        chatBtn.type = 'button';
+                        chatBtn.addEventListener('click', function () { fillPromptAndFocus(note.prompt); });
+                        card.appendChild(chatBtn);
+                        livingNotesBox.appendChild(card);
+                    });
+                }
+                if (livingThreadList) {
+                    livingThreadList.textContent = '';
+                    var threads = (data.threads || []).filter(function (item) { return item.status !== 'resolved'; });
+                    if (!threads.length) {
+                        livingThreadList.appendChild(h('p', 'companion-status', '还没有长期问题。'));
+                    }
+                    threads.forEach(function (thread) { livingThreadList.appendChild(buildThreadRow(thread)); });
+                }
+            } catch (error) {
+                livingNotesBox.textContent = '';
+                livingNotesBox.appendChild(h('p', 'companion-status', error.message));
+            }
+        }
+
+        if (threadForm) {
+            threadForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                var question = threadInput ? threadInput.value.trim() : '';
+                if (!question) return;
+                if (threadStatus) threadStatus.textContent = '正在放上…';
+                try {
+                    await global.Companion.request(threadsUrl, global.Companion.jsonOptions('POST', { question: question }));
+                    threadInput.value = '';
+                    if (threadStatus) threadStatus.textContent = '已放进长期问题（最多同时推进 3 个）';
+                    loadLivingContext();
+                } catch (error) {
+                    if (threadStatus) threadStatus.textContent = error.message;
+                }
+            });
+        }
+        if (gotoProfileButton) {
+            gotoProfileButton.addEventListener('click', function () { activateTab('profile', false); });
+        }
+        loadLivingContext();
 
         var initialTab = global.location.hash === '#decisions' ? 'decisions'
             : global.location.hash === '#profile' && !studio.dataset.selectedPostId ? 'profile' : 'chat';

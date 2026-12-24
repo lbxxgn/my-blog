@@ -263,7 +263,9 @@ def test_profile_is_cohesive_and_stale_profile_never_bypasses_scope(test_user, m
     assert '我需要更多可以自主安排的时间' in first_profile_prompt
 
     chat_general(user_id, '我最近在想工作的节奏', provider=provider)
-    assert 'PRIVATE_PORTRAIT_MARKER' in provider.calls[-1]['prompt']
+    # 完整画像只给用户阅读，不再作为背景文本进入模型对话上下文，避免画像自我复读锚定。
+    assert 'PRIVATE_PORTRAIT_MARKER' not in provider.calls[-1]['prompt']
+    assert '<self_portrait_background>' not in provider.calls[-1]['prompt']
 
     _enable(user_id, include_private=False)
     assert get_companion_profile(user_id)['is_stale'] is True
@@ -378,7 +380,8 @@ def test_decision_card_full_lifecycle_updates_future_understanding(client, test_
         'outcome': '主管后来真的让我独立负责一个小项目，收入也没有变化。',
     })
     assert reviewed.status_code == 200
-    assert PROFILE_TEXT in provider.calls[-1]['prompt']
+    assert PROFILE_TEXT not in provider.calls[-1]['prompt']
+    assert 'prediction_vs_reality' in provider.calls[-1]['prompt']
     reviewed_card = reviewed.get_json()['decision']
     assert reviewed_card['status'] == 'reviewed'
     assert reviewed_card['outcome_insight']

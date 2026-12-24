@@ -12,6 +12,7 @@
 - cards.py         卡片与标注
 - companion.py     个人伴侣设置、长期线索、完整画像、对话、决策卡与月度回顾
 - companion_understanding.py 证据观察、反证假设、用户断言、来源排除与回填状态
+- companion_living.py 相处规则、AI 误读笔记、长期问题与主动回看频控
 - revisions.py     文章修订历史
 - site_settings.py 站点键值配置
 - ai_catalog.py    AI 提供商与模型目录
@@ -33,6 +34,7 @@ from . import (
     categories,
     comments,
     companion,
+    companion_living,
     companion_understanding,
     db,
     knowledge,
@@ -47,7 +49,7 @@ from . import (
 # 聚合顺序即文档顺序；同一名称不应出现在两个模块的 __all__ 中
 _MODULES = (
     db, utils, tags, categories, users, cards, posts, comments, companion,
-    companion_understanding, knowledge, revisions, site_settings, ai_catalog,
+    companion_understanding, companion_living, knowledge, revisions, site_settings, ai_catalog,
 )
 
 for _module in _MODULES:

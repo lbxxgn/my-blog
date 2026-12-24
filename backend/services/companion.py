@@ -173,7 +173,7 @@ def conversation_payload(user_id, post_id, limit=100):
     }
 
 
-def chat_about_post(user_id, post_id, message='', mode='understand', provider=None):
+def chat_about_post(user_id, post_id, message='', mode='understand', provider=None, blind=False):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
@@ -181,7 +181,7 @@ def chat_about_post(user_id, post_id, message='', mode='understand', provider=No
     post = get_companion_post(user_id, post_id, settings=settings)
     try:
         return run_deep_chat(
-            user_id, message, mode=mode, provider=provider, post=post, compact=False)
+            user_id, message, mode=mode, provider=provider, post=post, compact=False, blind=bool(blind))
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc
 
@@ -254,6 +254,11 @@ def find_related_records(user_id, query, exclude_post_id=None, limit=4):
 
 
 def general_conversation_payload(user_id, limit=100):
+    try:
+        from backend.services.companion_living import maybe_enqueue_proactive_check
+        maybe_enqueue_proactive_check(user_id)
+    except Exception:
+        pass
     conversation = get_general_conversation(user_id)
     if not conversation:
         return {'conversation_id': None, 'messages': []}
@@ -281,12 +286,12 @@ def _decision_history_context(user_id, limit=6):
     return '\n'.join(lines)
 
 
-def chat_general(user_id, message, mode='understand', provider=None, compact=False):
+def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
     try:
         return run_deep_chat(
-            user_id, message, mode=mode, provider=provider, compact=bool(compact))
+            user_id, message, mode=mode, provider=provider, compact=bool(compact), blind=bool(blind))
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc
