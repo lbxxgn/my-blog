@@ -7,6 +7,7 @@
 <!-- Custom Lightbox CSS -->
 <link rel="stylesheet" href="{{ static_file('css/lightbox.css') }}">
 <link rel="stylesheet" href="{{ static_file('css/post-page.css') }}">
+<link rel="stylesheet" href="{{ static_file('css/companion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -42,11 +43,19 @@
                 <div class="meta-right">
                     <time datetime="{{ post.created_at }}">{{ post.created_at|localtime }}</time>
                     {% if session.get('user_id') and (session.get('user_id') == post.author_id or session.get('role') in ['admin', 'editor']) %}
-                    <a href="{{ url_for('admin.edit_post', post_id=post.id) }}" class="btn btn-sm btn btn-sm post-edit-link">编辑</a>
+                    <a href="{{ url_for('admin.edit_post', post_id=post.id) }}" class="btn btn-sm post-edit-link">编辑</a>
                     {% endif %}
                 </div>
             </div>
         </header>
+
+        {% if session.get('user_id') == post.author_id and post.post_type != 'knowledge' %}
+        <div class="post-companion-action-row">
+            <span>这条记录让你想到了什么？</span>
+            <button type="button" class="btn btn-sm companion-post-trigger" id="companion-post-toggle"
+                    aria-expanded="false" aria-controls="companion-post-panel">和这条聊聊</button>
+        </div>
+        {% endif %}
 
         <div class="post-content">{{ post.content_html|safe }}</div>
 
@@ -58,6 +67,49 @@
         </div>
         {% endif %}
     </article>
+
+    {% if session.get('user_id') == post.author_id and post.post_type != 'knowledge' %}
+    <section class="post-companion-panel" id="companion-post-panel" aria-label="围绕当前记录的伴侣对话" hidden>
+        <div class="post-companion-header">
+            <div>
+                <h2>关于这条记录</h2>
+                <p>只围绕你正在看的这条展开，也会结合已经形成的对你的理解。</p>
+            </div>
+            <div class="post-companion-header-actions">
+                <a href="{{ url_for('companion.companion_page', post_id=post.id) }}">在全屏继续 ↗</a>
+                <button type="button" class="post-companion-close" data-companion-panel-close aria-label="收起对话">×</button>
+            </div>
+        </div>
+        <div class="post-companion-body" data-companion-chat
+             data-kind="post" data-post-id="{{ post.id }}" data-compact="0" data-autoload="0"
+             data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+             data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
+             data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
+            <div class="companion-messages post-companion-messages" data-chat-messages aria-live="polite">
+                <p class="companion-empty">展开后在这里开始你们的对话。</p>
+            </div>
+            <div class="companion-opening">
+                <button type="button" class="btn btn-sm" data-chat-start>让伴侣先读读这条</button>
+            </div>
+            <form class="companion-chat-form" data-chat-form>
+                <label class="companion-compose-box">
+                    <span class="sr-only">围绕这条记录说点什么</span>
+                    <textarea rows="3" maxlength="4000" data-chat-input placeholder="这条记录让你想到了什么？也可以告诉伴侣哪里理解得不对…"></textarea>
+                </label>
+                <div class="companion-compose-bar">
+                    <select data-chat-mode aria-label="交流方式">
+                        <option value="understand">先理解我，不急着建议</option>
+                        <option value="clarify">帮我理清</option>
+                        <option value="perspective">给我一个不同角度</option>
+                        <option value="decision">陪我理解决策</option>
+                    </select>
+                    <span class="companion-status" data-chat-status role="status"></span>
+                    <button type="submit" class="btn btn-primary btn-sm" data-chat-send>发送</button>
+                </div>
+            </form>
+        </div>
+    </section>
+    {% endif %}
 
     <!-- Share Buttons（次要操作，弱化呈现） -->
     <div class="share-buttons post-share-actions">
@@ -137,13 +189,6 @@
         </div>
     </div>
     {% endif %}
-    {% if session.get('user_id') == post.author_id %}
-    <div class="precipitate-section post-ai-actions">
-        <a class="btn btn-sm" href="{{ url_for('companion.companion_page', post_id=post.id) }}">和伴侣聊聊这篇</a>
-        <span class="precipitate-hint">伴侣只读取你在隐私设置中允许的日常记录。</span>
-    </div>
-    {% endif %}
-
     <!-- QR Code Modal -->
     <div class="modal-overlay">
         <div class="modal-content">
@@ -238,4 +283,6 @@
 <script src="{{ static_file('js/code-copy.js') }}"></script>
 <!-- 沉淀到知识库 / 导师点评 / 评论 AJAX（原内联脚本） -->
 <script defer src="{{ static_file('js/post-actions.js') }}"></script>
+<script src="{{ static_file('js/companion.js') }}"></script>
+<script src="{{ static_file('js/companion-chat.js') }}"></script>
 {% endblock %}

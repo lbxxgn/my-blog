@@ -118,6 +118,9 @@ def _run_task(app, task):
     elif kind == 'companion_monthly':
         from backend.services.companion_review import process_monthly_review
         process_monthly_review(payload['user_id'], payload['period'])
+    elif kind == 'companion_profile':
+        from backend.services.companion_profile import process_companion_profile
+        process_companion_profile(payload['user_id'])
     else:
         raise ValueError(f'unknown task kind: {kind}')
 

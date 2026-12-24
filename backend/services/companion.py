@@ -19,7 +19,9 @@ from backend.models import (
     add_companion_message,
     list_companion_messages,
     save_ai_tag_history,
+    list_companion_decisions_for_context,
 )
+from backend.services.companion_profile import get_profile_ai_context
 from backend.utils.text import strip_html_tags, truncate_text
 from backend.ai_services.companion import (
     extract_memory_candidates,
@@ -30,7 +32,7 @@ from backend.ai_services.companion import (
 logger = logging.getLogger(__name__)
 
 MEMORY_KINDS = {'experience', 'preference', 'theme', 'pattern', 'change'}
-CHAT_MODES = {'understand', 'clarify', 'perspective'}
+CHAT_MODES = {'understand', 'clarify', 'perspective', 'decision'}
 
 
 class CompanionContentError(Exception):
@@ -169,13 +171,14 @@ def enqueue_recent_analysis(user_id, limit=10):
     return {'queued': queued, 'eligible': len(posts)}
 
 
-def conversation_payload(user_id, post_id):
+def conversation_payload(user_id, post_id, limit=100):
     conversation = get_conversation_for_post(user_id, post_id)
     if not conversation:
         return {'conversation_id': None, 'messages': []}
+    safe_limit = min(max(int(limit), 1), 100)
     return {
         'conversation_id': conversation['id'],
-        'messages': list_companion_messages(conversation['id']),
+        'messages': list_companion_messages(conversation['id'], limit=safe_limit),
     }
 
 
@@ -207,6 +210,7 @@ def chat_about_post(user_id, post_id, message='', mode='understand', provider=No
         message=message,
         mode=mode,
         provider=provider,
+        profile=get_profile_ai_context(user_id),
     )
     if message:
         add_companion_message(conversation['id'], 'user', message)
@@ -224,7 +228,10 @@ def get_owned_conversation(user_id, conversation_id):
     conversation = get_companion_conversation(user_id, conversation_id)
     if not conversation:
         raise CompanionContentError('对话不存在')
-    get_companion_post(user_id, conversation['post_id'])
+    if conversation['post_id'] is not None:
+        get_companion_post(user_id, conversation['post_id'])
+    elif not get_companion_settings(user_id)['enabled']:
+        raise CompanionContentError('请先在伴侣设置中开启功能')
     return conversation
 
 
@@ -284,17 +291,35 @@ def find_related_records(user_id, query, exclude_post_id=None, limit=4):
     return records
 
 
-def general_conversation_payload(user_id):
+def general_conversation_payload(user_id, limit=100):
     conversation = get_general_conversation(user_id)
     if not conversation:
         return {'conversation_id': None, 'messages': []}
+    safe_limit = min(max(int(limit), 1), 100)
     return {
         'conversation_id': conversation['id'],
-        'messages': list_companion_messages(conversation['id']),
+        'messages': list_companion_messages(conversation['id'], limit=safe_limit),
     }
 
 
-def chat_general(user_id, message, mode='understand', provider=None):
+def _decision_history_context(user_id, limit=6):
+    lines = []
+    for item in list_companion_decisions_for_context(user_id, limit=limit):
+        line = (
+            f"- 情境：{item['situation'][:300]}；当时选择：{item['final_choice'][:120]}；"
+            f"理由：{item['choice_reason'][:240] or '未记录'}；"
+            f"预期：{item['expected_outcome'][:240] or '未记录'}"
+        )
+        if item.get('outcome'):
+            line += (
+                f"；实际结果：{item['outcome'][:350]}；"
+                f"回看启发：{item.get('outcome_insight') or '未归纳'}"
+            )
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def chat_general(user_id, message, mode='understand', provider=None, compact=False):
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
     message = (message or '').strip()
@@ -308,7 +333,7 @@ def chat_general(user_id, message, mode='understand', provider=None):
 
     conversation = get_or_create_general_conversation(user_id)
     history = list_companion_messages(conversation['id'], limit=12)
-    related = find_related_records(user_id, message, limit=4)
+    related = find_related_records(user_id, message, limit=6 if mode == 'decision' else 4)
     answer, result = generate_general_response(
         user_id,
         get_memory_context(user_id, settings=settings),
@@ -317,6 +342,9 @@ def chat_general(user_id, message, mode='understand', provider=None):
         related,
         mode=mode,
         provider=provider,
+        profile=get_profile_ai_context(user_id),
+        decision_context=_decision_history_context(user_id),
+        compact=bool(compact),
     )
     sources = [_source_payload(post) for post in related]
     add_companion_message(conversation['id'], 'user', message)
@@ -326,5 +354,5 @@ def chat_general(user_id, message, mode='understand', provider=None):
         'conversation_id': conversation['id'],
         'answer': answer,
         'sources': sources,
-        'messages': list_companion_messages(conversation['id']),
+        'messages': list_companion_messages(conversation['id'], limit=20 if compact else 100),
     }

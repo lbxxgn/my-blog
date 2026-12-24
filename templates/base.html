@@ -88,7 +88,6 @@
                     <li><a href="{{ url_for('admin.admin_dashboard') }}">内容</a></li>
                     <li><a href="{{ url_for('knowledge.index') }}">知识库</a></li>
                     <li><a href="{{ url_for('review.review_page') }}">回顾</a></li>
-                    <li><a href="{{ url_for('companion.companion_page') }}">伴侣</a></li>
                     {% if session.get('role') == 'admin' %}
                     <li class="dropdown">
                         <button type="button" class="dropdown-toggle" aria-expanded="false">
@@ -97,6 +96,7 @@
                         <ul class="dropdown-menu">
                             <li><a href="{{ url_for('admin.user_list') }}">用户管理</a></li>
                             <li><a href="{{ url_for('ai.ai_settings') }}">AI设置</a></li>
+                            <li><a href="{{ url_for('companion.companion_admin_page') }}">伴侣设置</a></li>
                             <li><a href="{{ url_for('admin.site_settings') }}">站点设置</a></li>
                             <li><a href="{{ url_for('admin.backup_page') }}">备份与恢复</a></li>
                         </ul>
@@ -144,7 +144,7 @@
                         <span class="admin-sidebar-label">工具</span>
                         <a href="{{ url_for('knowledge.index') }}">知识库</a>
                         <a href="{{ url_for('review.review_page') }}">回顾</a>
-                        <a href="{{ url_for('companion.companion_page') }}">伴侣</a>
+                        <a href="{{ url_for('companion.companion_admin_page') }}" class="{% if request.path == '/admin/companion' %}active{% endif %}" {% if request.path == '/admin/companion' %}aria-current="page"{% endif %}>伴侣设置</a>
                         <a href="{{ url_for('admin.export_page') }}" class="{% if request.path.startswith('/admin/export') %}active{% endif %}" {% if request.path.startswith('/admin/export') %}aria-current="page"{% endif %}>数据导出</a>
                         <a href="{{ url_for('admin.import_page') }}" class="{% if request.path.startswith('/admin/import') %}active{% endif %}" {% if request.path.startswith('/admin/import') %}aria-current="page"{% endif %}>数据导入</a>
                     </div>
@@ -316,7 +316,7 @@
                         <span>→</span>
                     </a>
                     <a href="{{ url_for('companion.companion_page') }}" class="profile-link">
-                        <span class="profile-link-label">伴侣</span>
+                        <span class="profile-link-label">和伴侣聊聊</span>
                         <span>→</span>
                     </a>
                     <a href="{{ url_for('auth.change_password') }}" class="profile-link">

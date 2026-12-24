@@ -127,6 +127,18 @@
   },
   {
     "type": "index",
+    "name": "idx_companion_decisions_review",
+    "table": "companion_decisions",
+    "sql": "CREATE INDEX idx_companion_decisions_review\n    ON companion_decisions(user_id, review_at)\n    WHERE status = 'decided' AND review_at != ''\n    "
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_decisions_user",
+    "table": "companion_decisions",
+    "sql": "CREATE INDEX idx_companion_decisions_user\n    ON companion_decisions(user_id, status, updated_at DESC, id DESC)\n    "
+  },
+  {
+    "type": "index",
     "name": "idx_companion_evidence_memory",
     "table": "companion_memory_evidence",
     "sql": "CREATE INDEX idx_companion_evidence_memory ON companion_memory_evidence(memory_id)"
@@ -391,6 +403,12 @@
   },
   {
     "type": "table",
+    "name": "companion_decisions",
+    "table": "companion_decisions",
+    "sql": "CREATE TABLE companion_decisions (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        title TEXT NOT NULL,\n        situation TEXT NOT NULL,\n        options_json TEXT NOT NULL DEFAULT '[]',\n        status TEXT NOT NULL DEFAULT 'exploring',\n        analysis_json TEXT NOT NULL DEFAULT '{}',\n        sources_json TEXT NOT NULL DEFAULT '[]',\n        final_choice TEXT NOT NULL DEFAULT '',\n        choice_reason TEXT NOT NULL DEFAULT '',\n        expected_outcome TEXT NOT NULL DEFAULT '',\n        risks TEXT NOT NULL DEFAULT '',\n        review_at TEXT NOT NULL DEFAULT '',\n        outcome TEXT NOT NULL DEFAULT '',\n        outcome_reflection TEXT NOT NULL DEFAULT '',\n        outcome_insight TEXT NOT NULL DEFAULT '',\n        review_error TEXT,\n        reviewed_at TIMESTAMP,\n        model TEXT,\n        tokens_used INTEGER NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
     "name": "companion_memories",
     "table": "companion_memories",
     "sql": "CREATE TABLE companion_memories (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        kind TEXT NOT NULL,\n        content TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'candidate',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
@@ -418,6 +436,12 @@
     "name": "companion_post_analysis",
     "table": "companion_post_analysis",
     "sql": "CREATE TABLE companion_post_analysis (\n        user_id INTEGER NOT NULL,\n        post_id INTEGER NOT NULL,\n        content_hash TEXT NOT NULL,\n        analyzed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        PRIMARY KEY (user_id, post_id),\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_profile",
+    "table": "companion_profile",
+    "sql": "CREATE TABLE companion_profile (\n        user_id INTEGER PRIMARY KEY,\n        status TEXT NOT NULL DEFAULT 'empty',\n        content TEXT NOT NULL DEFAULT '',\n        sources_json TEXT NOT NULL DEFAULT '[]',\n        source_count INTEGER NOT NULL DEFAULT 0,\n        decision_count INTEGER NOT NULL DEFAULT 0,\n        source_signature TEXT NOT NULL DEFAULT '',\n        is_stale BOOLEAN NOT NULL DEFAULT 1,\n        model TEXT,\n        tokens_used INTEGER NOT NULL DEFAULT 0,\n        error TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
