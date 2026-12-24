@@ -6,9 +6,8 @@ body[data-page="admin"] main {
     display: grid;
     grid-template-columns: 200px minmax(0, 1fr);
     gap: 1.5rem;
-    max-width: 1600px;
+    width: min(calc(100% - 40px), 1360px);
     margin: 0 auto;
-    padding: 0 24px;
 }
 
 .admin-sidebar {
@@ -101,25 +100,19 @@ body[data-page="admin"] main {
 
 .admin-content > .container {
     width: 100%;
-    padding: 0 16px;
+    padding: 0;
 }
 
 @media (max-width: 1200px) {
     .admin-shell {
         grid-template-columns: 176px minmax(0, 1fr);
         gap: 1rem;
-        padding: 0 16px;
-    }
-
-    .admin-content > .container {
-        padding: 0 8px;
     }
 }
 
 @media (max-width: 992px) {
     .admin-shell {
         display: block;
-        padding: 0 20px;
     }
 
     .admin-sidebar {
@@ -145,19 +138,11 @@ body[data-page="admin"] main {
         border-top: 0;
         border-left: 1px solid var(--border-color);
     }
-
-    .admin-content > .container {
-        padding: 0;
-    }
 }
 
 @media (max-width: 768px) {
     body[data-page="admin"] main {
         padding-top: 1rem;
-    }
-
-    .admin-shell {
-        padding: 0 12px;
     }
 
     .admin-sidebar {
