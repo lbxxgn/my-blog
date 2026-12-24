@@ -11,7 +11,12 @@
 {% block content %}
 <div class="container companion-admin" id="companion-admin-page"
      data-settings-url="{{ url_for('companion.api_companion_settings') }}"
-     data-bootstrap-url="{{ url_for('companion.api_companion_bootstrap') }}"
+     data-bootstrap-url="{{ url_for('companion.api_companion_backfill_start') }}"
+     data-understanding-status-url="{{ url_for('companion.api_companion_understanding_status') }}"
+     data-cancel-url="{{ url_for('companion.api_companion_backfill_cancel') }}"
+     data-assertions-url="{{ url_for('companion.api_companion_assertions') }}"
+     data-exclusion-url="{{ url_for('companion.api_companion_exclusion_toggle') }}"
+     data-reinclude-template="{{ url_for('companion.api_companion_noise_reinclude', post_id=0) }}"
      data-memory-url="{{ url_for('companion.api_companion_memories') }}"
      data-review-url="{{ url_for('companion.api_companion_review_status', period=current_period) }}"
      data-review-generate-url="{{ url_for('companion.api_companion_review_generate', period=current_period) }}">
@@ -45,7 +50,24 @@
                     <input type="checkbox" name="include_unpublished" {% if settings.include_unpublished %}checked{% endif %}>
                     <span><strong>允许读取未发布文章与草稿状态记录</strong><small>默认只读取已发布内容。</small></span>
                 </label>
-                <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。伴侣对话、画像和决策卡也不会公开展示。</p>
+                <fieldset class="companion-source-filter-fieldset">
+                    <legend>不参与长期理解的分类（勾选后排除）</legend>
+                    <p>排除后不会进入画像、假设和自动检索；你仍可主动聊里面的具体文章。不勾选任何项即全部参与。</p>
+                    <div class="companion-source-checkboxes">
+                        {% for category in categories %}
+                        <label><input type="checkbox" name="excluded_category_ids" value="{{ category.id }}" {% if category.id in settings.excluded_category_ids %}checked{% endif %}> {{ category.name }}</label>
+                        {% else %}<span class="companion-status">还没有博客分类</span>{% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="companion-source-filter-fieldset">
+                    <legend>不参与长期理解的标签（勾选后排除）</legend>
+                    <div class="companion-source-checkboxes">
+                        {% for tag in tags %}
+                        <label><input type="checkbox" name="excluded_tag_ids" value="{{ tag.id }}" {% if tag.id in settings.excluded_tag_ids %}checked{% endif %}> #{{ tag.name }}</label>
+                        {% else %}<span class="companion-status">还没有标签</span>{% endfor %}
+                    </div>
+                </fieldset>
+                <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。伴侣对话、画像、断言和决策卡也不会公开展示。</p>
                 <div class="companion-form-actions">
                     <button type="submit" class="btn btn-sm btn-primary">保存设置</button>
                     <span id="companion-settings-status" class="companion-status" role="status"></span>
@@ -54,12 +76,24 @@
         </section>
 
         <section class="companion-panel">
-            <h3>理解与更新</h3>
-            <p class="companion-admin-copy">新记录保存后会自动提取线索，并延迟一小段时间自动重排完整画像，让连续的记录先合并成一批再理解。</p>
-            <div class="companion-form-actions companion-bootstrap-row">
-                <button type="button" class="btn btn-sm" id="companion-bootstrap">分析最近 10 篇并更新画像</button>
-                <span class="companion-status" id="companion-bootstrap-status" role="status"></span>
+            <h3>深度理解与更新</h3>
+            <p class="companion-admin-copy">新引擎只从“作者本人正文”细读证据观察，自动分离引用和代码；随后跨时间检索支持与反例，只有过门槛的模式才进入画像。旧候选记忆不再自动进入对话。</p>
+            <div class="companion-backfill-controls">
+                <label class="companion-backfill-days-label">回填范围
+                    <select id="companion-backfill-days">
+                        <option value="90" selected>近 90 天（推荐先做）</option>
+                        <option value="30">近 30 天</option>
+                        <option value="180">近 180 天</option>
+                        <option value="365">近一年</option>
+                        <option value="0">全部历史</option>
+                    </select>
+                </label>
+                <button type="button" class="btn btn-sm btn-primary" id="companion-bootstrap">开始深度回填与反证</button>
+                <button type="button" class="btn btn-sm" id="companion-backfill-cancel" hidden>取消剩余批次</button>
             </div>
+            <progress class="companion-backfill-progress" id="companion-backfill-progress" value="0" max="100">0%</progress>
+            <p class="companion-status" id="companion-bootstrap-status" role="status" aria-live="polite">后台每批处理 5 篇并自动推进游标，关闭页面也会继续；已完成的不会重复调用模型。</p>
+            <p class="companion-understanding-counts" id="companion-understanding-counts"></p>
             <hr class="companion-divider">
             <h4>完整画像预览</h4>
             {{ companion_profile_panel(profile) }}
@@ -67,9 +101,46 @@
     </div>
 
     <div class="companion-admin-sections">
+        <section class="companion-panel" id="companion-assertions-section">
+            <div class="companion-section-header">
+                <div>
+                    <h3>你明确告诉它的事实与纠正</h3>
+                    <p>这是最高优先级的长期理解依据。聊天里的明确纠正也会出现在这里；撤销后立即退出长期断言（最近几句原始聊天仍按会话上下文保留）。</p>
+                </div>
+                <a class="btn btn-sm" href="{{ url_for('companion.companion_page', _anchor='profile') }}">去看验证中的假设</a>
+            </div>
+            <form class="companion-assertion-form" id="companion-assertion-form">
+                <label class="companion-field">
+                    <span>直接告诉它一条关于你的事实、边界或现在的情况</span>
+                    <textarea name="content" rows="3" maxlength="2000" required placeholder="用你的原话写。例如：只有在目标完全由别人定义、截止时间又很紧时，我才特别容易拖延。"></textarea>
+                </label>
+                <div class="companion-form-actions">
+                    <select name="kind" aria-label="信息类型">
+                        <option value="statement">我的偏好或事实</option>
+                        <option value="boundary">我的边界</option>
+                        <option value="state">我现在的状态</option>
+                    </select>
+                    <button type="submit" class="btn btn-sm btn-primary">保存为正式依据</button>
+                    <span class="companion-status" id="companion-assertion-status" role="status"></span>
+                </div>
+            </form>
+            <div class="companion-assertion-list" id="companion-assertion-list">
+                <p class="companion-empty">正在读取…</p>
+            </div>
+        </section>
+
+        <details class="companion-panel companion-disclosure" open>
+            <summary>干扰过滤与来源排除（可恢复）</summary>
+            <p class="companion-admin-copy">左边是自动判定为技术/转载/流水噪声、暂不用于长期理解的文章；右边是你手动排除的文章。你可以随时纠正自动判断。</p>
+            <div class="companion-filter-lists">
+                <div><h4>自动排除的噪声</h4><div id="companion-noise-posts" class="companion-filter-list"><p class="companion-empty">加载中…</p></div></div>
+                <div><h4>手动排除的记录</h4><div id="companion-excluded-posts" class="companion-filter-list"><p class="companion-empty">加载中…</p></div></div>
+            </div>
+        </details>
+
         <details class="companion-panel companion-disclosure">
-            <summary>具体线索与纠正（{{ memories|length }} 条）</summary>
-            <p class="companion-admin-copy">这里是画像背后的原始线索，不是主画像本身。你确认或否定的内容会影响后续画像；收回某类文章的读取权限后，对应线索也不会再送给 AI。</p>
+            <summary>旧版候选线索（{{ memories|length }} 条，新引擎不再自动使用）</summary>
+            <p class="companion-admin-copy">这里保留第一、二期提取的旧线索。未确认的旧候选不会进入新对话和画像；你点“说得准”后，它会以“你确认过的表述”进入正式断言。原始文章永远不会被删除。</p>
             {% set kind_labels = {'experience': '经历', 'preference': '偏好与价值', 'theme': '近期主题', 'pattern': '可能模式', 'change': '正在变化'} %}
             {% set status_labels = {'candidate': '待确认', 'confirmed': '已确认', 'outdated': '过去的理解'} %}
             <div class="companion-memory-list" id="companion-memory-list">

@@ -45,6 +45,18 @@ class FakeProvider:
                 '## 继续观察的问题\n\n什么值得继续投入？\n\n'
                 '<script>alert("xss")</script>'
             )
+        elif '当前问题证据重排' in prompt:
+            match = re.search(r'记录 ID (\d+)[^\n]*\n作者原文候选片段：([^\n]+)', prompt)
+            selected = ([{'post_id': int(match.group(1)), 'excerpt': match.group(2)[:350], 'reason': '直接相关'}]
+                        if match else [])
+            text = json.dumps({'selected': selected}, ensure_ascii=False)
+        elif '证据约束的自然回应' in prompt:
+            block_match = re.search(r'<related_evidence>(.*?)</related_evidence>', prompt, re.DOTALL)
+            ids = [int(value) for value in re.findall(r'记录 ID (\d+)', block_match.group(1) if block_match else '')][:2]
+            text = json.dumps({
+                'reply': '这是基于现有记录的回应，我们继续把问题看清楚。',
+                'used_post_ids': ids, 'used_hypothesis_ids': [], 'used_assertion_ids': [],
+            }, ensure_ascii=False)
         else:
             text = '这是基于现有记录的回应，我们继续把问题看清楚。'
         return {
@@ -111,18 +123,20 @@ def test_general_chat_keeps_one_continuous_thread_and_sources(test_user):
     assert [message['role'] for message in second['messages']] == [
         'user', 'assistant', 'user', 'assistant',
     ]
-    assert '我最近在犹豫怎样安排时间' in provider.calls[1]['prompt']
-    assert '这是基于现有记录的回应' in provider.calls[1]['prompt']
+    answer_calls = [call for call in provider.calls if '证据约束的自然回应' in call['prompt']]
+    assert len(answer_calls) == 2
+    assert '我最近在犹豫怎样安排时间' in answer_calls[1]['prompt']
+    assert '这是基于现有记录的回应' in answer_calls[1]['prompt']
     assert second['messages'][1]['sources']
     assert second['sources'][0]['id'] in {first_post, second_post}
     assert all(source['url'].startswith('/post/') for source in second['sources'])
 
     messages = list_companion_messages(conversation['id'])
     assert messages[0]['sources'] == []
-    assert messages[1]['sources'] == second['sources']
+    assert messages[-1]['sources'] == second['sources']
     with get_db_context() as conn:
         usage = conn.execute(
-            "SELECT post_id, generated_tags FROM ai_tag_history WHERE prompt = 'companion_general_chat'"
+            "SELECT post_id, generated_tags FROM ai_tag_history WHERE prompt = 'companion_deep_chat'"
         ).fetchall()
     assert len(usage) == 2
     assert all(row['post_id'] is None for row in usage)
@@ -250,7 +264,8 @@ def test_monthly_review_persistent_queue_route_and_safe_rendering(
     assert status.get_json()['review']['status'] == 'done'
     page = client.get('/admin/companion').get_data(as_text=True)
     assert '<h2>本月反复出现的主题</h2>' in page
-    assert '具体线索与纠正' in page
+    assert '旧版候选线索' in page
+    assert '你明确告诉它的事实与纠正' in page
     assert '理解变化记录' in page
     assert '<script>alert("xss")</script>' not in page
 

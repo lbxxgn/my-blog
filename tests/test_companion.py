@@ -52,6 +52,11 @@ class FakeProvider:
                     },
                 ],
             }, ensure_ascii=False)
+        elif '证据约束的自然回应' in prompt:
+            text = json.dumps({
+                'reply': '你记录里的矛盾值得继续看看。你真正担心的是时间不够，还是事情并不符合你的期待？',
+                'used_post_ids': [], 'used_hypothesis_ids': [], 'used_assertion_ids': [],
+            }, ensure_ascii=False)
         else:
             text = '你记录里的矛盾值得继续看看。你真正担心的是时间不够，还是事情并不符合你的期待？'
         return {
@@ -147,7 +152,7 @@ def test_analysis_requires_verbatim_evidence_and_skips_unchanged(test_user):
     assert len(provider.calls) == 1
 
 
-def test_chat_uses_confirmed_memory_and_persists_single_post_thread(test_user):
+def test_chat_uses_only_confirmed_legacy_memory_and_persists_post_thread(test_user):
     user_id = test_user['id']
     post_id = _post(user_id)
     knowledge_id = _post(
@@ -157,18 +162,25 @@ def test_chat_uses_confirmed_memory_and_persists_single_post_thread(test_user):
         post_type='knowledge',
     )
     _enable(user_id)
-    save_memory_candidate(user_id, 'preference', '作者重视自主安排时间', post_id, '最近总觉得时间不够用')
+    memory_id = save_memory_candidate(
+        user_id, 'preference', '作者重视自主安排时间', post_id, '最近总觉得时间不够用')
 
     provider = FakeProvider()
-    result = chat_about_post(user_id, post_id, '帮我理清这件事', mode='clarify', provider=provider)
+    chat_about_post(user_id, post_id, '帮我理清这件事', mode='clarify', provider=provider)
+    assert '作者重视自主安排时间' not in provider.calls[-1]['prompt']
+
+    update_companion_memory(user_id, memory_id, status='confirmed')
+    result = chat_about_post(user_id, post_id, '这次确认过了，再帮我理清', mode='clarify', provider=provider)
     assert result['conversation_id']
-    assert [message['role'] for message in result['messages']] == ['user', 'assistant']
+    assert [message['role'] for message in result['messages']] == [
+        'user', 'assistant', 'user', 'assistant',
+    ]
     assert '时间不够' in result['answer']
 
     prompt = provider.calls[-1]['prompt']
     assert '最近总觉得时间不够用' in prompt
     assert '作者重视自主安排时间' in prompt
-    assert '待确认推测' in prompt
+    assert '你曾确认过的理解' in prompt
     assert '知识库秘密标题' not in prompt
     assert '知识库正文不应进入提示词' not in prompt
 
@@ -243,6 +255,7 @@ def test_companion_page_and_conversation_api(client, test_user, monkeypatch):
     assert [m['role'] for m in response.get_json()['messages']] == [
         'assistant', 'user', 'assistant',
     ]
+    assert response.get_json()['sources'] == []
 
     response = client.post('/api/companion/conversation', json={
         'post_id': knowledge_id,
@@ -275,11 +288,7 @@ def test_bootstrap_and_persistent_worker_end_to_end(client, app_with_aliases, te
     memories = list_companion_memories(user_id)
     assert len(memories) == 1
     assert memories[0]['evidence'][0]['post_id'] == post_id
-    assert len(provider.calls) == 2
-    from backend.models import get_companion_profile
-    profile = get_companion_profile(user_id)
-    assert profile['status'] == 'ready'
-    assert profile['content']
+    assert len(provider.calls) == 1
 
 
 def test_companion_requires_login_and_disabled_scope(client, test_user):
@@ -315,6 +324,8 @@ def test_private_memory_leaves_ai_context_when_scope_is_revoked(test_user):
     private_post = _post(user_id, title='私密时间记录', access_level='private')
     _enable(user_id, include_private=True)
     analyze_post(user_id, private_post, provider=FakeProvider())
+    memory_id = list_companion_memories(user_id)[0]['id']
+    update_companion_memory(user_id, memory_id, status='confirmed')
     assert len(get_memory_context(user_id, settings=get_companion_settings(user_id))) == 1
 
     settings = _enable(user_id, include_private=False)

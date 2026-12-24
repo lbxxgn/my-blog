@@ -110,10 +110,15 @@ def view_post(post_id):
     # 上一篇/下一篇（仅公开博客文章）
     adjacent = get_adjacent_posts(post_id)
 
+    companion_post_excluded = False
+    if is_owner and post.get('post_type') != 'knowledge':
+        from backend.models import is_companion_post_excluded
+        companion_post_excluded = is_companion_post_excluded(viewer_id, post_id)
+
     return render_template('post.html', post=post, comments=comments, post_url=post_url,
                            kb_tree=kb_tree, kb_tree_flattened=kb_tree_flattened,
                            linked_kb_doc=linked_kb_doc, source_kb_doc=source_kb_doc,
-                           adjacent=adjacent)
+                           adjacent=adjacent, companion_post_excluded=companion_post_excluded)
 
 @blog_bp.route('/post/<int:post_id>/precipitate', methods=['POST'])
 def precipitate_to_knowledge(post_id):

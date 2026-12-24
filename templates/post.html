@@ -52,8 +52,15 @@
         {% if session.get('user_id') == post.author_id and post.post_type != 'knowledge' %}
         <div class="post-companion-action-row">
             <span>这条记录让你想到了什么？</span>
-            <button type="button" class="btn btn-sm companion-post-trigger" id="companion-post-toggle"
-                    aria-expanded="false" aria-controls="companion-post-panel">和这条聊聊</button>
+            <div class="post-companion-row-actions">
+                <button type="button" class="btn btn-sm companion-exclusion-trigger" id="companion-exclusion-toggle"
+                        data-post-id="{{ post.id }}" data-excluded="{{ '1' if companion_post_excluded else '0' }}"
+                        data-exclusion-url="{{ url_for('companion.api_companion_exclusion_toggle') }}"
+                        aria-pressed="{{ 'true' if companion_post_excluded else 'false' }}"
+                        title="只影响长期画像与自动检索，不影响你现在和它聊这篇">{{ '恢复长期理解' if companion_post_excluded else '不用于长期理解' }}</button>
+                <button type="button" class="btn btn-sm companion-post-trigger" id="companion-post-toggle"
+                        aria-expanded="false" aria-controls="companion-post-panel">和这条聊聊</button>
+            </div>
         </div>
         {% endif %}
 

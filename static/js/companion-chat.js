@@ -36,7 +36,8 @@
         function render(messages) {
             state.messages = (messages || []).slice();
             var copy = emptyCopy();
-            global.Companion.renderMessages(state.messages, messagesEl, copy);
+            var renderOptions = Object.assign({ compact: compact }, copy);
+            global.Companion.renderMessages(state.messages, messagesEl, renderOptions);
             if (startButton) startButton.hidden = state.messages.length > 0;
             syncMode();
         }
@@ -124,6 +125,9 @@
                     resizeInput();
                 }
                 setBusy(false, '');
+                if (data.assertion_saved) {
+                    global.Companion.toast('已把你的这句纠正记入长期理解，可在后台撤销');
+                }
             } catch (error) {
                 render(state.messages);
                 setBusy(false, error.message);
@@ -236,6 +240,32 @@
         document.querySelectorAll('[data-companion-panel-close]').forEach(function (button) {
             button.addEventListener('click', closePanel);
         });
+
+        var exclusionButton = document.getElementById('companion-exclusion-toggle');
+        if (exclusionButton) {
+            exclusionButton.addEventListener('click', async function () {
+                var nextExcluded = exclusionButton.dataset.excluded !== '1';
+                exclusionButton.disabled = true;
+                try {
+                    var data = await global.Companion.request(
+                        exclusionButton.dataset.exclusionUrl,
+                        global.Companion.jsonOptions('POST', {
+                            post_id: Number(exclusionButton.dataset.postId),
+                            excluded: nextExcluded
+                        }));
+                    exclusionButton.dataset.excluded = data.excluded ? '1' : '0';
+                    exclusionButton.setAttribute('aria-pressed', data.excluded ? 'true' : 'false');
+                    exclusionButton.textContent = data.excluded ? '恢复长期理解' : '不用于长期理解';
+                    global.Companion.toast(data.excluded
+                        ? '这篇仍可以和伴侣聊，但不再进入长期画像和自动检索'
+                        : '已恢复纳入长期理解范围');
+                } catch (error) {
+                    global.Companion.toast(error.message, 'error');
+                } finally {
+                    exclusionButton.disabled = false;
+                }
+            });
+        }
     });
 
     global.CompanionChat = { mount: mount, mountAll: mountAll };

@@ -5,8 +5,14 @@
         var page = document.getElementById('companion-admin-page');
         if (!page || !global.Companion) return;
         var urls = page.dataset;
+        var h = global.Companion.element;
         var profileRoot = page.querySelector('[data-companion-profile]');
         global.Companion.bindProfile(profileRoot);
+
+        function checkedValues(name) {
+            return Array.from(page.querySelectorAll('input[name="' + name + '"]:checked'))
+                .map(function (input) { return Number(input.value); });
+        }
 
         var settingsForm = document.getElementById('companion-settings-form');
         if (settingsForm) {
@@ -20,7 +26,9 @@
                     await global.Companion.request(urls.settingsUrl, global.Companion.jsonOptions('POST', {
                         enabled: settingsForm.elements.enabled.checked,
                         include_private: settingsForm.elements.include_private.checked,
-                        include_unpublished: settingsForm.elements.include_unpublished.checked
+                        include_unpublished: settingsForm.elements.include_unpublished.checked,
+                        excluded_category_ids: checkedValues('excluded_category_ids'),
+                        excluded_tag_ids: checkedValues('excluded_tag_ids')
                     }));
                     status.textContent = '已保存，正在刷新…';
                     global.setTimeout(function () { global.location.reload(); }, 300);
@@ -31,27 +39,220 @@
             });
         }
 
-        var bootstrapButton = document.getElementById('companion-bootstrap');
-        if (bootstrapButton) {
-            bootstrapButton.addEventListener('click', async function () {
-                var status = document.getElementById('companion-bootstrap-status');
-                bootstrapButton.disabled = true;
-                status.textContent = '正在安排近期记录分析和完整画像归纳…';
-                try {
-                    var data = await global.Companion.request(urls.bootstrapUrl, global.Companion.jsonOptions('POST', {}));
-                    status.textContent = data.queued
-                        ? '已加入 ' + data.queued + ' 篇新记录分析，随后会自动生成完整画像。页面上的画像完成后会自动刷新。'
-                        : '近期记录线索已是最新，已安排重新归纳完整画像。';
-                    if (profileRoot && profileRoot.companionProfile) {
-                        global.setTimeout(function () { profileRoot.companionProfile.refresh(); }, 800);
+        var startButton = document.getElementById('companion-bootstrap');
+        var cancelButton = document.getElementById('companion-backfill-cancel');
+        var daysSelect = document.getElementById('companion-backfill-days');
+        var progress = document.getElementById('companion-backfill-progress');
+        var runStatus = document.getElementById('companion-bootstrap-status');
+        var countsEl = document.getElementById('companion-understanding-counts');
+        var noiseList = document.getElementById('companion-noise-posts');
+        var excludedList = document.getElementById('companion-excluded-posts');
+        var pollTimer = null;
+        var wasActive = false;
+
+        function renderPostActionList(container, items, mode) {
+            if (!container) return;
+            container.textContent = '';
+            if (!items.length) {
+                container.appendChild(h('p', 'companion-empty', mode === 'noise' ? '目前没有自动排除的噪声记录。' : '目前没有手动排除的记录。'));
+                return;
+            }
+            items.forEach(function (item) {
+                var row = h('div', 'companion-filter-item');
+                var link = h('a', '', item.title || '未命名记录');
+                link.href = item.url;
+                row.appendChild(link);
+                if (mode === 'noise' && item.noise_reason) row.appendChild(h('small', '', item.noise_reason));
+                var button = h('button', 'btn btn-sm', mode === 'noise' ? '其实能代表我，重新分析' : '恢复纳入');
+                button.type = 'button';
+                button.addEventListener('click', async function () {
+                    button.disabled = true;
+                    try {
+                        var url = mode === 'noise'
+                            ? urls.reincludeTemplate.replace(/0$/, String(item.id))
+                            : urls.exclusionUrl;
+                        await global.Companion.request(
+                            url,
+                            global.Companion.jsonOptions('POST', mode === 'noise' ? {} : { post_id: item.id, excluded: false }));
+                        global.Companion.toast(mode === 'noise' ? '已加入重新细读队列' : '已恢复纳入长期理解范围');
+                        startUnderstandingPolling();
+                    } catch (error) {
+                        global.Companion.toast(error.message, 'error');
+                        button.disabled = false;
                     }
+                });
+                row.appendChild(button);
+                container.appendChild(row);
+            });
+        }
+
+        function applyUnderstanding(data) {
+            var run = data.run;
+            var active = Boolean(run && (run.status === 'pending' || run.status === 'running'));
+            if (cancelButton) cancelButton.hidden = !active;
+            if (startButton) startButton.disabled = active;
+
+            if (run) {
+                var total = run.total_posts || 0;
+                var done = Math.min(total || run.processed_posts || 0, run.processed_posts || 0);
+                var percent = active && total ? Math.round(done * 100 / total) : (active ? 0 : 100);
+                if (progress) progress.value = percent;
+                if (runStatus) {
+                    if (active) {
+                        runStatus.textContent = '正在细读证据并推进批次：已处理 ' + (run.processed_posts || 0) + (total ? '/' + total : '')
+                            + ' 篇；其中噪声 ' + (run.noise_posts || 0) + ' 篇，失败待下次重试 ' + (run.failed_posts || 0) + ' 篇。';
+                    } else if (run.status === 'done') {
+                        runStatus.textContent = '本轮回填已完成：处理 ' + (run.processed_posts || 0) + ' 篇，提取 '
+                            + (run.observation_count || 0) + ' 条证据观察，排除噪声 ' + (run.noise_posts || 0) + ' 篇。随后会自动做反证核验和画像归纳。'
+                            + (run.failed_posts ? '（有 ' + run.failed_posts + ' 篇本次失败，下次启动会重试。）' : '');
+                    } else if (run.status === 'cancelled') {
+                        runStatus.textContent = '已取消剩余批次；已经处理的 ' + (run.processed_posts || 0) + ' 篇仍然保留。';
+                    } else {
+                        runStatus.textContent = '回填未完成：' + (run.error || '请重试');
+                    }
+                }
+            }
+
+            var counts = data.counts || { hypotheses: {}, observation_posts: {} };
+            var hyps = counts.hypotheses || {};
+            var verifiedCount = (hyps.supported || 0) + (hyps.confirmed || 0) + (hyps.contested || 0);
+            if (countsEl) {
+                countsEl.textContent = '当前：证据观察 ' + (counts.observations || 0) + ' 条 · 可进入画像的模式 ' + verifiedCount
+                    + ' 条 · 还在验证的假设 ' + (hyps.candidate || 0) + ' 条 · 正式断言 ' + (counts.assertions || 0) + ' 条';
+            }
+            renderPostActionList(noiseList, data.noise_posts || [], 'noise');
+            renderPostActionList(excludedList, data.excluded_posts || [], 'excluded');
+
+            if (pollTimer) global.clearTimeout(pollTimer);
+            if (active) {
+                wasActive = true;
+                pollTimer = global.setTimeout(tickUnderstanding, 1800);
+            } else if (wasActive) {
+                wasActive = false;
+                pollTimer = global.setTimeout(function () {
+                    if (profileRoot && profileRoot.companionProfile) profileRoot.companionProfile.refresh();
+                    tickUnderstanding();
+                }, 3500);
+            }
+        }
+
+        async function tickUnderstanding() {
+            try {
+                var data = await global.Companion.request(urls.understandingStatusUrl);
+                applyUnderstanding(data);
+            } catch (error) {
+                if (runStatus) runStatus.textContent = error.message;
+            }
+        }
+
+        function startUnderstandingPolling() {
+            if (pollTimer) global.clearTimeout(pollTimer);
+            tickUnderstanding();
+        }
+
+        if (startButton) {
+            startButton.addEventListener('click', async function () {
+                startButton.disabled = true;
+                runStatus.textContent = '正在创建回填批次…';
+                try {
+                    await global.Companion.request(urls.bootstrapUrl, global.Companion.jsonOptions('POST', {
+                        days: Number(daysSelect ? daysSelect.value : 90)
+                    }));
+                    startUnderstandingPolling();
                 } catch (error) {
-                    status.textContent = error.message;
-                } finally {
-                    bootstrapButton.disabled = false;
+                    runStatus.textContent = error.message;
+                    startButton.disabled = false;
                 }
             });
         }
+        if (cancelButton) {
+            cancelButton.addEventListener('click', async function () {
+                try {
+                    var data = await global.Companion.request(urls.understandingStatusUrl);
+                    if (data.run) {
+                        await global.Companion.request(urls.cancelUrl, global.Companion.jsonOptions('POST', { run_id: data.run.id }));
+                    }
+                    startUnderstandingPolling();
+                } catch (error) {
+                    runStatus.textContent = error.message;
+                }
+            });
+        }
+        startUnderstandingPolling();
+
+        var assertionForm = document.getElementById('companion-assertion-form');
+        var assertionList = document.getElementById('companion-assertion-list');
+        var assertionStatus = document.getElementById('companion-assertion-status');
+        var sourceNames = {
+            chat: '聊天中的明确纠正', post_chat: '文章对话中的纠正', feedback: '你的纠正/确认',
+            confirmed_memory: '你确认过的旧表述', manual: '你手动写下', question: '你的回答'
+        };
+
+        async function loadAssertions() {
+            if (!assertionList) return;
+            try {
+                var data = await global.Companion.request(urls.assertionsUrl);
+                assertionList.textContent = '';
+                var activeItems = data.assertions.filter(function (item) { return item.status === 'active'; });
+                if (!activeItems.length) {
+                    assertionList.appendChild(h('p', 'companion-empty', '还没有正式断言。可以直接写一条，或在对话里纠正它。'));
+                }
+                activeItems.forEach(function (item) {
+                    var card = h('div', 'companion-assertion-item');
+                    var meta = h('div', 'companion-assertion-meta', (sourceNames[item.source] || item.source) + ' · 生效中');
+                    var text = h('p', '', item.content || '你否定的旧说法（旧原文仅在权限允许时作排除依据）');
+                    card.appendChild(meta);
+                    card.appendChild(text);
+                    if (item.suppressed_content && item.content) {
+                        card.appendChild(h('small', 'companion-assertion-suppressed', '针对的旧说法：' + item.suppressed_content.slice(0, 140)));
+                    }
+                    var button = h('button', 'btn btn-sm', '撤销');
+                    button.type = 'button';
+                    button.addEventListener('click', async function () {
+                        button.disabled = true;
+                        try {
+                            await global.Companion.request(
+                                urls.assertionsUrl + '/' + item.id,
+                                global.Companion.jsonOptions('PATCH', { status: 'superseded' }));
+                            await loadAssertions();
+                            profileRoot.companionProfile.refresh();
+                        } catch (error) {
+                            global.Companion.toast(error.message, 'error');
+                            button.disabled = false;
+                        }
+                    });
+                    card.appendChild(button);
+                    assertionList.appendChild(card);
+                });
+            } catch (error) {
+                assertionList.textContent = '';
+                assertionList.appendChild(h('p', 'companion-empty', error.message));
+            }
+        }
+
+        if (assertionForm) {
+            assertionForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                var button = assertionForm.querySelector('button[type="submit"]');
+                button.disabled = true;
+                assertionStatus.textContent = '正在保存…';
+                try {
+                    await global.Companion.request(urls.assertionsUrl, global.Companion.jsonOptions('POST', {
+                        content: assertionForm.elements.content.value,
+                        kind: assertionForm.elements.kind.value
+                    }));
+                    assertionForm.elements.content.value = '';
+                    assertionStatus.textContent = '已作为最高优先级依据保存。';
+                    await loadAssertions();
+                    profileRoot.companionProfile.refresh();
+                } catch (error) {
+                    assertionStatus.textContent = error.message;
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        }
+        loadAssertions();
 
         document.querySelectorAll('[data-memory-status]').forEach(function (button) {
             button.addEventListener('click', async function () {
@@ -64,18 +265,17 @@
                         global.Companion.jsonOptions('PATCH', { status: status }));
                     if (status === 'rejected') {
                         card.remove();
-                        global.Companion.toast('这条不准确的理解已排除');
+                        global.Companion.toast('已否定这条旧线索，并记入纠正依据');
                     } else {
                         card.className = 'companion-memory is-' + status;
                         card.querySelector('.companion-memory-status').textContent =
                             status === 'confirmed' ? '已确认' : '过去的理解';
                         global.Companion.toast(status === 'confirmed'
-                            ? '已记住你的确认，下次画像会参考'
-                            : '已标记为过去的理解，画像会体现这个变化');
+                            ? '已作为你确认过的表述加入新引擎'
+                            : '已标记为过去的理解，并停止作为当前依据');
                     }
-                    global.setTimeout(function () {
-                        if (profileRoot && profileRoot.companionProfile) profileRoot.companionProfile.refresh();
-                    }, 300);
+                    loadAssertions();
+                    profileRoot.companionProfile.refresh();
                 } catch (error) {
                     global.Companion.toast(error.message, 'error');
                 } finally {
@@ -88,14 +288,15 @@
 
         document.querySelectorAll('[data-memory-delete]').forEach(function (button) {
             button.addEventListener('click', async function () {
-                if (!global.confirm('确定删除这条理解及其原文关联吗？原始记录不会被删除。')) return;
+                if (!global.confirm('确定删除这条旧线索吗？原始记录不会被删除。')) return;
                 var card = button.closest('[data-memory-id]');
                 try {
                     await global.Companion.request(urls.memoryUrl + '/' + card.dataset.memoryId,
                         global.Companion.jsonOptions('DELETE'));
                     card.remove();
-                    global.Companion.toast('这条线索已删除');
-                    if (profileRoot && profileRoot.companionProfile) profileRoot.companionProfile.refresh();
+                    loadAssertions();
+                    profileRoot.companionProfile.refresh();
+                    global.Companion.toast('这条旧线索已删除');
                 } catch (error) {
                     global.Companion.toast(error.message, 'error');
                 }
@@ -104,7 +305,7 @@
 
         var reviewButton = document.getElementById('companion-review-generate');
         var reviewStatus = document.getElementById('companion-review-status');
-        var pollTimer = null;
+        var reviewPollTimer = null;
 
         async function pollReview() {
             try {
@@ -112,7 +313,7 @@
                 var review = data.review;
                 if (!review || review.status === 'pending' || review.status === 'running') {
                     reviewStatus.textContent = '正在阅读本月记录并生成回顾…';
-                    pollTimer = global.setTimeout(pollReview, 1500);
+                    reviewPollTimer = global.setTimeout(pollReview, 1500);
                     return;
                 }
                 if (review.status === 'done') {
@@ -130,7 +331,7 @@
 
         if (reviewButton) {
             reviewButton.addEventListener('click', async function () {
-                if (pollTimer) global.clearTimeout(pollTimer);
+                if (reviewPollTimer) global.clearTimeout(reviewPollTimer);
                 reviewButton.disabled = true;
                 reviewStatus.textContent = '正在加入月度回顾任务…';
                 try {

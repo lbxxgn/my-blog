@@ -121,6 +121,16 @@ def _run_task(app, task):
     elif kind == 'companion_profile':
         from backend.services.companion_profile import process_companion_profile
         process_companion_profile(payload['user_id'])
+    elif kind == 'companion_observe':
+        from backend.tasks.companion_understanding_task import process_observation_task
+        process_observation_task(payload['user_id'], payload['post_id'])
+    elif kind == 'companion_consolidate':
+        from backend.tasks.companion_understanding_task import process_consolidation_task
+        process_consolidation_task(payload['user_id'])
+    elif kind == 'companion_backfill_batch':
+        from backend.tasks.companion_understanding_task import process_backfill_batch_task
+        process_backfill_batch_task(
+            payload['run_id'], attempts=task['attempts'], max_attempts=task['max_attempts'])
     else:
         raise ValueError(f'unknown task kind: {kind}')
 

@@ -42,8 +42,9 @@ def list_period_posts(user_id, period):
     local_end = datetime(year + 1, 1, 1) if month == 12 else datetime(year, month + 1, 1)
     start_utc = (local_start - LOCAL_OFFSET).strftime('%Y-%m-%d %H:%M:%S')
     end_utc = (local_end - LOCAL_OFFSET).strftime('%Y-%m-%d %H:%M:%S')
-    conditions = _scope_conditions(settings)
+    conditions, params = _scope_conditions(settings, user_id=user_id, longterm=True)
     conditions.extend(('author_id = ?', 'created_at >= ?', 'created_at < ?'))
+    params.extend((user_id, start_utc, end_utc))
     with get_db_context() as conn:
         rows = conn.execute(
             f'''
@@ -51,7 +52,7 @@ def list_period_posts(user_id, period):
             WHERE {' AND '.join(conditions)}
             ORDER BY created_at, id
             ''',
-            (user_id, start_utc, end_utc),
+            params,
         ).fetchall()
     return [_prepare_post(row) for row in rows]
 

@@ -1,7 +1,8 @@
 {% macro companion_profile_panel(profile) %}
 <div class="companion-profile-box" data-companion-profile
      data-profile-url="{{ url_for('companion.api_companion_profile_get') }}"
-     data-generate-url="{{ url_for('companion.api_companion_profile_generate') }}">
+     data-generate-url="{{ url_for('companion.api_companion_profile_generate') }}"
+     data-understanding-status-url="{{ url_for('companion.api_companion_understanding_status') }}">
     <div class="companion-profile-toolbar">
         <span class="companion-profile-state" data-profile-badge>
             {% if profile.status in ['pending', 'running'] %}正在归纳
@@ -16,12 +17,30 @@
     <p class="companion-status" data-profile-status role="status" aria-live="polite"></p>
 
     <div class="companion-portrait-body" data-profile-content>
-        {% if profile.content_html %}
-        {{ profile.content_html|safe }}
+        {% if profile.paragraphs %}
+        {% for paragraph in profile.paragraphs %}
+        <div class="companion-portrait-paragraph">
+            <div class="companion-portrait-paragraph-text">{{ paragraph.html|safe }}</div>
+            {% if paragraph.sources or paragraph.counter_sources or paragraph.notes %}
+            <details class="companion-paragraph-evidence">
+                <summary>这段的依据{% if paragraph.sources %} · {{ paragraph.sources|length }} 篇记录{% endif %}{% if paragraph.counter_sources %} · {{ paragraph.counter_sources|length }} 条反例{% endif %}</summary>
+                {% for note in paragraph.notes %}
+                <p class="companion-evidence-note">{{ note }}</p>
+                {% endfor %}
+                {% if paragraph.sources %}
+                <div class="companion-evidence-links"><strong>支持依据</strong>{% for source in paragraph.sources %}<a href="{{ source.url }}">{{ source.title or '未命名记录' }}</a>{% endfor %}</div>
+                {% endif %}
+                {% if paragraph.counter_sources %}
+                <div class="companion-evidence-links is-counter"><strong>保留的反例/边界</strong>{% for source in paragraph.counter_sources %}<a href="{{ source.url }}">{{ source.title or '未命名记录' }}</a>{% endfor %}</div>
+                {% endif %}
+            </details>
+            {% endif %}
+        </div>
+        {% endfor %}
         {% else %}
         <div class="companion-profile-empty">
             <p>我还在慢慢认识你。</p>
-            <p>这里不会把一条条标签堆给你，而是把日常记录里的价值看重、内在矛盾、近期变化和真实选择，归纳成一篇完整的我眼中的你。</p>
+            <p>我会先区分你的原话、具体经历、引用与噪声，再跨时间找支持和反例，最后归纳成一篇完整的你。第一次点“生成我的完整画像”时，如果还没有证据层材料，会自动先回填近 90 天记录。</p>
         </div>
         {% endif %}
     </div>
@@ -33,8 +52,15 @@
         {% endif %}
     </div>
 
+    {% if profile.change_summary %}
+    <details class="companion-change-summary">
+        <summary>这一版归纳说明了什么</summary>
+        {% for item in profile.change_summary %}<p>{{ item }}</p>{% endfor %}
+    </details>
+    {% endif %}
+
     <details class="companion-portrait-sources" data-profile-sources {% if not profile.sources %}hidden{% endif %}>
-        <summary>看看这张画像参考了哪些记录</summary>
+        <summary>整体参考过的记录</summary>
         <div class="companion-source-links" data-profile-source-links>
             {% for source in profile.sources %}
             <a href="{{ source.url }}">{{ source.title or '未命名记录' }}</a>
