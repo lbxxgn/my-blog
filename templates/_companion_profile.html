@@ -1,0 +1,45 @@
+{% macro companion_profile_panel(profile) %}
+<div class="companion-profile-box" data-companion-profile
+     data-profile-url="{{ url_for('companion.api_companion_profile_get') }}"
+     data-generate-url="{{ url_for('companion.api_companion_profile_generate') }}">
+    <div class="companion-profile-toolbar">
+        <span class="companion-profile-state" data-profile-badge>
+            {% if profile.status in ['pending', 'running'] %}正在归纳
+            {% elif profile.content and profile.is_stale %}有新线索待并入
+            {% elif profile.content %}最近理解{% else %}等待认识你{% endif %}
+        </span>
+        <button type="button" class="btn btn-sm btn-primary" data-profile-generate
+                {% if profile.status in ['pending', 'running'] %}disabled{% endif %}>
+            {{ '更新完整画像' if profile.content else '生成我的完整画像' }}
+        </button>
+    </div>
+    <p class="companion-status" data-profile-status role="status" aria-live="polite"></p>
+
+    <div class="companion-portrait-body" data-profile-content>
+        {% if profile.content_html %}
+        {{ profile.content_html|safe }}
+        {% else %}
+        <div class="companion-profile-empty">
+            <p>我还在慢慢认识你。</p>
+            <p>这里不会把一条条标签堆给你，而是把日常记录里的价值看重、内在矛盾、近期变化和真实选择，归纳成一篇完整的我眼中的你。</p>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="companion-profile-meta" data-profile-meta>
+        {% if profile.content %}
+        综合了 {{ profile.source_count }} 篇来源记录{% if profile.decision_count %}、{{ profile.decision_count }} 段选择经历{% endif %}
+        {% if profile.updated_at %} · 更新于 {{ (profile.updated_at|localtime)[:16] }}{% endif %}
+        {% endif %}
+    </div>
+
+    <details class="companion-portrait-sources" data-profile-sources {% if not profile.sources %}hidden{% endif %}>
+        <summary>看看这张画像参考了哪些记录</summary>
+        <div class="companion-source-links" data-profile-source-links>
+            {% for source in profile.sources %}
+            <a href="{{ source.url }}">{{ source.title or '未命名记录' }}</a>
+            {% endfor %}
+        </div>
+    </details>
+</div>
+{% endmacro %}

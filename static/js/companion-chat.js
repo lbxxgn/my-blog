@@ -1,0 +1,242 @@
+(function (global) {
+    'use strict';
+
+    function mount(root) {
+        if (!root || root.companionChat || !global.Companion) return root.companionChat || null;
+
+        var urls = root.dataset;
+        var kind = urls.kind === 'post' ? 'post' : 'general';
+        var postId = Number(urls.postId) || null;
+        var compact = urls.compact === '1';
+        var messagesEl = root.querySelector('[data-chat-messages]');
+        var form = root.querySelector('[data-chat-form]');
+        var input = root.querySelector('[data-chat-input]');
+        var modeSelect = root.querySelector('[data-chat-mode]');
+        var sendButton = root.querySelector('[data-chat-send]');
+        var startButton = root.querySelector('[data-chat-start]');
+        var statusEl = root.querySelector('[data-chat-status]');
+        var makeDecisionButton = root.querySelector('[data-make-decision]');
+        var state = { messages: [], busy: false, loading: false };
+
+        function emptyCopy() {
+            if (compact) return {
+                emptyTitle: '我在，想说点什么？',
+                emptyText: '一句没头没尾的话也可以。'
+            };
+            if (kind === 'post') return {
+                emptyTitle: '还没有聊过这条记录',
+                emptyText: '可以让伴侣先读读这条，也可以直接写下你的想法。'
+            };
+            return {
+                emptyTitle: '这段对话从这里开始',
+                emptyText: '不用想清楚再开口。说什么都可以。'
+            };
+        }
+
+        function render(messages) {
+            state.messages = (messages || []).slice();
+            var copy = emptyCopy();
+            global.Companion.renderMessages(state.messages, messagesEl, copy);
+            if (startButton) startButton.hidden = state.messages.length > 0;
+            syncMode();
+        }
+
+        function setStatus(text, withSettingsLink) {
+            if (!statusEl) return;
+            statusEl.textContent = text || '';
+            if (withSettingsLink && urls.settingsPageUrl) {
+                var link = document.createElement('a');
+                link.href = urls.settingsPageUrl;
+                link.textContent = '去开启';
+                link.className = 'companion-inline-link';
+                statusEl.appendChild(document.createTextNode(' '));
+                statusEl.appendChild(link);
+            }
+        }
+
+        function renderLoadError(message) {
+            if (!messagesEl) return;
+            messagesEl.textContent = '';
+            var box = global.Companion.element('div', 'companion-chat-load-error');
+            box.appendChild(global.Companion.element('p', '', message));
+            if (urls.settingsPageUrl) {
+                var link = global.Companion.element('a', 'btn btn-sm', '去伴侣设置看看');
+                link.href = urls.settingsPageUrl;
+                box.appendChild(link);
+            }
+            messagesEl.appendChild(box);
+        }
+
+        function syncMode() {
+            var decisionMode = modeSelect && modeSelect.value === 'decision';
+            root.classList.toggle('is-decision-mode', Boolean(decisionMode));
+            if (makeDecisionButton) makeDecisionButton.hidden = !decisionMode;
+        }
+
+        function setBusy(busy, text) {
+            state.busy = busy;
+            if (sendButton) sendButton.disabled = busy;
+            if (startButton) startButton.disabled = busy;
+            root.classList.toggle('is-busy', busy);
+            setStatus(text || '', false);
+        }
+
+        async function load(force) {
+            if (state.loading || (root.dataset.loaded === '1' && !force)) return;
+            state.loading = true;
+            try {
+                var url = kind === 'post'
+                    ? urls.conversationUrl + '?post_id=' + encodeURIComponent(postId) + '&limit=50'
+                    : urls.generalUrl + '?limit=' + (compact ? 20 : 50);
+                var data = await global.Companion.request(url);
+                render(data.messages || []);
+                root.dataset.loaded = '1';
+            } catch (error) {
+                renderLoadError(error.message);
+            } finally {
+                state.loading = false;
+            }
+        }
+
+        async function send(message, allowEmpty) {
+            if (state.busy) return;
+            message = String(message || '').trim();
+            if (!message && !(kind === 'post' && allowEmpty)) {
+                if (input) input.focus();
+                return;
+            }
+            var mode = modeSelect ? modeSelect.value : 'understand';
+            render(state.messages);
+            global.Companion.appendMessageNode(
+                messagesEl, 'user', message || '请先读读这条记录', 'is-pending');
+            global.Companion.appendMessageNode(messagesEl, 'assistant', '我在想想……', 'is-typing');
+            setBusy(true, kind === 'post' && allowEmpty ? '伴侣正在读这条记录…' : '伴侣正在听，也在想你说过的话…');
+
+            var payload = { message: message, mode: mode, compact: compact };
+            if (kind === 'post') payload.post_id = postId;
+            try {
+                var url = kind === 'post' ? urls.conversationUrl : urls.generalUrl;
+                var data = await global.Companion.request(url, global.Companion.jsonOptions('POST', payload, 0));
+                render(data.messages || []);
+                root.dataset.loaded = '1';
+                if (input && message) {
+                    input.value = '';
+                    resizeInput();
+                }
+                setBusy(false, '');
+            } catch (error) {
+                render(state.messages);
+                setBusy(false, error.message);
+                setStatus(error.message, error.message.indexOf('开启') !== -1);
+            }
+        }
+
+        function resizeInput() {
+            if (!input) return;
+            input.style.height = 'auto';
+            input.style.height = Math.min(input.scrollHeight, compact ? 110 : 220) + 'px';
+        }
+
+        if (modeSelect) modeSelect.addEventListener('change', syncMode);
+        if (input) {
+            input.addEventListener('input', resizeInput);
+            input.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+                    event.preventDefault();
+                    send(input.value, false);
+                }
+            });
+        }
+        if (form) {
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+                send(input ? input.value : '', false);
+            });
+        }
+        if (startButton) {
+            startButton.addEventListener('click', function () { send('', true); });
+        }
+
+        root.querySelectorAll('[data-chat-prompt]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                if (!input) return;
+                input.value = button.dataset.chatPrompt || '';
+                if (modeSelect && button.dataset.mode) {
+                    var exists = Array.from(modeSelect.options).some(function (option) {
+                        return option.value === button.dataset.mode;
+                    });
+                    if (exists) modeSelect.value = button.dataset.mode;
+                }
+                syncMode();
+                resizeInput();
+                input.focus();
+            });
+        });
+
+        if (makeDecisionButton) {
+            makeDecisionButton.addEventListener('click', function () {
+                var userMessages = state.messages
+                    .filter(function (item) { return item.role === 'user'; })
+                    .slice(-6)
+                    .map(function (item) { return item.content; });
+                var draft = input ? input.value.trim() : '';
+                if (draft && userMessages.indexOf(draft) === -1) userMessages.push(draft);
+                var detail = {
+                    title: userMessages.length ? userMessages[userMessages.length - 1].slice(0, 28) : '',
+                    situation: userMessages.join('\n'),
+                    postId: postId
+                };
+                root.dispatchEvent(new global.CustomEvent('companion:make-decision', {
+                    bubbles: true,
+                    detail: detail
+                }));
+            });
+        }
+
+        var controller = {
+            load: load,
+            send: send,
+            getMessages: function () { return state.messages.slice(); }
+        };
+        root.companionChat = controller;
+        syncMode();
+        if (urls.autoload !== '0') load(false);
+        return controller;
+    }
+
+    function mountAll() {
+        document.querySelectorAll('[data-companion-chat]').forEach(function (root) {
+            mount(root);
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        mountAll();
+        var toggle = document.getElementById('companion-post-toggle');
+        var panel = document.getElementById('companion-post-panel');
+
+        function closePanel() {
+            if (!panel || !toggle) return;
+            panel.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+        }
+
+        if (toggle && panel) {
+            toggle.addEventListener('click', function () {
+                var opening = panel.hidden;
+                panel.hidden = !opening;
+                toggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
+                if (opening) {
+                    var root = panel.querySelector('[data-companion-chat]');
+                    if (root && root.companionChat) root.companionChat.load(false);
+                    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            });
+        }
+        document.querySelectorAll('[data-companion-panel-close]').forEach(function (button) {
+            button.addEventListener('click', closePanel);
+        });
+    });
+
+    global.CompanionChat = { mount: mount, mountAll: mountAll };
+})(window);

@@ -66,9 +66,12 @@ ROUTE_LIMITS = {
     # 回顾页 API
     'review.api_review_weekly_generate': '10 per hour',
     # 个人成长伴侣（正文会发送给云端模型，单独限制调用频率）
-    'companion.api_companion_chat': '30 per hour',
-    'companion.api_companion_general_chat': '30 per hour',
+    'companion.api_companion_chat': '100 per hour',
+    'companion.api_companion_general_chat': '100 per hour',
     'companion.api_companion_review_generate': '10 per hour',
+    'companion.api_companion_profile_generate': '10 per hour',
+    'companion.api_companion_decision_create': '30 per hour',
+    'companion.api_companion_decision_review': '30 per hour',
     'companion.api_companion_bootstrap': '10 per hour',
     'companion.api_companion_settings': '50 per hour',
 }

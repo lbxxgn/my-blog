@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% from "_companion_profile.html" import companion_profile_panel %}
+
+{% block title %}伴侣设置 - {{ site_name }}{% endblock %}
+{% block page_type %}admin{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ static_file('css/companion.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="container companion-admin" id="companion-admin-page"
+     data-settings-url="{{ url_for('companion.api_companion_settings') }}"
+     data-bootstrap-url="{{ url_for('companion.api_companion_bootstrap') }}"
+     data-memory-url="{{ url_for('companion.api_companion_memories') }}"
+     data-review-url="{{ url_for('companion.api_companion_review_status', period=current_period) }}"
+     data-review-generate-url="{{ url_for('companion.api_companion_review_generate', period=current_period) }}">
+    <div class="dashboard-header companion-admin-header">
+        <div>
+            <h2>伴侣设置</h2>
+            <p class="companion-admin-subtitle">管理阅读范围、原始线索和长期理解。日常陪伴从首页右侧或具体文章里直接开始。</p>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('companion.companion_page') }}">进入全屏对话</a>
+    </div>
+
+    {% if not ai_configured %}
+    <div class="companion-notice">
+        伴侣需要对话模型才能工作。请先到 <a href="{{ url_for('ai.ai_settings') }}">AI 设置</a> 完成配置并启用模型。
+    </div>
+    {% endif %}
+
+    <div class="companion-admin-grid">
+        <section class="companion-panel">
+            <h3>阅读范围与隐私</h3>
+            <form id="companion-settings-form">
+                <label class="companion-setting-row">
+                    <input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}>
+                    <span><strong>启用个人伴侣</strong><small>开启后首页会出现简易对话框，具体文章页也会出现“和这条聊聊”。</small></span>
+                </label>
+                <label class="companion-setting-row">
+                    <input type="checkbox" name="include_private" {% if settings.include_private %}checked{% endif %}>
+                    <span><strong>允许读取登录可见、私密和密码保护记录</strong><small>云端对话模型只会收到当前功能需要的文字；关闭后相关线索不再送入模型。</small></span>
+                </label>
+                <label class="companion-setting-row">
+                    <input type="checkbox" name="include_unpublished" {% if settings.include_unpublished %}checked{% endif %}>
+                    <span><strong>允许读取未发布文章与草稿状态记录</strong><small>默认只读取已发布内容。</small></span>
+                </label>
+                <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。伴侣对话、画像和决策卡也不会公开展示。</p>
+                <div class="companion-form-actions">
+                    <button type="submit" class="btn btn-sm btn-primary">保存设置</button>
+                    <span id="companion-settings-status" class="companion-status" role="status"></span>
+                </div>
+            </form>
+        </section>
+
+        <section class="companion-panel">
+            <h3>理解与更新</h3>
+            <p class="companion-admin-copy">新记录保存后会自动提取线索，并延迟一小段时间自动重排完整画像，让连续的记录先合并成一批再理解。</p>
+            <div class="companion-form-actions companion-bootstrap-row">
+                <button type="button" class="btn btn-sm" id="companion-bootstrap">分析最近 10 篇并更新画像</button>
+                <span class="companion-status" id="companion-bootstrap-status" role="status"></span>
+            </div>
+            <hr class="companion-divider">
+            <h4>完整画像预览</h4>
+            {{ companion_profile_panel(profile) }}
+        </section>
+    </div>
+
+    <div class="companion-admin-sections">
+        <details class="companion-panel companion-disclosure">
+            <summary>具体线索与纠正（{{ memories|length }} 条）</summary>
+            <p class="companion-admin-copy">这里是画像背后的原始线索，不是主画像本身。你确认或否定的内容会影响后续画像；收回某类文章的读取权限后，对应线索也不会再送给 AI。</p>
+            {% set kind_labels = {'experience': '经历', 'preference': '偏好与价值', 'theme': '近期主题', 'pattern': '可能模式', 'change': '正在变化'} %}
+            {% set status_labels = {'candidate': '待确认', 'confirmed': '已确认', 'outdated': '过去的理解'} %}
+            <div class="companion-memory-list" id="companion-memory-list">
+                {% for memory in memories %}
+                <article class="companion-memory is-{{ memory.status }}" data-memory-id="{{ memory.id }}">
+                    <div class="companion-memory-meta">
+                        <span>{{ kind_labels.get(memory.kind, memory.kind) }}</span>
+                        <span class="companion-memory-status">{{ status_labels.get(memory.status, memory.status) }}</span>
+                    </div>
+                    <p class="companion-memory-content">{{ memory.content }}</p>
+                    {% if memory.evidence %}
+                    <details class="companion-evidence">
+                        <summary>查看 {{ memory.evidence|length }} 条原文依据</summary>
+                        {% for evidence in memory.evidence %}
+                        <blockquote>“{{ evidence.quote }}”<a href="{{ evidence.url }}">{{ evidence.post_title or '来源记录' }}</a></blockquote>
+                        {% endfor %}
+                    </details>
+                    {% endif %}
+                    <div class="companion-memory-actions">
+                        <button type="button" data-memory-status="confirmed">说得准</button>
+                        <button type="button" data-memory-status="rejected">不太准</button>
+                        <button type="button" data-memory-status="outdated">已经变了</button>
+                        <button type="button" class="companion-memory-delete" data-memory-delete>删除</button>
+                    </div>
+                </article>
+                {% else %}
+                <p class="companion-empty">还没有形成具体线索。可以开启后先分析最近记录。</p>
+                {% endfor %}
+            </div>
+        </details>
+
+        <section class="companion-panel">
+            <div class="companion-section-header">
+                <div>
+                    <h3>每月自我理解</h3>
+                    <p>按月看反复出现的主题、矛盾与变化。月度回顾只在这里归档，完整画像仍是持续更新的主版本。</p>
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" id="companion-review-generate">生成 {{ current_period }} 回顾</button>
+            </div>
+            <p class="companion-status" id="companion-review-status" role="status"></p>
+            {% set current_review = reviews|selectattr('period', 'equalto', current_period)|first %}
+            {% if current_review %}
+            <article class="companion-review" id="companion-current-review" data-review-status="{{ current_review.status }}">
+                {% if current_review.status == 'done' %}
+                <div class="companion-review-content">{{ current_review.content_html|safe }}</div>
+                {% elif current_review.status == 'failed' %}
+                <p class="companion-empty">生成失败：{{ current_review.error or '请稍后重试' }}</p>
+                {% else %}
+                <p class="companion-empty">本月回顾正在生成，完成后会自动刷新。</p>
+                {% endif %}
+            </article>
+            {% endif %}
+
+            {% set past_reviews = reviews|rejectattr('period', 'equalto', current_period)|list %}
+            {% if past_reviews %}
+            <div class="companion-review-history">
+                <h4>过去的月份</h4>
+                {% for review in past_reviews %}
+                <details class="companion-review-history-item">
+                    <summary>{{ review.period }} · {{ {'done': '已生成', 'failed': '生成失败', 'pending': '生成中'}.get(review.status, review.status) }}</summary>
+                    {% if review.status == 'done' %}
+                    <div class="companion-review-content">{{ review.content_html|safe }}</div>
+                    {% elif review.error %}<p class="companion-empty">{{ review.error }}</p>{% endif %}
+                </details>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </section>
+
+        <details class="companion-panel companion-disclosure">
+            <summary>理解变化记录</summary>
+            {% set event_labels = {'created': '形成新的理解', 'confirmed': '你确认了这个理解', 'rejected': '你否定了这个理解', 'outdated': '你标记它已经变化', 'reactivated': '这个理解重新出现', 'edited': '你修改了这个理解'} %}
+            <ol class="companion-timeline">
+                {% for event in memory_events %}
+                <li class="companion-timeline-item is-{{ event.event_type }}">
+                    <span class="companion-timeline-dot" aria-hidden="true"></span>
+                    <div>
+                        <div class="companion-timeline-meta"><strong>{{ event_labels.get(event.event_type, event.event_type) }}</strong><time>{{ event.created_at|localtime }}</time></div>
+                        <p>{{ event.content }}</p>
+                    </div>
+                </li>
+                {% else %}<li class="companion-empty">形成或纠正线索后，这里会留下变化记录。</li>{% endfor %}
+            </ol>
+        </details>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_file('js/companion.js') }}"></script>
+<script src="{{ static_file('js/companion-admin.js') }}"></script>
+{% endblock %}

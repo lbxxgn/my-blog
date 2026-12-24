@@ -1,0 +1,424 @@
+(function (global) {
+    'use strict';
+
+    document.addEventListener('DOMContentLoaded', function () {
+        var studio = document.getElementById('companion-studio');
+        if (!studio || !global.Companion) return;
+
+        var h = global.Companion.element;
+        var tabButtons = Array.from(studio.querySelectorAll('[data-studio-tab]'));
+        var panels = Array.from(studio.querySelectorAll('[data-studio-panel]'));
+        var decisionsUrl = studio.dataset.decisionsUrl;
+        var createForm = document.getElementById('companion-decision-create');
+        var listEl = document.getElementById('companion-decision-list');
+        var globalStatus = document.getElementById('companion-decision-global-status');
+        var newButton = document.getElementById('companion-new-decision');
+        var cancelButton = document.getElementById('companion-cancel-decision');
+        var dueBadge = studio.querySelector('[data-due-badge]');
+        var profileRoot = studio.querySelector('[data-companion-profile]');
+        var profileController = global.Companion.bindProfile(profileRoot);
+        var decisionsLoaded = false;
+
+        function activateTab(name, focusButton) {
+            var valid = tabButtons.some(function (button) { return button.dataset.studioTab === name; });
+            if (!valid) name = 'chat';
+            tabButtons.forEach(function (button) {
+                var active = button.dataset.studioTab === name;
+                button.setAttribute('aria-selected', active ? 'true' : 'false');
+                button.tabIndex = active ? 0 : -1;
+                if (active && focusButton) button.focus();
+            });
+            panels.forEach(function (panel) {
+                panel.hidden = panel.dataset.studioPanel !== name;
+            });
+            if (global.history && global.history.replaceState) {
+                global.history.replaceState(null, '', global.location.pathname + global.location.search + (name === 'chat' ? '' : '#' + name));
+            }
+            if (name === 'profile' && profileController) profileController.refresh();
+            if (name === 'decisions') loadDecisions(false);
+        }
+
+        tabButtons.forEach(function (button, index) {
+            button.addEventListener('click', function () {
+                activateTab(button.dataset.studioTab, false);
+            });
+            button.addEventListener('keydown', function (event) {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                event.preventDefault();
+                var offset = event.key === 'ArrowRight' ? 1 : -1;
+                var next = tabButtons[(index + offset + tabButtons.length) % tabButtons.length];
+                activateTab(next.dataset.studioTab, true);
+            });
+        });
+
+        function defaultReviewDate() {
+            var date = new Date();
+            date.setDate(date.getDate() + 14);
+            var year = date.getFullYear();
+            var month = String(date.getMonth() + 1).padStart(2, '0');
+            var day = String(date.getDate()).padStart(2, '0');
+            return year + '-' + month + '-' + day;
+        }
+
+        function openCreate(prefill) {
+            prefill = prefill || {};
+            createForm.hidden = false;
+            createForm.elements.title.value = prefill.title || '';
+            createForm.elements.situation.value = prefill.situation || '';
+            createForm.elements.options.value = prefill.options || '';
+            createForm.elements.expected_outcome.value = prefill.expected_outcome || '';
+            createForm.elements.risks.value = prefill.risks || '';
+            createForm.elements.review_at.value = prefill.review_at || defaultReviewDate();
+            activateTab('decisions', false);
+            createForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            (prefill.situation ? createForm.elements.options : createForm.elements.situation).focus();
+        }
+
+        newButton.addEventListener('click', function () { openCreate({}); });
+        cancelButton.addEventListener('click', function () {
+            createForm.hidden = true;
+            globalStatus.textContent = '';
+        });
+
+        createForm.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            var submitButton = document.getElementById('companion-submit-decision');
+            submitButton.disabled = true;
+            globalStatus.textContent = '伴侣正在结合你的画像、历史记录和过去的选择来分析…';
+            try {
+                var payload = {
+                    title: createForm.elements.title.value,
+                    situation: createForm.elements.situation.value,
+                    options: createForm.elements.options.value,
+                    expected_outcome: createForm.elements.expected_outcome.value,
+                    risks: createForm.elements.risks.value,
+                    review_at: createForm.elements.review_at.value
+                };
+                var data = await global.Companion.request(decisionsUrl, global.Companion.jsonOptions('POST', payload, 0));
+                createForm.reset();
+                createForm.hidden = true;
+                globalStatus.textContent = '决策卡已经整理好。最后怎么选，由你来定。';
+                await loadDecisions(true);
+                var newCard = listEl.querySelector('[data-decision-id="' + data.decision.id + '"]');
+                if (newCard) newCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } catch (error) {
+                globalStatus.textContent = error.message;
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+
+        studio.addEventListener('companion:make-decision', function (event) {
+            var detail = event.detail || {};
+            var situation = detail.situation || '';
+            if (detail.postId && studio.dataset.selectedPostTitle) {
+                situation = '关于记录《' + studio.dataset.selectedPostTitle + '》：\n' + situation;
+            }
+            openCreate({ title: detail.title || '', situation: situation });
+            globalStatus.textContent = '我把你们刚才聊到的内容带过来了，确认一下情境和选项再开始分析。';
+        });
+
+        function appendListSection(parent, title, items, className) {
+            if (!items || !items.length) return;
+            var section = h('div', 'decision-analysis-section ' + (className || ''));
+            section.appendChild(h('h5', '', title));
+            var list = h('ul');
+            items.forEach(function (item) { list.appendChild(h('li', '', item)); });
+            section.appendChild(list);
+            parent.appendChild(section);
+        }
+
+        function buildAnalysis(decision) {
+            var analysis = decision.analysis || {};
+            var box = h('div', 'decision-analysis-body');
+            var core = h('div', 'decision-core-question');
+            core.appendChild(h('span', 'decision-eyebrow', '真正要决定什么'));
+            core.appendChild(h('p', 'decision-core-main', analysis.core_question || decision.situation));
+            if (analysis.underlying_question) {
+                core.appendChild(h('p', 'decision-core-sub', analysis.underlying_question));
+            }
+            box.appendChild(core);
+
+            if (analysis.criteria && analysis.criteria.length) {
+                var criteriaSection = h('div', 'decision-analysis-section');
+                criteriaSection.appendChild(h('h4', '', '你真正看重的条件'));
+                var criteriaList = h('div', 'decision-criteria-list');
+                var sourceMap = {};
+                (decision.sources || []).forEach(function (source) { sourceMap[source.id] = source; });
+                analysis.criteria.forEach(function (criterion) {
+                    var item = h('div', 'decision-criterion');
+                    item.appendChild(h('strong', '', criterion.name));
+                    item.appendChild(h('p', '', criterion.reason));
+                    var cited = (criterion.source_ids || []).map(function (id) { return sourceMap[id]; }).filter(Boolean);
+                    if (cited.length) {
+                        var links = h('div', 'decision-criterion-links');
+                        cited.forEach(function (source) {
+                            var link = h('a', '', '依据：《' + (source.title || '未命名记录') + '》');
+                            link.href = source.url;
+                            links.appendChild(link);
+                        });
+                        item.appendChild(links);
+                    }
+                    criteriaList.appendChild(item);
+                });
+                criteriaSection.appendChild(criteriaList);
+                box.appendChild(criteriaSection);
+            }
+
+            if (analysis.options && analysis.options.length) {
+                var optionsSection = h('div', 'decision-analysis-section');
+                optionsSection.appendChild(h('h4', '', '每个选项在满足什么、牺牲什么'));
+                var grid = h('div', 'decision-options-grid');
+                analysis.options.forEach(function (option) {
+                    var card = h('div', 'decision-option');
+                    card.appendChild(h('h5', '', option.name));
+                    appendListSection(card, '满足的在意', option.satisfies, 'is-satisfies');
+                    appendListSection(card, '可能的牺牲', option.sacrifices, 'is-sacrifices');
+                    appendListSection(card, '还看不清的', option.unknowns, 'is-unknowns');
+                    grid.appendChild(card);
+                });
+                optionsSection.appendChild(grid);
+                box.appendChild(optionsSection);
+            }
+
+            appendListSection(box, '目前还缺的事实（担心不等于事实）', analysis.missing_facts, 'decision-missing-facts');
+            if (analysis.smallest_test) {
+                var test = h('div', 'decision-highlight is-test');
+                test.appendChild(h('strong', '', '最小成本验证'));
+                test.appendChild(h('p', '', analysis.smallest_test));
+                box.appendChild(test);
+            }
+            if (analysis.reflection_question) {
+                var question = h('div', 'decision-highlight is-question');
+                question.appendChild(h('strong', '', '留给你的一个问题'));
+                question.appendChild(h('p', '', analysis.reflection_question));
+                box.appendChild(question);
+            }
+            return box;
+        }
+
+        function fieldLabel(text, input) {
+            var label = h('label', 'companion-field');
+            label.appendChild(h('span', '', text));
+            label.appendChild(input);
+            return label;
+        }
+
+        function textInput(name, value, placeholder, multiline) {
+            var input = document.createElement(multiline ? 'textarea' : 'input');
+            input.name = name;
+            input.value = value || '';
+            input.placeholder = placeholder || '';
+            if (multiline) input.rows = 2;
+            else input.type = name === 'review_at' ? 'date' : 'text';
+            return input;
+        }
+
+        function buildDecisionCard(decision) {
+            var card = h('article', 'companion-decision-card is-' + decision.status);
+            card.dataset.decisionId = decision.id;
+
+            var top = h('div', 'decision-card-top');
+            var badgeClass = 'decision-status-badge';
+            var badgeText = '思考中';
+            if (decision.status === 'decided') {
+                badgeText = decision.due ? '该回看了' : '已做选择';
+                if (decision.due) badgeClass += ' is-due';
+            } else if (decision.status === 'reviewed') {
+                badgeText = '已回看';
+                badgeClass += ' is-reviewed';
+            }
+            top.appendChild(h('span', badgeClass, badgeText));
+
+            var topActions = h('div', 'decision-card-actions');
+            if (decision.review_at) topActions.appendChild(h('span', 'decision-review-date', '回看：' + decision.review_at));
+            var deleteButton = h('button', 'decision-delete-button', '删除');
+            deleteButton.type = 'button';
+            deleteButton.addEventListener('click', async function () {
+                if (!global.confirm('确定删除这张决策卡和它的回看记录吗？原始日常文章不会受影响。')) return;
+                deleteButton.disabled = true;
+                try {
+                    await global.Companion.request(decisionsUrl + '/' + decision.id, global.Companion.jsonOptions('DELETE'));
+                    globalStatus.textContent = '这张决策卡已删除。';
+                    await loadDecisions(true);
+                } catch (error) {
+                    globalStatus.textContent = error.message;
+                    deleteButton.disabled = false;
+                }
+            });
+            topActions.appendChild(deleteButton);
+            top.appendChild(topActions);
+            card.appendChild(top);
+            card.appendChild(h('h3', 'decision-card-title', decision.title));
+
+            var situation = h('div', 'decision-situation');
+            situation.appendChild(h('span', 'decision-eyebrow', '当时的情境'));
+            situation.appendChild(h('p', '', decision.situation));
+            card.appendChild(situation);
+
+            var analysisDetails = h('details', 'decision-details decision-analysis-details');
+            analysisDetails.open = decision.status === 'exploring' && !decision.final_choice;
+            analysisDetails.appendChild(h('summary', '', '伴侣看到的取舍、未知与验证方向'));
+            analysisDetails.appendChild(buildAnalysis(decision));
+            card.appendChild(analysisDetails);
+
+            var choiceDetails = h('details', 'decision-details decision-choice-details');
+            choiceDetails.appendChild(h('summary', '', decision.final_choice
+                ? '我的选择：' + decision.final_choice
+                : '想清楚后，记录我的选择与理由'));
+            var choiceForm = h('form', 'decision-inline-form');
+            var choiceGrid = h('div', 'companion-form-grid');
+            var choiceInput = textInput('final_choice', decision.final_choice, '可以写选项名，也可以写你真正想做的组合');
+            var reviewInput = textInput('review_at', decision.review_at);
+            choiceGrid.appendChild(fieldLabel('最终选择（由你填写）', choiceInput));
+            choiceGrid.appendChild(fieldLabel('回看日期', reviewInput));
+            choiceGrid.appendChild(fieldLabel('为什么这么选', textInput('choice_reason', decision.choice_reason, '那一刻真正说服你的理由…', true)));
+            choiceGrid.appendChild(fieldLabel('你期待会发生什么', textInput('expected_outcome', decision.expected_outcome, '之后对照现实时，这里会很重要…', true)));
+            choiceGrid.appendChild(fieldLabel('仍然担心什么', textInput('risks', decision.risks, '把担心留下来，回看时才知道准不准…', true)));
+            choiceForm.appendChild(choiceGrid);
+            var choiceActions = h('div', 'companion-form-actions');
+            var choiceSubmit = h('button', 'btn btn-sm btn-primary', '保存我的选择');
+            choiceSubmit.type = 'submit';
+            choiceActions.appendChild(choiceSubmit);
+            choiceForm.appendChild(choiceActions);
+            choiceForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                choiceSubmit.disabled = true;
+                try {
+                    var payload = {
+                        final_choice: choiceInput.value,
+                        review_at: reviewInput.value,
+                        choice_reason: choiceForm.elements.choice_reason.value,
+                        expected_outcome: choiceForm.elements.expected_outcome.value,
+                        risks: choiceForm.elements.risks.value
+                    };
+                    var data = await global.Companion.request(
+                        decisionsUrl + '/' + decision.id, global.Companion.jsonOptions('PATCH', payload));
+                    card.replaceWith(buildDecisionCard(data.decision));
+                    globalStatus.textContent = decision.final_choice
+                        ? '你的选择记录已更新。'
+                        : (payload.final_choice ? '已记下你的选择。等现实给出回应后，我们再一起回看。' : '选择记录已保存。');
+                } catch (error) {
+                    globalStatus.textContent = error.message;
+                    choiceSubmit.disabled = false;
+                }
+            });
+            choiceDetails.appendChild(choiceForm);
+            card.appendChild(choiceDetails);
+
+            if (decision.outcome) {
+                var outcomeBox = h('div', 'decision-outcome-box');
+                outcomeBox.appendChild(h('span', 'decision-eyebrow', '后来实际发生的事'));
+                outcomeBox.appendChild(h('p', 'decision-outcome-text', decision.outcome));
+                card.appendChild(outcomeBox);
+            }
+            if (decision.outcome_html) {
+                var reflection = h('div', 'decision-reflection');
+                reflection.appendChild(h('h4', '', '一起回看'));
+                var reflectionContent = h('div', 'decision-reflection-content');
+                reflectionContent.innerHTML = decision.outcome_html;
+                reflection.appendChild(reflectionContent);
+                card.appendChild(reflection);
+            }
+            if (decision.outcome_insight) {
+                var insight = h('div', 'decision-highlight is-insight');
+                insight.appendChild(h('strong', '', '这会如何修正我对你的理解'));
+                insight.appendChild(h('p', '', decision.outcome_insight));
+                card.appendChild(insight);
+            }
+            if (decision.review_error) {
+                card.appendChild(h('p', 'decision-error-note', 'AI 回看暂时未完成：' + decision.review_error));
+            }
+
+            var reviewDetails = h('details', 'decision-details decision-review-details');
+            reviewDetails.open = Boolean(decision.due || decision.review_error);
+            reviewDetails.appendChild(h('summary', '', decision.due
+                ? '回来看看：现实后来怎样了？'
+                : decision.outcome ? '补充结果或重新回看' : '事情后来怎么样了？'));
+            var reviewForm = h('form', 'decision-inline-form');
+            var outcomeInput = textInput('outcome', decision.outcome, '不用评价对错，只写后来真实发生了什么、你有什么新发现…', true);
+            outcomeInput.rows = 4;
+            outcomeInput.required = true;
+            reviewForm.appendChild(fieldLabel('实际结果', outcomeInput));
+            var reviewActions = h('div', 'companion-form-actions');
+            var reviewSubmit = h('button', 'btn btn-sm btn-primary', decision.review_error ? '重试 AI 回看'
+                : decision.outcome && decision.outcome_html ? '重新整理这次回看' : '保存结果并一起回看');
+            reviewSubmit.type = 'submit';
+            reviewActions.appendChild(reviewSubmit);
+            reviewActions.appendChild(h('span', 'companion-status', '你写的结果会先保存，不会因为 AI 失败而丢失。'));
+            reviewForm.appendChild(reviewActions);
+            reviewForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                reviewSubmit.disabled = true;
+                globalStatus.textContent = '先保存你写下的结果，再对照当时的期待与担忧慢慢回看…';
+                try {
+                    var data = await global.Companion.request(
+                        decisionsUrl + '/' + decision.id + '/review',
+                        global.Companion.jsonOptions('POST', { outcome: outcomeInput.value }, 0));
+                    card.replaceWith(buildDecisionCard(data.decision));
+                    globalStatus.textContent = '回看完成了。它也会进入之后的对话和画像，帮我更准确地理解你。';
+                    profileController.refresh();
+                } catch (error) {
+                    globalStatus.textContent = error.message;
+                    if (error.data && error.data.decision) {
+                        card.replaceWith(buildDecisionCard(error.data.decision));
+                    } else {
+                        reviewSubmit.disabled = false;
+                    }
+                }
+            });
+            reviewDetails.appendChild(reviewForm);
+            card.appendChild(reviewDetails);
+
+            if (decision.sources && decision.sources.length) {
+                var sources = h('details', 'decision-sources');
+                sources.appendChild(h('summary', '', '这张卡引用的记录（' + decision.sources.length + '）'));
+                var links = h('div', 'companion-source-links');
+                decision.sources.forEach(function (source) {
+                    var link = h('a', '', source.title || '未命名记录');
+                    link.href = source.url;
+                    links.appendChild(link);
+                });
+                sources.appendChild(links);
+                card.appendChild(sources);
+            }
+            return card;
+        }
+
+        async function loadDecisions(force) {
+            if (decisionsLoaded && !force) return;
+            decisionsLoaded = true;
+            try {
+                var data = await global.Companion.request(decisionsUrl);
+                listEl.textContent = '';
+                if (dueBadge) {
+                    dueBadge.textContent = String(data.due_count || 0);
+                    dueBadge.hidden = !data.due_count;
+                }
+                if (!data.decisions.length) {
+                    var empty = h('div', 'companion-decision-empty');
+                    empty.appendChild(h('h3', '', '还没有决策卡'));
+                    empty.appendChild(h('p', '', '当你面对一个不想草率回答的选择，可以在这里慢慢拆开，也可以先在“对话”里切换“陪我理解决策”聊几句。'));
+                    var button = h('button', 'btn btn-primary', '创建第一张决策卡');
+                    button.type = 'button';
+                    button.addEventListener('click', function () { openCreate({}); });
+                    empty.appendChild(button);
+                    listEl.appendChild(empty);
+                    return;
+                }
+                data.decisions.forEach(function (decision) {
+                    listEl.appendChild(buildDecisionCard(decision));
+                });
+            } catch (error) {
+                decisionsLoaded = false;
+                listEl.textContent = '';
+                listEl.appendChild(h('p', 'companion-empty', error.message));
+            }
+        }
+
+        var initialTab = global.location.hash === '#decisions' ? 'decisions'
+            : global.location.hash === '#profile' && !studio.dataset.selectedPostId ? 'profile' : 'chat';
+        activateTab(initialTab, false);
+        loadDecisions(false);
+    });
+})(window);

@@ -8,6 +8,7 @@
 
 {% block head %}
 <link rel="stylesheet" href="{{ static_file('css/home.css') }}">
+<link rel="stylesheet" href="{{ static_file('css/companion.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -109,6 +110,48 @@
                 </div>
             </div>
             {% endif %}
+            {% if session.get('user_id') %}
+            <div class="sidebar-widget companion-home-widget">
+                <div class="companion-home-header">
+                    <div>
+                        <h3 class="widget-title">伴侣</h3>
+                        <p>我在听，也在慢慢懂你</p>
+                    </div>
+                    <a href="{{ url_for('companion.companion_page') }}" class="companion-full-link" title="进入全屏深聊">深聊 ↗</a>
+                </div>
+                <div class="companion-home-chat" data-companion-chat
+                     data-kind="general" data-compact="1" data-autoload="1"
+                     data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+                     data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
+                     data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
+                    <div class="companion-home-chips">
+                        <button type="button" data-chat-prompt="最近有点乱，想让你听我说说。" data-mode="understand">听我说</button>
+                        <button type="button" data-chat-prompt="帮我理一理现在最纠结的事。" data-mode="clarify">帮我理清</button>
+                        <button type="button" data-chat-prompt="我面临一个选择，先陪我把真正在乎的看清楚。" data-mode="decision">陪我决策</button>
+                    </div>
+                    <div class="companion-messages companion-home-messages" data-chat-messages aria-live="polite">
+                        <p class="companion-empty">正在读取对话…</p>
+                    </div>
+                    <form class="companion-home-form" data-chat-form>
+                        <div class="companion-home-input-row">
+                            <textarea rows="2" maxlength="4000" data-chat-input aria-label="和伴侣说点什么" placeholder="最近在想什么？直接跟我说…"></textarea>
+                            <button type="submit" class="companion-home-send" data-chat-send aria-label="发送">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+                            </button>
+                        </div>
+                        <div class="companion-home-meta">
+                            <select data-chat-mode aria-label="交流方式">
+                                <option value="understand">理解我</option>
+                                <option value="clarify">帮我理清</option>
+                                <option value="perspective">换个角度</option>
+                                <option value="decision">陪我决策</option>
+                            </select>
+                            <span class="companion-status" data-chat-status role="status"></span>
+                        </div>
+                    </form>
+                </div>
+            </div>
+            {% endif %}
             {% if popular_tags %}
             <div class="sidebar-widget">
                 <h3 class="widget-title">热门标签</h3>
@@ -143,4 +186,6 @@
 
 {% block scripts %}
 <script src="{{ static_file('js/review.js') }}"></script>
+<script src="{{ static_file('js/companion.js') }}"></script>
+<script src="{{ static_file('js/companion-chat.js') }}"></script>
 {% endblock %}

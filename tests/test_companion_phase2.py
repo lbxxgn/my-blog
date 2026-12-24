@@ -248,11 +248,15 @@ def test_monthly_review_persistent_queue_route_and_safe_rendering(
     status = client.get(f'/api/companion/reviews/{period}')
     assert status.status_code == 200
     assert status.get_json()['review']['status'] == 'done'
-    page = client.get('/companion').get_data(as_text=True)
+    page = client.get('/admin/companion').get_data(as_text=True)
     assert '<h2>本月反复出现的主题</h2>' in page
-    assert '和自己聊聊' in page
-    assert '变化时间线' in page
+    assert '具体线索与纠正' in page
+    assert '理解变化记录' in page
     assert '<script>alert("xss")</script>' not in page
+
+    studio = client.get('/companion').get_data(as_text=True)
+    assert 'companion-studio' in studio
+    assert 'companion-settings-form' not in studio
 
     regenerated = client.post(f'/api/companion/reviews/{period}/generate', json={})
     assert regenerated.status_code == 202

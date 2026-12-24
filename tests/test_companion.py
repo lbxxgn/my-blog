@@ -217,7 +217,9 @@ def test_companion_page_and_conversation_api(client, test_user, monkeypatch):
     page = client.get(f'/companion?post_id={post_id}')
     assert page.status_code == 200
     html = page.get_data(as_text=True)
-    assert '和一篇记录聊聊' in html
+    assert 'companion-studio' in html
+    assert f'data-selected-post-id="{post_id}"' in html
+    assert '和一篇记录聊聊' not in html
     assert '知识库不可见' not in html
 
     response = client.post('/api/companion/conversation', json={
@@ -273,7 +275,11 @@ def test_bootstrap_and_persistent_worker_end_to_end(client, app_with_aliases, te
     memories = list_companion_memories(user_id)
     assert len(memories) == 1
     assert memories[0]['evidence'][0]['post_id'] == post_id
-    assert len(provider.calls) == 1
+    assert len(provider.calls) == 2
+    from backend.models import get_companion_profile
+    profile = get_companion_profile(user_id)
+    assert profile['status'] == 'ready'
+    assert profile['content']
 
 
 def test_companion_requires_login_and_disabled_scope(client, test_user):

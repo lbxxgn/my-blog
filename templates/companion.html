@@ -1,283 +1,184 @@
 {% extends "base.html" %}
+{% from "_companion_profile.html" import companion_profile_panel %}
 
-{% block title %}伴侣 - {{ site_name }}{% endblock %}
-{% block page_type %}companion{% endblock %}
+{% block title %}和伴侣聊聊 - {{ site_name }}{% endblock %}
+{% block page_type %}companion_full{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="{{ static_file('css/companion.css') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container companion-page" id="companion-page"
-     data-page-url="{{ url_for('companion.companion_page') }}"
-     data-settings-url="{{ url_for('companion.api_companion_settings') }}"
-     data-bootstrap-url="{{ url_for('companion.api_companion_bootstrap') }}"
-     data-conversation-url="{{ url_for('companion.api_companion_conversation') }}"
-     data-general-conversation-url="{{ url_for('companion.api_companion_general_chat') }}"
-     data-review-url="{{ url_for('companion.api_companion_review_status', period=current_period) }}"
-     data-review-generate-url="{{ url_for('companion.api_companion_review_generate', period=current_period) }}"
-     data-current-period="{{ current_period }}"
-     data-memory-url="{{ url_for('companion.api_companion_memories') }}"
-     data-selected-post-id="{{ selected_post.id if selected_post else '' }}">
-    <header class="companion-header">
-        <div>
-            <h2>伴侣</h2>
-            <p>从你的日常记录里，慢慢理解你在意什么、如何思考，以及正在发生的变化。</p>
-        </div>
-        <a class="btn btn-sm" href="{{ url_for('review.review_page') }}">查看回顾</a>
-    </header>
-
-    <details class="companion-settings" {% if not settings.enabled %}open{% endif %}>
-        <summary>阅读范围与隐私设置</summary>
-        <form id="companion-settings-form">
-            <label class="companion-setting-row">
-                <input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}>
-                <span><strong>启用个人伴侣</strong><small>允许将范围内的记录发送给当前配置的云端对话模型。</small></span>
-            </label>
-            <label class="companion-setting-row">
-                <input type="checkbox" name="include_private" {% if settings.include_private %}checked{% endif %}>
-                <span><strong>包含登录可见、私密和密码保护记录</strong><small>默认只读取公开记录；开启后才会读取这些内容。</small></span>
-            </label>
-            <label class="companion-setting-row">
-                <input type="checkbox" name="include_unpublished" {% if settings.include_unpublished %}checked{% endif %}>
-                <span><strong>包含未发布记录</strong><small>默认只读取已发布内容。</small></span>
-            </label>
-            <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。</p>
-            <div class="companion-form-actions">
-                <button type="submit" class="btn btn-sm btn-primary">保存设置</button>
-                <span id="companion-settings-status" class="companion-status" role="status"></span>
-            </div>
-        </form>
-    </details>
-
-    {% if not ai_configured %}
-    <div class="companion-notice">
-        伴侣需要对话模型才能工作。请先到 <a href="{{ url_for('ai.ai_settings') }}">AI 设置</a> 完成配置。
-    </div>
-    {% endif %}
-
-    {% if settings.enabled %}
-    <section class="companion-panel companion-general-panel">
-        <div class="companion-section-header">
+<div class="companion-studio" id="companion-studio"
+     data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+     data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
+     data-decisions-url="{{ url_for('companion.api_companion_decisions') }}"
+     data-settings-page-url="{{ url_for('companion.companion_admin_page') }}"
+     data-selected-post-id="{{ selected_post.id if selected_post else '' }}"
+     data-selected-post-title="{{ selected_post.title if selected_post else '' }}">
+    <div class="companion-studio-bar">
+        <div class="companion-studio-brand">
+            <a class="companion-back-link" href="{{ url_for('blog.index') }}" aria-label="回到首页" title="回到首页">←</a>
             <div>
-                <h3>和自己聊聊</h3>
-                <p>不必从某一篇文章开始。伴侣会保留这段连续对话，并自动寻找与你这次想法相关的历史记录。</p>
+                <strong>知心伴侣</strong>
+                <span>只读你的日常文章和笔记</span>
             </div>
         </div>
-        <div class="companion-messages companion-general-messages" id="companion-general-messages" aria-live="polite">
-            <p class="companion-empty">正在读取对话…</p>
-        </div>
-        <form id="companion-general-chat-form" class="companion-chat-form">
-            <label class="companion-field">
-                <span>这次你希望它</span>
-                <select id="companion-general-mode">
-                    <option value="understand">先理解我，不急着建议</option>
-                    <option value="clarify">帮我理清事实、感受和问题</option>
-                    <option value="perspective">提供一个不同的角度</option>
-                </select>
-            </label>
-            <label class="companion-field">
-                <span>最近在想什么</span>
-                <textarea id="companion-general-message" rows="4" maxlength="4000" placeholder="一个反复出现的念头、一个难做的选择，或一件还没想清楚的事…"></textarea>
-            </label>
-            <div class="companion-form-actions">
-                <button type="submit" class="btn btn-primary btn-sm" id="companion-general-send">发送</button>
-                <span class="companion-status" id="companion-general-chat-status" role="status"></span>
-            </div>
-        </form>
-    </section>
 
-    <div class="companion-layout">
-        <section class="companion-panel companion-chat-panel">
-            <div class="companion-section-header">
-                <div>
-                    <h3>和一篇记录聊聊</h3>
-                    <p>对话只围绕你选择的记录展开，内容不会自动公开。</p>
-                </div>
-            </div>
+        <nav class="companion-studio-tabs" role="tablist" aria-label="伴侣空间">
+            <button type="button" role="tab" id="companion-tab-chat" aria-controls="companion-panel-chat"
+                    aria-selected="true" data-studio-tab="chat">对话</button>
+            <button type="button" role="tab" id="companion-tab-decisions" aria-controls="companion-panel-decisions"
+                    aria-selected="false" tabindex="-1" data-studio-tab="decisions">
+                决策陪伴 <span class="companion-due-badge" data-due-badge hidden>0</span>
+            </button>
+            <button type="button" role="tab" id="companion-tab-profile" aria-controls="companion-panel-profile"
+                    aria-selected="false" tabindex="-1" data-studio-tab="profile">自我画像</button>
+        </nav>
 
-            {% if posts %}
-            <label class="companion-field">
-                <span>选择记录</span>
-                <select id="companion-post-select">
-                    <option value="">请选择一篇日常记录</option>
-                    {% for post in posts %}
-                    <option value="{{ post.id }}" {% if selected_post and selected_post.id == post.id %}selected{% endif %}>
-                        {{ post.title }}{% if post.type == 'note' %}（笔记）{% endif %}
-                    </option>
-                    {% endfor %}
-                </select>
-            </label>
+        <a class="companion-settings-link" href="{{ url_for('companion.companion_admin_page') }}">伴侣设置</a>
+    </div>
 
+    <div class="companion-studio-main">
+        <section class="companion-studio-panel companion-chat-panel" id="companion-panel-chat"
+                 role="tabpanel" aria-labelledby="companion-tab-chat" data-studio-panel="chat">
             {% if selected_post %}
-            <article class="companion-source">
-                <a href="{{ selected_post.url }}">{{ selected_post.title }}</a>
-                <p>{{ selected_post.excerpt }}</p>
-            </article>
-            <div class="companion-messages" id="companion-messages" aria-live="polite">
-                <p class="companion-empty">正在读取对话…</p>
-            </div>
-            <div class="companion-opening">
-                <button type="button" class="btn btn-sm" id="companion-start">让伴侣先读这篇</button>
-                <span class="companion-status" id="companion-chat-status" role="status"></span>
-            </div>
-            <form id="companion-chat-form" class="companion-chat-form">
-                <label class="companion-field">
-                    <span>这次你希望它</span>
-                    <select id="companion-mode">
-                        <option value="understand">先理解我，不急着建议</option>
-                        <option value="clarify">帮我理清事实、感受和问题</option>
-                        <option value="perspective">提供一个不同的角度</option>
-                    </select>
-                </label>
-                <label class="companion-field">
-                    <span>你的想法</span>
-                    <textarea id="companion-message" rows="4" maxlength="4000" placeholder="可以接着这篇记录说，也可以告诉它哪里理解得不对…"></textarea>
-                </label>
-                <button type="submit" class="btn btn-primary btn-sm" id="companion-send">发送</button>
-            </form>
-            {% else %}
-            <p class="companion-empty">从上方选择一篇记录开始。伴侣会结合已经形成的理解回应你。</p>
-            {% endif %}
-            {% else %}
-            <p class="companion-empty">当前阅读范围内还没有可交流的日常记录。你可以调整上方设置，或先写一篇记录。</p>
-            {% endif %}
-        </section>
-
-        <section class="companion-panel companion-profile-panel">
-            <div class="companion-section-header">
-                <div>
-                    <h3>自我画像</h3>
-                    <p>所有理解都是可纠正的候选，不是对你固定不变的定义。</p>
-                </div>
-                <button type="button" class="btn btn-sm" id="companion-bootstrap">分析最近 10 篇</button>
-            </div>
-            <p class="companion-status" id="companion-bootstrap-status" role="status"></p>
-
-            {% set kind_labels = {'experience': '经历', 'preference': '偏好与价值观', 'theme': '近期主题', 'pattern': '可能模式', 'change': '正在变化'} %}
-            {% set status_labels = {'candidate': '待确认', 'confirmed': '已确认', 'outdated': '过去的理解'} %}
-            <div class="companion-memory-list" id="companion-memory-list">
-                {% for memory in memories %}
-                <article class="companion-memory is-{{ memory.status }}" data-memory-id="{{ memory.id }}">
-                    <div class="companion-memory-meta">
-                        <span>{{ kind_labels.get(memory.kind, memory.kind) }}</span>
-                        <span class="companion-memory-status">{{ status_labels.get(memory.status, memory.status) }}</span>
-                    </div>
-                    <p class="companion-memory-content">{{ memory.content }}</p>
-                    {% if memory.evidence %}
-                    <details class="companion-evidence">
-                        <summary>查看 {{ memory.evidence|length }} 条原文依据</summary>
-                        {% for evidence in memory.evidence %}
-                        <blockquote>
-                            “{{ evidence.quote }}”
-                            <a href="{{ evidence.url }}">{{ evidence.post_title or '来源记录' }}</a>
-                        </blockquote>
-                        {% endfor %}
-                    </details>
-                    {% endif %}
-                    <div class="companion-memory-actions">
-                        <button type="button" data-memory-status="confirmed">说得准</button>
-                        <button type="button" data-memory-status="rejected">不太准</button>
-                        <button type="button" data-memory-status="outdated">已经变了</button>
-                        <button type="button" class="companion-memory-delete" data-memory-delete>删除</button>
-                    </div>
-                </article>
-                {% else %}
-                <div class="companion-empty" id="companion-memory-empty">
-                    <p>还没有形成记忆。</p>
-                    <p>点击“分析最近 10 篇”，伴侣会在后台阅读当前范围内的记录。新保存的合格记录也会自动分析。</p>
-                </div>
-                {% endfor %}
-            </div>
-        </section>
-    </div>
-
-    <div class="companion-layout companion-secondary-layout">
-        <section class="companion-panel">
-            <div class="companion-section-header">
-                <div>
-                    <h3>每月理解</h3>
-                    <p>从当月的记录和已经纠正过的理解里，看看哪些主题在重复、哪些想法正在变化。</p>
-                </div>
-                <button type="button" class="btn btn-sm btn-primary" id="companion-review-generate">生成 {{ current_period }} 回顾</button>
-            </div>
-            <p class="companion-status" id="companion-review-status" role="status"></p>
-            {% set current_review = reviews|selectattr('period', 'equalto', current_period)|first %}
-            {% if current_review %}
-            <article class="companion-review" id="companion-current-review" data-review-status="{{ current_review.status }}">
-                {% if current_review.status == 'done' %}
-                <div class="companion-review-content">{{ current_review.content_html|safe }}</div>
-                {% if current_review.sources %}
-                <details class="companion-review-sources">
-                    <summary>本月参考了 {{ current_review.sources|length }} 篇记录</summary>
-                    <div class="companion-source-links">
-                        {% for source in current_review.sources %}
-                        <a href="{{ source.url }}">{{ source.title or '未命名记录' }}</a>
-                        {% endfor %}
-                    </div>
-                </details>
-                {% endif %}
-                {% elif current_review.status == 'failed' %}
-                <p class="companion-empty">生成失败：{{ current_review.error or '请稍后重试' }}</p>
-                {% else %}
-                <p class="companion-empty">本月回顾正在生成，完成后会自动刷新。</p>
-                {% endif %}
-            </article>
-            {% endif %}
-
-            {% set past_reviews = reviews|rejectattr('period', 'equalto', current_period)|list %}
-            {% if past_reviews %}
-            <div class="companion-review-history">
-                <h4>过去的月份</h4>
-                {% for review in past_reviews %}
-                <details class="companion-review-history-item">
-                    <summary>{{ review.period }} · {{ {'done': '已生成', 'failed': '生成失败', 'pending': '生成中'}.get(review.status, review.status) }}</summary>
-                    {% if review.status == 'done' %}
-                    <div class="companion-review-content">{{ review.content_html|safe }}</div>
-                    {% elif review.error %}
-                    <p class="companion-empty">{{ review.error }}</p>
-                    {% endif %}
-                </details>
-                {% endfor %}
+            <div class="companion-context-bar">
+                <span>正在围绕这条记录聊：</span>
+                <a href="{{ selected_post.url }}">《{{ selected_post.title or '未命名记录' }}》</a>
+                <a class="companion-context-reset" href="{{ url_for('companion.companion_page') }}">回到日常对话</a>
             </div>
             {% endif %}
-        </section>
 
-        <section class="companion-panel">
-            <div class="companion-section-header">
-                <div>
-                    <h3>变化时间线</h3>
-                    <p>这里记录你如何确认、纠正和更新伴侣对你的理解，而不是给你贴上固定标签。</p>
-                </div>
-            </div>
-            {% set event_labels = {'created': '形成新的理解', 'confirmed': '你确认了这个理解', 'rejected': '你否定了这个理解', 'outdated': '你标记它已经变化', 'reactivated': '这个理解重新出现', 'edited': '你修改了这个理解'} %}
-            <ol class="companion-timeline">
-                {% for event in memory_events %}
-                <li class="companion-timeline-item is-{{ event.event_type }}">
-                    <span class="companion-timeline-dot" aria-hidden="true"></span>
+            <div class="companion-chat-surface" data-companion-chat
+                 data-kind="{{ 'post' if selected_post else 'general' }}"
+                 data-post-id="{{ selected_post.id if selected_post else '' }}"
+                 data-compact="0" data-autoload="1"
+                 data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+                 data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
+                 data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
+                <div class="companion-conversation-intro">
                     <div>
-                        <div class="companion-timeline-meta">
-                            <strong>{{ event_labels.get(event.event_type, event.event_type) }}</strong>
-                            <time>{{ event.created_at|localtime }}</time>
-                        </div>
-                        <p>{{ event.content }}</p>
+                        <h1>{{ '关于这条记录，慢慢聊' if selected_post else '我在。今天想从哪里说起？' }}</h1>
+                        <p>不用组织好语言，也不用急着得出结论。我会结合你的记录、你纠正过我的地方和我们聊过的内容来听。</p>
                     </div>
-                </li>
-                {% else %}
-                <li class="companion-empty">形成或纠正第一条理解后，这里会留下变化轨迹。</li>
-                {% endfor %}
-            </ol>
+                </div>
+
+                {% if not selected_post %}
+                <div class="companion-prompt-chips" aria-label="可以这样开始">
+                    <button type="button" data-chat-prompt="最近有件事一直在我脑子里转，我想先随便说说。" data-mode="understand">最近有点乱</button>
+                    <button type="button" data-chat-prompt="我觉得自己最近好像有些变化，想和你一起看看。" data-mode="clarify">看看我的变化</button>
+                    <button type="button" data-chat-prompt="我现在面临一个选择，想让你陪我理清楚，但先别替我决定。" data-mode="decision">陪我做个决定</button>
+                </div>
+                {% endif %}
+
+                <div class="companion-messages companion-studio-messages" data-chat-messages aria-live="polite">
+                    <p class="companion-empty">正在想起我们聊过的…</p>
+                </div>
+
+                {% if selected_post %}
+                <div class="companion-opening">
+                    <button type="button" class="btn btn-sm" data-chat-start>让伴侣先读读这条</button>
+                </div>
+                {% endif %}
+
+                <form class="companion-chat-form" data-chat-form>
+                    <label class="companion-compose-box">
+                        <span class="sr-only">写下你想说的</span>
+                        <textarea rows="3" maxlength="4000" data-chat-input
+                                  placeholder="{{ '读完这条，你最想说什么？' if selected_post else '此刻在你心里的是什么？' }}"></textarea>
+                    </label>
+                    <div class="companion-compose-bar">
+                        <label class="companion-mode-label">
+                            <span class="sr-only">交流方式</span>
+                            <select data-chat-mode>
+                                <option value="understand">先理解我，不急着建议</option>
+                                <option value="clarify">帮我理清</option>
+                                <option value="perspective">给我一个不同角度</option>
+                                <option value="decision">陪我理解决策</option>
+                            </select>
+                        </label>
+                        <span class="companion-status" data-chat-status role="status" aria-live="polite"></span>
+                        <button type="button" class="btn btn-sm companion-make-decision" data-make-decision hidden>整理成决策卡</button>
+                        <button type="submit" class="btn btn-primary" data-chat-send>发送</button>
+                    </div>
+                    <p class="companion-chat-footnote">对话只有你能看到。伴侣是 AI，会在重要判断上保留不确定性，最终决定始终由你来做。</p>
+                </form>
+            </div>
+        </section>
+
+        <section class="companion-studio-panel companion-decisions-panel" id="companion-panel-decisions"
+                 role="tabpanel" aria-labelledby="companion-tab-decisions" data-studio-panel="decisions" hidden>
+            <div class="companion-section-heading">
+                <div>
+                    <h2>决策陪伴</h2>
+                    <p>先借你的眼睛看清自己真正在乎什么，再由你作出选择；过一段时间，我们一起看看现实给出的答案。</p>
+                </div>
+                <button type="button" class="btn btn-primary" id="companion-new-decision">新建决策卡</button>
+            </div>
+            <p class="companion-status" id="companion-decision-global-status" role="status" aria-live="polite"></p>
+
+            <form class="companion-decision-create" id="companion-decision-create" hidden>
+                <div class="companion-create-header">
+                    <h3>把这件事放到桌面上看看</h3>
+                    <button type="button" class="btn btn-sm" id="companion-cancel-decision">收起</button>
+                </div>
+                <div class="companion-form-grid">
+                    <label class="companion-field companion-field-wide">
+                        <span>给这件事起个简短的名字</span>
+                        <input type="text" name="title" maxlength="120" placeholder="例如：要不要换一份更稳定的工作">
+                    </label>
+                    <label class="companion-field companion-field-wide">
+                        <span>你现在面对的情境 *</span>
+                        <textarea name="situation" rows="4" maxlength="8000" required placeholder="发生了什么？为什么现在必须或想要面对它？"></textarea>
+                    </label>
+                    <label class="companion-field companion-field-wide">
+                        <span>你在考虑的选项（每行一个，2～6 个）*</span>
+                        <textarea name="options" rows="4" maxlength="900" required placeholder="留在现在的岗位&#10;内部转岗&#10;离职休息一段时间"></textarea>
+                    </label>
+                    <label class="companion-field">
+                        <span>你目前期待什么</span>
+                        <textarea name="expected_outcome" rows="3" maxlength="4000" placeholder="希望变化后，生活或内心多一点什么？"></textarea>
+                    </label>
+                    <label class="companion-field">
+                        <span>你最担心什么</span>
+                        <textarea name="risks" rows="3" maxlength="4000" placeholder="把担心直接写下来，之后也好一起看看哪些真的发生。"></textarea>
+                    </label>
+                    <label class="companion-field">
+                        <span>适合回看的日期</span>
+                        <input type="date" name="review_at">
+                    </label>
+                </div>
+                <div class="companion-form-actions">
+                    <button type="submit" class="btn btn-primary" id="companion-submit-decision">结合我的记录一起分析</button>
+                    <span class="companion-status">我不会替你选答案，会把取舍、未知和最小验证方向摆给你看。</span>
+                </div>
+            </form>
+
+            <div class="companion-decision-list" id="companion-decision-list">
+                <p class="companion-empty">正在读取你的决策卡片…</p>
+            </div>
+        </section>
+
+        <section class="companion-studio-panel companion-profile-panel" id="companion-panel-profile"
+                 role="tabpanel" aria-labelledby="companion-tab-profile" data-studio-panel="profile" hidden>
+            <div class="companion-profile-sheet">
+                <div class="companion-section-heading">
+                    <div>
+                        <h2>你在我眼里的样子</h2>
+                        <p>这不是人格测评，也不是一条条标签。是我把你的日常、你在意的东西、内心拉扯和真实选择放在一起后，对你现阶段的理解。</p>
+                    </div>
+                    <a class="btn btn-sm" href="{{ url_for('companion.companion_admin_page') }}">依据与纠正</a>
+                </div>
+                {{ companion_profile_panel(profile) }}
+            </div>
         </section>
     </div>
-    {% else %}
-    <section class="companion-panel companion-welcome">
-        <h3>先由你决定它能读什么</h3>
-        <p>开启后，可以从最近记录开始建立理解。每条理解都保留原文证据，你可以标记“说得准”“不太准”或“已经变了”。</p>
-    </section>
-    {% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ static_file('js/companion.js') }}"></script>
+<script src="{{ static_file('js/companion-chat.js') }}"></script>
+<script src="{{ static_file('js/companion-page.js') }}"></script>
 {% endblock %}

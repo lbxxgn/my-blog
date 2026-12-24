@@ -100,7 +100,7 @@ my-blog/
 │   │   ├── comments.py         # 评论与图片优化记录
 │   │   ├── users.py            # 用户/Passkey/AI 配置/API Key
 │   │   ├── cards.py            # 卡片与标注
-│   │   ├── companion.py        # 伴侣设置、记忆、单篇与连续对话、月度回顾
+│   │   ├── companion.py        # 伴侣设置、线索、完整画像、对话、决策卡与月度回顾
 │   │   ├── embeddings.py       # 向量存取与相似度检索（带进程内缓存）
 │   │   ├── revisions.py        # 文章/文档修订历史与回收站辅助
 │   │   ├── ai_catalog.py       # AI 提供商与模型目录（站点级）
@@ -116,7 +116,7 @@ my-blog/
 │   │   ├── admin/              # 管理后台路由 + 移动端上传蓝图
 │   │   ├── api.py              # RESTful API
 │   │   ├── ai/                 # AI 功能路由（config / generation / organize / mentor）
-│   │   ├── companion.py        # 个人成长伴侣页面与私密 API
+│   │   ├── companion.py        # 伴侣全屏页、后台配置页与私密 API
 │   │   ├── knowledge_base.py   # 旧版插件 API（页面已重定向到 knowledge）
 │   │   ├── knowledge.py        # 新版知识空间
 │   │   ├── drafts.py           # 草稿同步路由
@@ -128,12 +128,14 @@ my-blog/
 │   │   ├── task_queue.py       # SQLite 持久化后台任务队列
 │   │   ├── companion.py        # 伴侣记忆提取、范围控制、相关检索与对话编排
 │   │   ├── companion_review.py # 伴侣月度自我理解回顾
+│   │   ├── companion_profile.py # 完整自我画像上下文归纳与后台生成
+│   │   ├── companion_decision.py # 决策卡分析、本人选择与结果回看
 │   │   └── weekly_review.py    # 每周回顾生成
 │   │
 │   ├── ai_services/            # AI 服务层
 │   │   ├── tag_generator.py    # 标签生成服务
 │   │   ├── card_merger.py      # AI 卡片合并
-│   │   ├── companion.py        # 伴侣提示词、记忆候选解析与回应生成
+│   │   ├── companion.py        # 伴侣对话、完整画像、决策分析与结果回看提示词
 │   │   ├── base.py             # 提供商抽象基类
 │   │   ├── openai_compatible.py # OpenAI 兼容 API 共享实现
 │   │   ├── dashscope_provider.py
@@ -158,7 +160,7 @@ my-blog/
 │   │   ├── companion_task.py           # 伴侣记忆提取任务
 │   │   └── embedding_task.py           # Embedding 任务（生产走持久化队列）
 │   │
-│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 019）
+│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 020）
 │       ├── __init__.py         # 迁移运行器（schema_migrations 版本表）
 │       ├── __main__.py         # python -m backend.migrations [status]
 │       └── migrate_*.py        # 各版本迁移
@@ -547,17 +549,19 @@ CREATE TABLE ai_tag_history (
 );
 ```
 
-#### 个人成长伴侣表（018～019）
+#### 个人伴侣表（018～020）
 
 - `companion_settings`：是否启用，以及是否包含私密 / 密码保护、未发布内容。
-- `companion_memories`：记忆类型、内容和 `candidate / confirmed / rejected / outdated` 状态。
-- `companion_memory_evidence`：记忆对应的日常记录 ID 与逐字原文引用。
+- `companion_memories`：线索类型、内容和 `candidate / confirmed / rejected / outdated` 状态。
+- `companion_memory_evidence`：线索对应的日常记录 ID 与逐字原文引用。
 - `companion_post_analysis`：文章分析指纹，避免相同内容重复调用 AI。
 - `companion_conversations` / `companion_messages`：单篇对话和 `post_id IS NULL` 的唯一连续自由对话；助手消息以来源 JSON 保存参考记录。
 - `companion_memory_events`：形成、确认、否定、过期、修改和重新出现等自我理解变化事件。
 - `companion_reviews`：按月保存回顾状态、安全渲染前的 Markdown、来源记录和用量；不写入知识库。
+- `companion_profile`：每个用户一份完整连贯画像、来源快照、状态、输入签名和 `is_stale` 标记。
+- `companion_decisions`：决策情境、选项、结构化分析、本人最终选择与理由、预期、风险、回看日、实际结果、AI 回看与理解修正说明。
 
-伴侣查询始终限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，不读取知识库、卡片或批注。只有候选和已确认记忆进入对话上下文，并会再次按当前阅读范围过滤。自由对话优先复用 Embedding 检索，逐条重新检查阅读权限；未配置或失败时使用同范围内的最近记录兜底。019 重建旧表以允许全局对话和空 `post_id` 用量记录，同时保留原有 ID、消息及 AI 历史。
+伴侣查询始终限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，不读取知识库、卡片或批注。原始线索与画像输入会再次按当前阅读范围过滤；画像一旦因范围或线索变化标为 `is_stale`，在重排完成前只作为本人可见的旧版本展示，不送入模型；每次使用前还会比对当前可见证据签名，覆盖直接修改文章权限而未触发记忆更新的情况。自由对话优先复用 Embedding 检索，逐条重新检查阅读权限；未配置或失败时使用同范围内的最近记录兜底。019 重建旧表以允许全局对话和空 `post_id` 用量记录，同时保留原有 ID、消息及 AI 历史；020 只新增画像与决策表。
 
 ---
 
@@ -618,7 +622,7 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
 | `review_bp` | 无 | 回顾与统计 | `/review`, `/api/review/today`, `/api/review/activity`, `/api/review/weekly` |
-| `companion_bp` | 无 | 个人成长伴侣 | `/companion`, `/api/companion/settings`, `/api/companion/bootstrap`, `/api/companion/memories/*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/reviews/<period>` |
+| `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/bootstrap`, `/api/companion/memories/*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/reviews/<period>` |
 | `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/*`, `/api/cards/*`（内部转发到 knowledge_base 视图） |
 | `mobile_bp` | `/mobile` | 移动端 | `/mobile/upload`, `/mobile/my-posts` |
 
@@ -654,7 +658,7 @@ app = create_app({'TESTING': True, 'DATABASE_URL': 'sqlite:///:memory:'})
 生产环境的异步任务写入 SQLite `background_tasks` 表，由每个进程内的 worker 抢占执行：
 
 - 入队：`backend/services/task_queue.py::enqueue(kind, payload, dedupe_key=...)`
-- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_extract`、`companion_monthly`
+- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_extract`、`companion_profile`、`companion_monthly`
 - 去重：`dedupe_key` + 部分唯一索引（仅 `pending`/`running` 生效）
 - 重试：失败按指数退避，超过 `max_attempts` 置为 `failed`
 - 抢占：`BEGIN IMMEDIATE` + 条件更新，多 worker 只执行一次
@@ -1041,7 +1045,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `019_companion_phase2`。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `020_companion_phase3`。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表。
 
 ```bash
 # 应用所有待执行迁移
