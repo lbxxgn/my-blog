@@ -1,6 +1,7 @@
 """深度理解引擎的数据访问：只写新证据层，不覆盖原始文章和旧记忆。"""
 
 from datetime import datetime
+import json
 import sqlite3
 
 from .db import get_db_context
@@ -40,6 +41,8 @@ __all__ = [
     'get_companion_understanding_counts',
     'update_companion_conversation_summary',
     'count_companion_messages',
+    'merge_companion_hypotheses',
+    'list_all_linked_observation_ids',
 ]
 
 OBSERVATION_KINDS = {
@@ -51,6 +54,26 @@ ASSERTION_SOURCES = {'feedback', 'chat', 'post_chat', 'confirmed_memory', 'quest
 HYPOTHESIS_STATUSES = {'candidate', 'supported', 'confirmed', 'contested', 'outdated', 'rejected'}
 HYPOTHESIS_HORIZONS = {'long_term', 'stage', 'current'}
 BASIS_KINDS = {'explicit', 'inferred'}
+HYPOTHESIS_KINDS = {'pattern', 'loop', 'chapter'}
+EVIDENCE_POLARITIES = {'support', 'counter', 'context', 'exception'}
+LOOP_FIELDS = (
+    'trigger', 'interpretation', 'impulse_action',
+    'short_term_benefit', 'long_term_cost', 'protection_intent',
+)
+
+
+def _clean_loop(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or '{}')
+        except ValueError:
+            value = {}
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: _clean(value.get(key), 240)
+        for key in LOOP_FIELDS if _clean(value.get(key), 240)
+    }
 
 
 def _clean(value, max_length=2000):
@@ -485,35 +508,44 @@ def list_noise_companion_posts(user_id, limit=50):
 
 
 def save_companion_hypothesis(user_id, data):
-    basis_kind = data.get('basis_kind') if data.get('basis_kind') in BASIS_KINDS else 'inferred'
-    horizon = data.get('horizon') if data.get('horizon') in HYPOTHESIS_HORIZONS else 'stage'
-    statement = _clean(data.get('statement'), 600)
-    scope_condition = _clean(data.get('scope_condition'), 400)
-    dimension = _clean(data.get('dimension'), 60) or 'patterns'
-    if not statement:
+    is_update = data.get('id') is not None
+    fields = {}
+    if 'basis_kind' in data or not is_update:
+        fields['basis_kind'] = data.get('basis_kind') if data.get('basis_kind') in BASIS_KINDS else 'inferred'
+    if 'horizon' in data or not is_update:
+        fields['horizon'] = data.get('horizon') if data.get('horizon') in HYPOTHESIS_HORIZONS else 'stage'
+    if 'hypothesis_kind' in data or not is_update:
+        fields['hypothesis_kind'] = (
+            data.get('hypothesis_kind') if data.get('hypothesis_kind') in HYPOTHESIS_KINDS else 'pattern')
+    if 'statement' in data or not is_update:
+        fields['statement'] = _clean(data.get('statement'), 600)
+    if 'scope_condition' in data or not is_update:
+        fields['scope_condition'] = _clean(data.get('scope_condition'), 400)
+    if 'dimension' in data or not is_update:
+        fields['dimension'] = _clean(data.get('dimension'), 60) or 'patterns'
+    if 'loop' in data:
+        fields['loop_json'] = json.dumps(_clean_loop(data.get('loop')), ensure_ascii=False)
+    if not fields.get('statement') and not is_update:
         raise ValueError('假设表述不能为空')
+
     with get_db_context() as conn:
         hypothesis_id = data.get('id')
-        if hypothesis_id is not None:
+        if is_update:
+            assignments = [f'{key} = ?' for key in fields]
+            params = list(fields.values())
+            assignments.append('updated_at = CURRENT_TIMESTAMP')
+            params.extend((hypothesis_id, user_id))
             cursor = conn.execute(
-                '''
-                UPDATE companion_hypotheses
-                SET basis_kind = ?, dimension = ?, statement = ?, scope_condition = ?,
-                    horizon = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND user_id = ?
-                ''',
-                (basis_kind, dimension, statement, scope_condition, horizon, hypothesis_id, user_id),
+                f"UPDATE companion_hypotheses SET {', '.join(assignments)} WHERE id = ? AND user_id = ?",
+                params,
             )
             if not cursor.rowcount:
                 raise ValueError('假设不存在')
         else:
+            keys = list(fields.keys())
             cursor = conn.execute(
-                '''
-                INSERT INTO companion_hypotheses (
-                    user_id, basis_kind, dimension, statement, scope_condition, horizon
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                ''',
-                (user_id, basis_kind, dimension, statement, scope_condition, horizon),
+                f"INSERT INTO companion_hypotheses (user_id, {', '.join(keys)}) VALUES (?, {', '.join('?' for _ in keys)})",
+                [user_id] + [fields[key] for key in keys],
             )
             hypothesis_id = cursor.lastrowid
         _mark_profile_stale(conn, user_id)
@@ -522,7 +554,7 @@ def save_companion_hypothesis(user_id, data):
 
 def link_companion_hypothesis_evidence(user_id, hypothesis_id, post_id, quote, polarity,
                                        situation='', weight=0.8, observed_at='', observation_id=None):
-    if polarity not in ('support', 'counter', 'context'):
+    if polarity not in EVIDENCE_POLARITIES:
         raise ValueError('无效的证据方向')
     quote = _clean(quote, 500)
     if not quote:
@@ -585,24 +617,33 @@ def recalculate_companion_hypothesis(user_id, hypothesis_id):
             'SELECT polarity, weight, post_id, observed_at FROM companion_hypothesis_evidence WHERE hypothesis_id = ?',
             (hypothesis_id,),
         ).fetchall()
-        support_posts = {item['post_id'] for item in links if item['polarity'] == 'support'}
+        is_chapter = row['hypothesis_kind'] == 'chapter'
+        support_posts = {
+            item['post_id'] for item in links
+            if item['polarity'] == 'support' or (is_chapter and item['polarity'] == 'exception')
+        }
         counter_posts = {item['post_id'] for item in links if item['polarity'] == 'counter'}
+        exception_dates = {
+            item['observed_at'][:10] for item in links
+            if item['polarity'] == 'exception' and item['observed_at']
+        }
         support_by_date = {}
         counter_by_date = {}
         for item in links:
             date_key = item['observed_at'][:10]
             if not date_key:
                 continue
-            if item['polarity'] == 'support':
+            if item['polarity'] == 'support' or (is_chapter and item['polarity'] == 'exception'):
                 support_by_date[date_key] = max(support_by_date.get(date_key, 0.0), item['weight'])
             elif item['polarity'] == 'counter':
                 counter_by_date[date_key] = max(counter_by_date.get(date_key, 0.0), item['weight'])
         support_dates = set(support_by_date)
         counter_dates = set(counter_by_date)
-        # 同一日期摘多少句、写多少篇都只贡献一份权重，防止重复材料稀释反例。
+        # 同一日期摘多少句、写多少篇都只贡献一份权重；exception 是“另一条路的证据”，不算反例也不刷支持天数。
         support_weight = sum(support_by_date.values())
         counter_weight = sum(counter_by_date.values())
-        days = sorted(d for d in (item['observed_at'][:10] for item in links if item['observed_at']) if d)
+        days = sorted(d for d in (item['observed_at'][:10] for item in links
+                                  if item['observed_at'] and (item['polarity'] in ('support', 'counter') or (is_chapter and item['polarity'] == 'exception'))) if d)
         span = _date_span_days(days)
         status = row['status']
 
@@ -643,12 +684,15 @@ def recalculate_companion_hypothesis(user_id, hypothesis_id):
             UPDATE companion_hypotheses
             SET status = ?, confidence_level = ?, support_count = ?, counter_count = ?,
                 independent_days = ?, first_observed_at = ?, last_observed_at = ?,
+                exception_count = ?, last_exception_at = ?,
                 link_count_at_last_recalc = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             ''',
             (
                 status, confidence, len(support_posts), len(counter_posts), len(support_dates),
-                min(days) if days else None, max(days) if days else None, len(links), hypothesis_id,
+                min(days) if days else None, max(days) if days else None,
+                len(exception_dates), max(exception_dates) if exception_dates else None,
+                len(links), hypothesis_id,
             ),
         )
         updated = conn.execute(
@@ -699,7 +743,7 @@ def list_companion_hypotheses(user_id, statuses=None, limit=80, settings=None):
             FROM companion_hypothesis_evidence e
             JOIN posts p ON p.id = e.post_id
             WHERE e.hypothesis_id IN ({placeholders}) AND e.user_id = ?
-            ORDER BY CASE e.polarity WHEN 'counter' THEN 0 WHEN 'support' THEN 1 ELSE 2 END, e.observed_at DESC, e.id DESC
+            ORDER BY CASE e.polarity WHEN 'counter' THEN 0 WHEN 'support' THEN 1 WHEN 'exception' THEN 2 ELSE 3 END, e.observed_at DESC, e.id DESC
             ''',
             (*ids, user_id),
         ).fetchall()
@@ -714,6 +758,7 @@ def list_companion_hypotheses(user_id, statuses=None, limit=80, settings=None):
         else:
             allowed_post_ids = None
     grouped = {hypothesis_id: [] for hypothesis_id in ids}
+    exceptions_grouped = {hypothesis_id: [] for hypothesis_id in ids}
     totals = {hypothesis_id: 0 for hypothesis_id in ids}
     all_post_ids = {hypothesis_id: set() for hypothesis_id in ids}
     for row in evidence_rows:
@@ -721,16 +766,25 @@ def list_companion_hypotheses(user_id, statuses=None, limit=80, settings=None):
         all_post_ids[row['hypothesis_id']].add(row['post_id'])
         if allowed_post_ids is not None and row['post_id'] not in allowed_post_ids:
             continue
+        item = dict(row)
+        item['url'] = f"/post/{item['post_id']}"
+        if item['polarity'] == 'exception' and len(exceptions_grouped[row['hypothesis_id']]) < 4:
+            exceptions_grouped[row['hypothesis_id']].append(item)
         bucket = grouped[row['hypothesis_id']]
         if len(bucket) < 24:
-            item = dict(row)
-            item['url'] = f"/post/{item['post_id']}"
             bucket.append(item)
     visible = []
     for item in hypotheses:
         if allowed_post_ids is not None and all_post_ids[item['id']] - allowed_post_ids:
             continue
+        raw_loop = item.pop('loop_json', '{}')
+        try:
+            loop = json.loads(raw_loop or '{}')
+        except ValueError:
+            loop = {}
+        item['loop'] = loop if isinstance(loop, dict) else {}
         item['evidence'] = grouped[item['id']]
+        item['exception_evidence'] = exceptions_grouped[item['id']]
         item['evidence_total_count'] = totals[item['id']]
         visible.append(item)
         if len(visible) >= safe_limit:
@@ -915,3 +969,51 @@ def count_companion_messages(conversation_id):
             (conversation_id,),
         ).fetchone()
     return row['cnt'], row['max_id'] or 0
+
+
+def list_all_linked_observation_ids(user_id):
+    """返回全部被现有假设引用的 observation_id，不受展示条数上限截断。"""
+    with get_db_context() as conn:
+        rows = conn.execute(
+            'SELECT DISTINCT observation_id FROM companion_hypothesis_evidence WHERE user_id = ? AND observation_id IS NOT NULL',
+            (user_id,),
+        ).fetchall()
+    return {row[0] for row in rows if row[0] is not None}
+
+
+def merge_companion_hypotheses(user_id, source_id, target_id):
+    """把 source 的证据并入 target（去重），source 标记为 outdated；不删除任何原始证据。"""
+    source_id, target_id = int(source_id), int(target_id)
+    if source_id == target_id:
+        return False
+    with get_db_context() as conn:
+        owned = conn.execute(
+            'SELECT COUNT(*) FROM companion_hypotheses WHERE user_id = ? AND id IN (?, ?)',
+            (user_id, source_id, target_id),
+        ).fetchone()[0]
+        if owned != 2:
+            raise ValueError('只能合并属于当前用户的假设')
+        conn.execute(
+            '''
+            INSERT OR IGNORE INTO companion_hypothesis_evidence (
+                hypothesis_id, user_id, post_id, observation_id, quote, situation,
+                polarity, weight, observed_at
+            )
+            SELECT ?, user_id, post_id, observation_id, quote, situation,
+                   polarity, weight, observed_at
+            FROM companion_hypothesis_evidence
+            WHERE hypothesis_id = ? AND user_id = ?
+            ''',
+            (target_id, source_id, user_id),
+        )
+        conn.execute(
+            'DELETE FROM companion_hypothesis_evidence WHERE hypothesis_id = ? AND user_id = ?',
+            (source_id, user_id),
+        )
+        conn.execute(
+            "UPDATE companion_hypotheses SET status = 'outdated', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+            (source_id, user_id),
+        )
+        _mark_profile_stale(conn, user_id)
+    recalculate_companion_hypothesis(user_id, target_id)
+    return True

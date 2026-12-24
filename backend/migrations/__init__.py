@@ -57,6 +57,7 @@ MIGRATIONS = [
     ('019_companion_phase2', '伴侣自由对话、历史引用、记忆事件与月度回顾', 'backend.migrations.migrate_companion_phase2', 'migrate'),
     ('020_companion_phase3', '伴侣完整自我画像与决策卡片闭环', 'backend.migrations.migrate_companion_phase3', 'migrate'),
     ('021_companion_understanding', '伴侣证据观察、反证假设、正式纠正与来源过滤', 'backend.migrations.migrate_companion_understanding', 'migrate'),
+    ('022_companion_living_map', '伴侣相处规则、误读笔记、回路例外、长期问题、盲评与主动回看', 'backend.migrations.migrate_companion_living_map', 'migrate'),
 ]
 
 

@@ -57,6 +57,41 @@ def register_cli_commands(app):
                 except Exception as e:
                     print(f"[{user['username']}] 生成异常: {e}")
 
+    @app.cli.command('companion-proactive')
+    def companion_proactive_command():
+        """检查是否有到期的低频伴侣回看/续聊需要发进对话（内部有 3 天间隔、14 天话题冷却与夜间安静时段）。
+
+        通常拉取首页对话时会自动异步触发，无需额外配置；若想用 crontab 兜底，可每小时执行一次：
+            15 * * * * cd /path/to/my-blog && .venv/bin/flask --app backend/app.py companion-proactive
+        """
+        from backend.models import get_db_context
+        from backend.services.companion_living import run_proactive_check
+
+        with get_db_context() as conn:
+            rows = conn.execute(
+                '''
+                SELECT cs.user_id FROM companion_settings cs
+                JOIN users u ON u.id = cs.user_id
+                WHERE cs.enabled = 1 AND cs.proactive_enabled = 1
+                  AND u.ai_tag_generation_enabled = 1
+                  AND u.ai_api_key IS NOT NULL AND u.ai_api_key != ''
+                ORDER BY cs.user_id
+                '''
+            ).fetchall()
+        if not rows:
+            print('没有开启伴侣低频主动回看且已配置 AI 的用户')
+            return
+        for row in rows:
+            user_id = row['user_id']
+            try:
+                result = run_proactive_check(user_id)
+                if result.get('sent'):
+                    print(f"[user {user_id}] 已发送主动消息: {result['trigger_kind']} -> {result['topic_key']}")
+                else:
+                    print(f"[user {user_id}] 保持沉默: {result.get('reason')}")
+            except Exception as exc:
+                print(f"[user {user_id}] 检查失败: {exc}")
+
     @app.cli.command('prune-logs')
     @click.option('--dry-run', is_flag=True, help='只列出将被删除的文件，不实际删除')
     def prune_logs_command(dry_run):

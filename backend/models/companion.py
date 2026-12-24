@@ -79,6 +79,7 @@ def get_companion_settings(user_id):
         'enabled': False,
         'include_private': False,
         'include_unpublished': False,
+        'proactive_enabled': True,
         'excluded_category_ids': [],
         'excluded_tag_ids': [],
     }
@@ -100,35 +101,41 @@ def get_companion_settings(user_id):
         _int_list(row['excluded_category_ids_json']) if 'excluded_category_ids_json' in keys else [])
     result['excluded_tag_ids'] = (
         _int_list(row['excluded_tag_ids_json']) if 'excluded_tag_ids_json' in keys else [])
+    result['proactive_enabled'] = (
+        bool(row['proactive_enabled']) if 'proactive_enabled' in keys else True)
     return result
 
 
 def update_companion_settings(user_id, enabled=False, include_private=False,
                               include_unpublished=False, excluded_category_ids=None,
-                              excluded_tag_ids=None):
+                              excluded_tag_ids=None, proactive_enabled=None):
     current = get_companion_settings(user_id)
     excluded_categories = _int_list(
         current['excluded_category_ids'] if excluded_category_ids is None else excluded_category_ids)
     excluded_tags = _int_list(
         current['excluded_tag_ids'] if excluded_tag_ids is None else excluded_tag_ids)
+    proactive_value = (
+        current.get('proactive_enabled', True) if proactive_enabled is None else bool(proactive_enabled))
     with get_db_context() as conn:
         conn.execute(
             '''
             INSERT INTO companion_settings (
                 user_id, enabled, include_private, include_unpublished,
-                excluded_category_ids_json, excluded_tag_ids_json
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                excluded_category_ids_json, excluded_tag_ids_json, proactive_enabled
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 enabled = excluded.enabled,
                 include_private = excluded.include_private,
                 include_unpublished = excluded.include_unpublished,
                 excluded_category_ids_json = excluded.excluded_category_ids_json,
                 excluded_tag_ids_json = excluded.excluded_tag_ids_json,
+                proactive_enabled = excluded.proactive_enabled,
                 updated_at = CURRENT_TIMESTAMP
             ''',
             (
                 user_id, int(enabled), int(include_private), int(include_unpublished),
                 json.dumps(excluded_categories), json.dumps(excluded_tags),
+                int(proactive_value),
             ),
         )
         _mark_profile_stale(conn, user_id)
@@ -560,23 +567,34 @@ def _message_dict(row):
     except (KeyError, json.JSONDecodeError):
         message['sources'] = []
         message.pop('sources_json', None)
+    raw_meta = message.pop('meta_json', '{}') or '{}'
+    try:
+        meta = json.loads(raw_meta)
+        message['meta'] = meta if isinstance(meta, dict) else {}
+    except (TypeError, json.JSONDecodeError):
+        message['meta'] = {}
+    if not message.get('kind'):
+        message['kind'] = 'message'
     return message
 
 
-def add_companion_message(conversation_id, role, content, sources=None):
+def add_companion_message(conversation_id, role, content, sources=None, kind='message', meta=None):
     if role not in {'user', 'assistant'}:
         raise ValueError('无效的消息角色')
+    if kind not in {'message', 'milestone', 'proactive'}:
+        raise ValueError('无效的消息类型')
     content = (content or '').strip()
     if not content:
         raise ValueError('消息不能为空')
     sources_json = json.dumps(sources or [], ensure_ascii=False)
+    meta_json = json.dumps(meta or {}, ensure_ascii=False)
     with get_db_context() as conn:
         cursor = conn.execute(
             '''
-            INSERT INTO companion_messages (conversation_id, role, content, sources_json)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO companion_messages (conversation_id, role, content, sources_json, kind, meta_json)
+            VALUES (?, ?, ?, ?, ?, ?)
             ''',
-            (conversation_id, role, content, sources_json),
+            (conversation_id, role, content, sources_json, kind, meta_json),
         )
         conn.execute(
             'UPDATE companion_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -896,17 +914,23 @@ def _decision_dict(row):
     decision['options'] = _json_value(decision.pop('options_json', '[]'), [])
     decision['analysis'] = _json_value(decision.pop('analysis_json', '{}'), {})
     decision['sources'] = _json_value(decision.pop('sources_json', '[]'), [])
+    decision['blind_analysis'] = _json_value(decision.pop('blind_analysis_json', '{}'), {})
+    decision.setdefault('falsifier_signal', '')
+    decision.setdefault('prediction_confidence', 50)
+    decision.setdefault('perspective_diff', '')
     return decision
 
 
 def create_companion_decision(user_id, data):
+    confidence = min(max(int(data.get('prediction_confidence', 50) or 50), 0), 100)
     with get_db_context() as conn:
         cursor = conn.execute(
             '''
             INSERT INTO companion_decisions (
                 user_id, title, situation, options_json, status, analysis_json,
-                sources_json, expected_outcome, risks, review_at, model, tokens_used
-            ) VALUES (?, ?, ?, ?, 'exploring', ?, ?, ?, ?, ?, ?, ?)
+                sources_json, expected_outcome, risks, review_at, model, tokens_used,
+                falsifier_signal, prediction_confidence, blind_analysis_json, perspective_diff
+            ) VALUES (?, ?, ?, ?, 'exploring', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''',
             (
                 user_id,
@@ -920,6 +944,10 @@ def create_companion_decision(user_id, data):
                 data.get('review_at', ''),
                 data.get('model'),
                 data.get('tokens_used', 0),
+                data.get('falsifier_signal', ''),
+                confidence,
+                json.dumps(data.get('blind_analysis', {}), ensure_ascii=False),
+                data.get('perspective_diff', ''),
             ),
         )
         decision_id = cursor.lastrowid
@@ -978,7 +1006,8 @@ def update_companion_decision(user_id, decision_id, data):
     allowed = {
         'title', 'situation', 'final_choice', 'choice_reason', 'expected_outcome',
         'risks', 'review_at', 'outcome', 'outcome_reflection', 'outcome_insight',
-        'review_error', 'reviewed_at', 'status',
+        'review_error', 'reviewed_at', 'status', 'falsifier_signal',
+        'prediction_confidence', 'perspective_diff',
     }
     updates = []
     params = []

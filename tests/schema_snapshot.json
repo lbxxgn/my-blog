@@ -187,6 +187,12 @@
   },
   {
     "type": "index",
+    "name": "idx_companion_misreads_user",
+    "table": "companion_misreads",
+    "sql": "CREATE INDEX idx_companion_misreads_user ON companion_misreads(user_id, status, updated_at DESC)"
+  },
+  {
+    "type": "index",
     "name": "idx_companion_observations_post",
     "table": "companion_observations",
     "sql": "CREATE INDEX idx_companion_observations_post ON companion_observations(user_id, post_id)"
@@ -208,6 +214,18 @@
     "name": "idx_companion_reviews_user",
     "table": "companion_reviews",
     "sql": "CREATE INDEX idx_companion_reviews_user\n            ON companion_reviews(user_id, period DESC)\n        "
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_rules_user",
+    "table": "companion_interaction_rules",
+    "sql": "CREATE INDEX idx_companion_rules_user ON companion_interaction_rules(user_id, status, priority DESC, updated_at DESC)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_threads_user",
+    "table": "companion_inquiry_threads",
+    "sql": "CREATE INDEX idx_companion_threads_user ON companion_inquiry_threads(user_id, status, updated_at DESC)"
   },
   {
     "type": "index",
@@ -453,7 +471,7 @@
     "type": "table",
     "name": "companion_decisions",
     "table": "companion_decisions",
-    "sql": "CREATE TABLE companion_decisions (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        title TEXT NOT NULL,\n        situation TEXT NOT NULL,\n        options_json TEXT NOT NULL DEFAULT '[]',\n        status TEXT NOT NULL DEFAULT 'exploring',\n        analysis_json TEXT NOT NULL DEFAULT '{}',\n        sources_json TEXT NOT NULL DEFAULT '[]',\n        final_choice TEXT NOT NULL DEFAULT '',\n        choice_reason TEXT NOT NULL DEFAULT '',\n        expected_outcome TEXT NOT NULL DEFAULT '',\n        risks TEXT NOT NULL DEFAULT '',\n        review_at TEXT NOT NULL DEFAULT '',\n        outcome TEXT NOT NULL DEFAULT '',\n        outcome_reflection TEXT NOT NULL DEFAULT '',\n        outcome_insight TEXT NOT NULL DEFAULT '',\n        review_error TEXT,\n        reviewed_at TIMESTAMP,\n        model TEXT,\n        tokens_used INTEGER NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE companion_decisions (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        title TEXT NOT NULL,\n        situation TEXT NOT NULL,\n        options_json TEXT NOT NULL DEFAULT '[]',\n        status TEXT NOT NULL DEFAULT 'exploring',\n        analysis_json TEXT NOT NULL DEFAULT '{}',\n        sources_json TEXT NOT NULL DEFAULT '[]',\n        final_choice TEXT NOT NULL DEFAULT '',\n        choice_reason TEXT NOT NULL DEFAULT '',\n        expected_outcome TEXT NOT NULL DEFAULT '',\n        risks TEXT NOT NULL DEFAULT '',\n        review_at TEXT NOT NULL DEFAULT '',\n        outcome TEXT NOT NULL DEFAULT '',\n        outcome_reflection TEXT NOT NULL DEFAULT '',\n        outcome_insight TEXT NOT NULL DEFAULT '',\n        review_error TEXT,\n        reviewed_at TIMESTAMP,\n        model TEXT,\n        tokens_used INTEGER NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, falsifier_signal TEXT NOT NULL DEFAULT '', prediction_confidence INTEGER NOT NULL DEFAULT 50, blind_analysis_json TEXT NOT NULL DEFAULT '{}', perspective_diff TEXT NOT NULL DEFAULT '',\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
@@ -465,13 +483,25 @@
     "type": "table",
     "name": "companion_hypotheses",
     "table": "companion_hypotheses",
-    "sql": "CREATE TABLE companion_hypotheses (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        basis_kind TEXT NOT NULL DEFAULT 'inferred',\n        dimension TEXT NOT NULL DEFAULT 'patterns',\n        statement TEXT NOT NULL,\n        scope_condition TEXT NOT NULL DEFAULT '',\n        horizon TEXT NOT NULL DEFAULT 'stage',\n        status TEXT NOT NULL DEFAULT 'candidate',\n        confidence_level TEXT NOT NULL DEFAULT 'low',\n        support_count INTEGER NOT NULL DEFAULT 0,\n        counter_count INTEGER NOT NULL DEFAULT 0,\n        independent_days INTEGER NOT NULL DEFAULT 0,\n        first_observed_at TEXT,\n        last_observed_at TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, link_count_at_last_recalc INTEGER NOT NULL DEFAULT 0,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE companion_hypotheses (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        basis_kind TEXT NOT NULL DEFAULT 'inferred',\n        dimension TEXT NOT NULL DEFAULT 'patterns',\n        statement TEXT NOT NULL,\n        scope_condition TEXT NOT NULL DEFAULT '',\n        horizon TEXT NOT NULL DEFAULT 'stage',\n        status TEXT NOT NULL DEFAULT 'candidate',\n        confidence_level TEXT NOT NULL DEFAULT 'low',\n        support_count INTEGER NOT NULL DEFAULT 0,\n        counter_count INTEGER NOT NULL DEFAULT 0,\n        independent_days INTEGER NOT NULL DEFAULT 0,\n        first_observed_at TEXT,\n        last_observed_at TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, link_count_at_last_recalc INTEGER NOT NULL DEFAULT 0, hypothesis_kind TEXT NOT NULL DEFAULT 'pattern', loop_json TEXT NOT NULL DEFAULT '{}', exception_count INTEGER NOT NULL DEFAULT 0, last_exception_at TEXT,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
     "name": "companion_hypothesis_evidence",
     "table": "companion_hypothesis_evidence",
     "sql": "CREATE TABLE companion_hypothesis_evidence (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        hypothesis_id INTEGER NOT NULL,\n        user_id INTEGER NOT NULL,\n        post_id INTEGER NOT NULL,\n        observation_id INTEGER,\n        quote TEXT NOT NULL,\n        situation TEXT NOT NULL DEFAULT '',\n        polarity TEXT NOT NULL DEFAULT 'support',\n        weight REAL NOT NULL DEFAULT 0.8,\n        observed_at TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(hypothesis_id, post_id, quote, polarity),\n        FOREIGN KEY (hypothesis_id) REFERENCES companion_hypotheses(id) ON DELETE CASCADE,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,\n        FOREIGN KEY (observation_id) REFERENCES companion_observations(id) ON DELETE SET NULL\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_inquiry_threads",
+    "table": "companion_inquiry_threads",
+    "sql": "CREATE TABLE companion_inquiry_threads (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        question TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'active',\n        hypothesis_ids_json TEXT NOT NULL DEFAULT '[]',\n        next_follow_up_at TEXT NOT NULL DEFAULT '',\n        last_touched_at TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_interaction_rules",
+    "table": "companion_interaction_rules",
+    "sql": "CREATE TABLE companion_interaction_rules (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        rule TEXT NOT NULL,\n        condition TEXT NOT NULL DEFAULT '',\n        source_type TEXT NOT NULL DEFAULT 'explicit',\n        evidence_text TEXT NOT NULL DEFAULT '',\n        status TEXT NOT NULL DEFAULT 'active',\n        helpful_count INTEGER NOT NULL DEFAULT 0,\n        harmful_count INTEGER NOT NULL DEFAULT 0,\n        priority INTEGER NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
@@ -495,7 +525,19 @@
     "type": "table",
     "name": "companion_messages",
     "table": "companion_messages",
-    "sql": "CREATE TABLE companion_messages (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        conversation_id INTEGER NOT NULL,\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, sources_json TEXT NOT NULL DEFAULT '[]',\n        FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE companion_messages (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        conversation_id INTEGER NOT NULL,\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, sources_json TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'message', meta_json TEXT NOT NULL DEFAULT '{}',\n        FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_misreads",
+    "table": "companion_misreads",
+    "sql": "CREATE TABLE companion_misreads (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        mistaken_frame TEXT NOT NULL,\n        corrected_frame TEXT NOT NULL DEFAULT '',\n        user_correction_quote TEXT NOT NULL DEFAULT '',\n        condition TEXT NOT NULL DEFAULT '',\n        occurrences INTEGER NOT NULL DEFAULT 1,\n        status TEXT NOT NULL DEFAULT 'active',\n        source_type TEXT NOT NULL DEFAULT 'correction',\n        last_triggered_at TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_nudge_topics",
+    "table": "companion_nudge_topics",
+    "sql": "CREATE TABLE companion_nudge_topics (\n        user_id INTEGER NOT NULL,\n        topic_key TEXT NOT NULL,\n        topic_label TEXT NOT NULL DEFAULT '',\n        last_sent_at TEXT NOT NULL DEFAULT '',\n        muted_until TEXT NOT NULL DEFAULT '',\n        muted INTEGER NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        PRIMARY KEY (user_id, topic_key),\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
@@ -537,7 +579,7 @@
     "type": "table",
     "name": "companion_settings",
     "table": "companion_settings",
-    "sql": "CREATE TABLE companion_settings (\n        user_id INTEGER PRIMARY KEY,\n        enabled BOOLEAN NOT NULL DEFAULT 0,\n        include_private BOOLEAN NOT NULL DEFAULT 0,\n        include_unpublished BOOLEAN NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, excluded_category_ids_json TEXT NOT NULL DEFAULT '[]', excluded_tag_ids_json TEXT NOT NULL DEFAULT '[]',\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE companion_settings (\n        user_id INTEGER PRIMARY KEY,\n        enabled BOOLEAN NOT NULL DEFAULT 0,\n        include_private BOOLEAN NOT NULL DEFAULT 0,\n        include_unpublished BOOLEAN NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, excluded_category_ids_json TEXT NOT NULL DEFAULT '[]', excluded_tag_ids_json TEXT NOT NULL DEFAULT '[]', proactive_enabled INTEGER NOT NULL DEFAULT 1, last_proactive_at TEXT NOT NULL DEFAULT '',\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",

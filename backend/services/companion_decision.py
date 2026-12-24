@@ -1,4 +1,6 @@
-"""第三期决策陪伴：卡片分析、本人选择、到期回看与理解修正。"""
+"""决策陪伴：盲评对照与结构化证据分析、本人选择、事前预测与结果回看校准。"""
+import hashlib
+import logging
 import re
 from datetime import datetime, timedelta
 
@@ -6,13 +8,13 @@ from backend.models import (
     create_companion_decision,
     get_companion_decision,
     get_companion_settings,
-    get_memory_context,
     list_companion_decisions,
     list_companion_decisions_for_context,
     update_companion_decision,
     delete_companion_decision,
 )
 from backend.ai_services.companion import (
+    generate_blind_decision_analysis,
     generate_decision_analysis,
     generate_decision_review_content,
 )
@@ -22,10 +24,10 @@ from backend.services.companion import (
     _source_payload,
     _record_usage,
 )
-from backend.services.companion_profile import get_profile_ai_context
 from backend.utils.markdown_renderer import render_content
 from backend.utils.timezone import local_now, utc_now
 
+logger = logging.getLogger(__name__)
 
 DATE_PATTERN = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 
@@ -52,6 +54,18 @@ def _optional_text(value, label, max_length):
     if len(value) > max_length:
         raise ValueError(f'{label}不能超过 {max_length} 字')
     return value
+
+
+def _confidence(value, default=50):
+    if value is None or value == '':
+        return int(default)
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise ValueError('把握度应是 0～100 的整数') from None
+    if not 0 <= number <= 100:
+        raise ValueError('把握度应在 0～100 之间')
+    return number
 
 
 def validate_review_date(value):
@@ -87,6 +101,28 @@ def list_decision_cards(user_id, status=None):
     return cards, sum(1 for item in cards if item['due'])
 
 
+def _evidence_context_for_decision(user_id, text, settings):
+    from backend.models import list_companion_assertions_for_ai
+    from backend.services.companion_understanding import build_assertion_and_hypothesis_context
+
+    base = build_assertion_and_hypothesis_context(
+        user_id, text, settings, max_assertions=0, max_hyps=8)
+    # 决策场景里，用户明确说过的边界、底线与偏好不能被话题关键词分数漏掉：显式断言优先全量给（上限 16 条）。
+    explicit_items = [
+        item for item in list_companion_assertions_for_ai(user_id, settings, limit=120)
+        if item.get('content')
+    ]
+    priority_kinds = {'boundary': 0, 'correction': 1, 'statement': 2, 'state': 3}
+    explicit_items.sort(key=lambda item: (priority_kinds.get(item['kind'], 4), -item['id']))
+    lines = []
+    for item in explicit_items[:16]:
+        label = {'boundary': '你明确划过的边界', 'correction': '你纠正过我的原话',
+                 'statement': '你明确说过的偏好/事实', 'state': '你当前的状态'}.get(item['kind'], '你明确表达')
+        lines.append(f"- [{label}] {item['content']}")
+    assertions_text = '\n'.join(lines) or base['assertions_text']
+    return assertions_text + '\n\n' + base['hypotheses_text']
+
+
 def create_decision_card(user_id, payload, provider=None):
     settings = get_companion_settings(user_id)
     if not settings.get('enabled'):
@@ -114,26 +150,27 @@ def create_decision_card(user_id, payload, provider=None):
     ).strftime('%Y-%m-%d')
     expected_outcome = _optional_text(payload.get('expected_outcome'), '预期结果', 4000)
     risks = _optional_text(payload.get('risks'), '担心的风险', 4000)
+    prediction_confidence = _confidence(payload.get('prediction_confidence'), 50)
+
+    form_for_ai = {
+        'title': title, 'situation': situation, 'options': options,
+        'risks': risks, 'expected_outcome': expected_outcome,
+    }
+    # 盲评先独立运行：只拿当前表单客观字段，不接触画像、断言、假设或历史决策。
+    blind_analysis, blind_result = generate_blind_decision_analysis(
+        user_id, form_for_ai, provider=provider)
 
     related = find_related_records(
         user_id, f"{title}\n{situation}\n{' '.join(options)}", limit=6)
-    profile = get_profile_ai_context(user_id)
-    memories = get_memory_context(user_id, limit=30, settings=settings)
+    evidence_context = _evidence_context_for_decision(user_id, f'{title}\n{situation}', settings)
     past = list_companion_decisions_for_context(user_id, limit=8)
     analysis, result = generate_decision_analysis(
-        user_id,
-        {
-            'title': title,
-            'situation': situation,
-            'options': options,
-            'risks': risks,
-            'expected_outcome': expected_outcome,
-        },
-        profile,
-        memories,
-        related,
-        past,
-        provider=provider,
+        user_id, form_for_ai, '', [], related, past, provider=provider,
+        evidence_context=evidence_context, blind_review=blind_analysis,
+    )
+    falsifier_signal = (
+        _optional_text(payload.get('falsifier_signal'), '证伪信号', 400)
+        or analysis.get('falsifier_signal', '')
     )
     cited_ids = {
         source_id
@@ -152,7 +189,12 @@ def create_decision_card(user_id, payload, provider=None):
         'review_at': review_at,
         'model': result.get('model'),
         'tokens_used': result.get('tokens_used', 0),
+        'falsifier_signal': falsifier_signal,
+        'prediction_confidence': prediction_confidence,
+        'blind_analysis': blind_analysis,
+        'perspective_diff': analysis.get('blind_comparison', ''),
     })
+    _record_usage(user_id, None, 'companion_decision_blind', blind_result)
     _record_usage(user_id, None, 'companion_decision_analysis', result)
     return _decorate(decision)
 
@@ -169,21 +211,54 @@ def update_decision_card(user_id, decision_id, payload):
         ('choice_reason', '选择理由', 4000),
         ('expected_outcome', '预期结果', 4000),
         ('risks', '担心的风险', 4000),
+        ('falsifier_signal', '证伪信号', 400),
     ):
         if key in payload:
             value = _optional_text(payload.get(key), label, max_length)
             if key == 'title' and not value:
                 raise ValueError('标题不能为空')
             updates[key] = value
+    if 'prediction_confidence' in payload:
+        updates['prediction_confidence'] = _confidence(payload.get('prediction_confidence'))
     if 'review_at' in payload:
         updates['review_at'] = validate_review_date(payload.get('review_at'))
     if not updates:
         raise ValueError('没有需要保存的内容')
 
+    choice_changed = (
+        'final_choice' in updates and bool(updates['final_choice'])
+        and (not current['final_choice'] or updates['final_choice'] != current['final_choice'])
+    )
     if 'final_choice' in updates and current['status'] != 'reviewed':
         updates['status'] = 'decided' if updates['final_choice'] else 'exploring'
     update_companion_decision(user_id, decision_id, updates)
-    return _decorate(get_companion_decision(user_id, decision_id))
+    updated = _decorate(get_companion_decision(user_id, decision_id))
+
+    if choice_changed:
+        try:
+            from backend.services.companion_living import post_companion_milestone
+            lines = [
+                f"你把「{updated['title']}」的选择记下来了：{updated['final_choice']}。",
+            ]
+            if updated.get('choice_reason'):
+                lines.append(f"真正说服你的理由是：{updated['choice_reason'][:220]}。")
+            if updated.get('expected_outcome'):
+                lines.append(f"你期待看到的是：{updated['expected_outcome'][:200]}。")
+            if updated.get('falsifier_signal'):
+                lines.append(f"你也留下了证伪信号（出现它就要重新审视判断）：{updated['falsifier_signal'][:160]}。")
+            if updated.get('review_at'):
+                lines.append(f"我们在 {updated['review_at']} 前后再一起看看现实给出的答案。")
+            marker_hash = hashlib.sha256(
+                f"{updated['final_choice']}|{updated['choice_reason']}|{updated['review_at']}".encode('utf-8')
+            ).hexdigest()[:12]
+            post_companion_milestone(
+                user_id, 'decision', f"选择记录：{updated['title']}", '\n'.join(lines),
+                extra_meta={'decision_id': updated['id'], 'url': '/companion#decisions'},
+                marker=f"decision_choice:{updated['id']}:{marker_hash}",
+            )
+        except Exception as exc:
+            logger.info('选择里程碑写入跳过: %s', exc)
+    return updated
 
 
 def review_decision_card(user_id, decision_id, outcome, provider=None):
@@ -195,7 +270,6 @@ def review_decision_card(user_id, decision_id, outcome, provider=None):
     if not get_companion_settings(user_id).get('enabled'):
         raise CompanionContentError('请先在伴侣设置中开启功能')
     outcome = _required_text(outcome, '实际结果', 8000)
-    profile_context = get_profile_ai_context(user_id)
 
     update_companion_decision(user_id, decision_id, {
         'outcome': outcome,
@@ -205,7 +279,7 @@ def review_decision_card(user_id, decision_id, outcome, provider=None):
     decision = get_companion_decision(user_id, decision_id)
     try:
         reflection, insight, result = generate_decision_review_content(
-            user_id, decision, profile_context, provider=provider)
+            user_id, decision, profile='', provider=provider)
     except Exception as exc:
         update_companion_decision(user_id, decision_id, {'review_error': str(exc)[:500]})
         raise CompanionReviewError(str(exc)) from exc
@@ -219,7 +293,21 @@ def review_decision_card(user_id, decision_id, outcome, provider=None):
         'reviewed_at': utc_now().strftime('%Y-%m-%d %H:%M:%S'),
     })
     _record_usage(user_id, None, 'companion_decision_review', result)
-    return _decorate(get_companion_decision(user_id, decision_id))
+    updated = _decorate(get_companion_decision(user_id, decision_id))
+
+    try:
+        from backend.services.companion_living import post_companion_milestone
+        marker_hash = hashlib.sha256(f'{outcome}|{insight}'.encode('utf-8')).hexdigest()[:12]
+        post_companion_milestone(
+            user_id, 'review', f"一起回看：{updated['title']}",
+            f"当初的预期是「{updated['expected_outcome'] or updated['final_choice']}」，后来实际发生的是：{outcome[:240]}\n\n"
+            f"这次回看留下的校准经验：{insight}",
+            extra_meta={'decision_id': updated['id'], 'url': '/companion#decisions'},
+            marker=f"decision_reviewed:{updated['id']}:{marker_hash}",
+        )
+    except Exception as exc:
+        logger.info('回看里程碑写入跳过: %s', exc)
+    return updated
 
 
 def remove_decision_card(user_id, decision_id):

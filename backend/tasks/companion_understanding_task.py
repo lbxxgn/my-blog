@@ -35,3 +35,8 @@ def process_backfill_batch_task(run_id, attempts=1, max_attempts=3):
             updates['status'] = 'failed'
         update_companion_understanding_run(run_id, updates)
         raise
+
+
+def process_proactive_task(user_id):
+    from backend.services.companion_living import run_proactive_check
+    return run_proactive_check(user_id)

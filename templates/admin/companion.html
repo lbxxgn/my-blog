@@ -15,6 +15,8 @@
      data-understanding-status-url="{{ url_for('companion.api_companion_understanding_status') }}"
      data-cancel-url="{{ url_for('companion.api_companion_backfill_cancel') }}"
      data-assertions-url="{{ url_for('companion.api_companion_assertions') }}"
+     data-rules-url="{{ url_for('companion.api_companion_rules') }}"
+     data-misreads-url="{{ url_for('companion.api_companion_misreads') }}"
      data-exclusion-url="{{ url_for('companion.api_companion_exclusion_toggle') }}"
      data-reinclude-template="{{ url_for('companion.api_companion_noise_reinclude', post_id=0) }}"
      data-memory-url="{{ url_for('companion.api_companion_memories') }}"
@@ -49,6 +51,10 @@
                 <label class="companion-setting-row">
                     <input type="checkbox" name="include_unpublished" {% if settings.include_unpublished %}checked{% endif %}>
                     <span><strong>允许读取未发布文章与草稿状态记录</strong><small>默认只读取已发布内容。</small></span>
+                </label>
+                <label class="companion-setting-row">
+                    <input type="checkbox" name="proactive_enabled" {% if settings.proactive_enabled %}checked{% endif %}>
+                    <span><strong>允许低频主动接回（出现在你们的对话流里）</strong><small>只接回到期回看、约定续聊、重要新证据或直接冲突；间隔至少 3 天、同话题冷却 14 天、夜间 22:00–08:00 安静，没话说就保持沉默。你还可选外部定时命令 flask companion-proactive。</small></span>
                 </label>
                 <fieldset class="companion-source-filter-fieldset">
                     <legend>不参与长期理解的分类（勾选后排除）</legend>
@@ -127,6 +133,40 @@
             <div class="companion-assertion-list" id="companion-assertion-list">
                 <p class="companion-empty">正在读取…</p>
             </div>
+        </section>
+
+        <section class="companion-panel" id="companion-rules-section">
+            <div class="companion-section-header">
+                <div>
+                    <h3>相处方式规则</h3>
+                    <p>你希望它怎样对你说话、什么时候别讲道理。优先级：你当句的明确指令 &gt; 已生效的相处规则 &gt; 下拉选择的交流方式。推断出来的候选规则只有你确认后才会生效。</p>
+                </div>
+            </div>
+            <form class="companion-assertion-form" id="companion-rule-form">
+                <label class="companion-field">
+                    <span>明确告诉它一条相处规则</span>
+                    <textarea name="rule" rows="2" maxlength="600" required placeholder="例如：我倾诉烦躁时先陪我骂两句、别急着分析我或给建议。"></textarea>
+                </label>
+                <div class="companion-form-actions">
+                    <input type="text" name="condition" maxlength="200" placeholder="适用情形（可留空表示通用）：如 我下班喊累时">
+                    <button type="submit" class="btn btn-sm btn-primary">保存并立即生效</button>
+                    <span class="companion-status" id="companion-rule-status" role="status"></span>
+                </div>
+            </form>
+            <h4 class="companion-subheading">已生效</h4>
+            <div id="companion-rules-active"><p class="companion-empty">正在读取…</p></div>
+            <h4 class="companion-subheading">待你确认的候选规则（未生效）</h4>
+            <div id="companion-rules-proposed"><p class="companion-empty">正在读取…</p></div>
+        </section>
+
+        <section class="companion-panel" id="companion-misreads-section">
+            <div class="companion-section-header">
+                <div>
+                    <h3>它的误读笔记（AI 的自我修正，不是你的缺点）</h3>
+                    <p>这里记录的是“AI 自己容易把你误读成什么、你纠正它的原话是什么”。下次遇到相似情境它会先自检；你觉得它笔记本身记错了，可以停用。</p>
+                </div>
+            </div>
+            <div id="companion-misreads-list"><p class="companion-empty">正在读取…</p></div>
         </section>
 
         <details class="companion-panel companion-disclosure" open>

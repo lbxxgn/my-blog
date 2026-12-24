@@ -13,6 +13,9 @@
      data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
      data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
      data-decisions-url="{{ url_for('companion.api_companion_decisions') }}"
+     data-living-context-url="{{ url_for('companion.api_companion_living_context') }}"
+     data-threads-url="{{ url_for('companion.api_companion_threads') }}"
+     data-proactive-feedback-url="{{ url_for('companion.api_companion_proactive_feedback') }}"
      data-settings-page-url="{{ url_for('companion.companion_admin_page') }}"
      data-selected-post-id="{{ selected_post.id if selected_post else '' }}"
      data-selected-post-title="{{ selected_post.title if selected_post else '' }}">
@@ -50,17 +53,19 @@
             </div>
             {% endif %}
 
+            <div class="companion-chat-layout">
             <div class="companion-chat-surface" data-companion-chat
                  data-kind="{{ 'post' if selected_post else 'general' }}"
                  data-post-id="{{ selected_post.id if selected_post else '' }}"
                  data-compact="0" data-autoload="1"
                  data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
                  data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
+                 data-proactive-feedback-url="{{ url_for('companion.api_companion_proactive_feedback') }}"
                  data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
                 <div class="companion-conversation-intro">
                     <div>
                         <h1>{{ '关于这条记录，慢慢聊' if selected_post else '我在。今天想从哪里说起？' }}</h1>
-                        <p>不用组织好语言，也不用急着得出结论。我会结合你的记录、你纠正过我的地方和我们聊过的内容来听。</p>
+                        <p>不用组织好语言。我会按此刻的话题去翻你的原话与经历，也会坦白哪里还没拿准；你纠正过我的地方，我会记成自己的提醒。</p>
                     </div>
                 </div>
 
@@ -99,11 +104,51 @@
                             </select>
                         </label>
                         <span class="companion-status" data-chat-status role="status" aria-live="polite"></span>
+                        <button type="button" class="btn btn-sm companion-blind-toggle" data-chat-blind
+                                aria-pressed="false"
+                                title="只用你此刻说的处境与权限允许的作者原文片段独立判断；不看画像、既有标签、偏好结论或历史对话印象">不带过去印象看一次</button>
                         <button type="button" class="btn btn-sm companion-make-decision" data-make-decision hidden>整理成决策卡</button>
                         <button type="submit" class="btn btn-primary" data-chat-send>发送</button>
                     </div>
                     <p class="companion-chat-footnote">对话只有你能看到。伴侣是 AI，会在重要判断上保留不确定性，最终决定始终由你来做。</p>
                 </form>
+            </div>
+
+            {% if not selected_post %}
+            <aside class="companion-living-rail" aria-label="我们最近的便签">
+                <details class="companion-living-card" data-living-notes-card open>
+                    <summary>我们最近在弄明白的</summary>
+                    <div class="companion-living-notes" data-living-notes>
+                        <p class="companion-status">正在整理便签…</p>
+                    </div>
+                    <form class="companion-thread-form" data-thread-form>
+                        <label class="sr-only" for="companion-thread-input">新长期问题</label>
+                        <input id="companion-thread-input" type="text" maxlength="200"
+                               placeholder="放一个想慢慢弄明白的问题…" data-thread-input>
+                        <button type="submit" class="btn btn-sm">放上</button>
+                    </form>
+                    <p class="companion-status" data-thread-status role="status" aria-live="polite"></p>
+                    <details class="companion-living-subdetails">
+                        <summary>长期问题列表（最多同时 3 个）</summary>
+                        <div data-thread-list></div>
+                    </details>
+                </details>
+
+                <details class="companion-living-card" data-living-portrait-card>
+                    <summary>此刻我眼中的你</summary>
+                    <div class="companion-living-portrait">
+                        {% if profile.paragraphs %}
+                        {% for paragraph in profile.paragraphs[:3] %}
+                        <p>{{ paragraph.text }}</p>
+                        {% endfor %}
+                        {% else %}
+                        <p>我还在慢慢认识你。这册画像只写给你读，不会变成标签塞回对话里限制你。</p>
+                        {% endif %}
+                    </div>
+                    <button type="button" class="btn btn-sm" data-goto-profile>读完整小册子与依据</button>
+                </details>
+            </aside>
+            {% endif %}
             </div>
         </section>
 
@@ -148,6 +193,10 @@
                         <span>适合回看的日期</span>
                         <input type="date" name="review_at">
                     </label>
+                    <label class="companion-field companion-field-wide">
+                        <span>证伪信号（可选：未来出现什么具体事实，就说明现在的判断要调整？伴侣也会给建议）</span>
+                        <input type="text" name="falsifier_signal" maxlength="400" placeholder="例如：连续两周新岗位的自主决策时间仍少于每天 1 小时">
+                    </label>
                 </div>
                 <div class="companion-form-actions">
                     <button type="submit" class="btn btn-primary" id="companion-submit-decision">结合我的记录一起分析</button>
@@ -166,7 +215,7 @@
                 <div class="companion-section-heading">
                     <div>
                         <h2>你在我眼里的样子</h2>
-                        <p>这不是人格测评，也不是一条条标签。是我把你的日常、你在意的东西、内心拉扯和真实选择放在一起后，对你现阶段的理解。</p>
+                        <p>这是一册写给你本人读的完整文章，写清你怎样活着、怎样被处境触发、又怎样长出新的走法。它不会作为标签背景塞回对话模型，聊天时我会按你当下问的事临时查证。</p>
                     </div>
                     <a class="btn btn-sm" href="{{ url_for('companion.companion_admin_page') }}">依据与纠正</a>
                 </div>
@@ -178,7 +227,7 @@
                     <div class="companion-hypotheses-heading">
                         <div>
                             <h3>它正在验证的理解</h3>
-                            <p>单篇观察不会直接变成这里。只有达到独立天数与时间跨度门槛的推断，或你明确表达过的内容，才进入正式画像。</p>
+                            <p>单篇观察不会直接变成稳定结论。回路、章节与倾向分别经过独立天数、时间跨度与反证门槛验证；“独特结果/另一条路的证据”用来照亮新可能，不会被当成反例压低。</p>
                         </div>
                         <select id="companion-hypothesis-filter" aria-label="筛选理解状态">
                             <option value="supported,confirmed,contested">支持、确认与有争议的</option>

@@ -16,6 +16,9 @@
         var startButton = root.querySelector('[data-chat-start]');
         var statusEl = root.querySelector('[data-chat-status]');
         var makeDecisionButton = root.querySelector('[data-make-decision]');
+        var blindButton = root.querySelector('[data-chat-blind]');
+        var blindArmed = false;
+        var backgroundTimers = [];
         var state = { messages: [], busy: false, loading: false };
 
         function emptyCopy() {
@@ -36,7 +39,10 @@
         function render(messages) {
             state.messages = (messages || []).slice();
             var copy = emptyCopy();
-            var renderOptions = Object.assign({ compact: compact }, copy);
+            var renderOptions = Object.assign({
+                compact: compact,
+                proactiveFeedbackUrl: urls.proactiveFeedbackUrl || '/api/companion/proactive/feedback'
+            }, copy);
             global.Companion.renderMessages(state.messages, messagesEl, renderOptions);
             if (startButton) startButton.hidden = state.messages.length > 0;
             syncMode();
@@ -74,6 +80,39 @@
             if (makeDecisionButton) makeDecisionButton.hidden = !decisionMode;
         }
 
+        function syncBlindButton() {
+            if (!blindButton) return;
+            blindButton.setAttribute('aria-pressed', blindArmed ? 'true' : 'false');
+            blindButton.classList.toggle('is-active', blindArmed);
+        }
+
+        function messagesSignature(list) {
+            if (!list || !list.length) return '0:0';
+            return list.length + ':' + list[list.length - 1].id;
+        }
+
+        function scheduleBackgroundRefresh() {
+            if (kind !== 'general') return;
+            backgroundTimers.forEach(function (timer) { global.clearTimeout(timer); });
+            backgroundTimers = [];
+            [4500, 12000].forEach(function (delay) {
+                backgroundTimers.push(global.setTimeout(async function () {
+                    if (state.busy || state.loading || (global.document && global.document.hidden)) return;
+                    if (root.dataset.loaded !== '1') return;
+                    try {
+                        var url = urls.generalUrl + '?limit=' + (compact ? 20 : 50);
+                        var data = await global.Companion.request(url);
+                        var fresh = data.messages || [];
+                        if (messagesSignature(fresh) !== messagesSignature(state.messages)) {
+                            render(fresh);
+                        }
+                    } catch (error) {
+                        // 静默失败不影响正在进行的对话
+                    }
+                }, delay));
+            });
+        }
+
         function setBusy(busy, text) {
             state.busy = busy;
             if (sendButton) sendButton.disabled = busy;
@@ -92,6 +131,10 @@
                 var data = await global.Companion.request(url);
                 render(data.messages || []);
                 root.dataset.loaded = '1';
+                if (!root.dataset.bgScheduled) {
+                    root.dataset.bgScheduled = '1';
+                    scheduleBackgroundRefresh();
+                }
             } catch (error) {
                 renderLoadError(error.message);
             } finally {
@@ -107,13 +150,22 @@
                 return;
             }
             var mode = modeSelect ? modeSelect.value : (urls.defaultMode || 'understand');
+            var useBlind = blindArmed;
+            if (useBlind) {
+                blindArmed = false;
+                syncBlindButton();
+            }
             render(state.messages);
             global.Companion.appendMessageNode(
                 messagesEl, 'user', message || '请先读读这条记录', 'is-pending');
-            global.Companion.appendMessageNode(messagesEl, 'assistant', '我在想想……', 'is-typing');
-            setBusy(true, kind === 'post' && allowEmpty ? '伴侣正在读这条记录…' : '伴侣正在听，也在想你说过的话…');
+            global.Companion.appendMessageNode(
+                messagesEl, 'assistant', useBlind ? '我在用两个视角分别想……' : '我在想想……', 'is-typing');
+            setBusy(true, useBlind
+                ? '双视角对照中：一个熟悉你，一个不带过去印象，会比平常多几秒…'
+                : (kind === 'post' && allowEmpty ? '伴侣正在读这条记录…' : '伴侣正在听，也在想你说过的话…'));
 
             var payload = { message: message, mode: mode, compact: compact };
+            if (useBlind) payload.blind = true;
             if (kind === 'post') payload.post_id = postId;
             try {
                 var url = kind === 'post' ? urls.conversationUrl : urls.generalUrl;
@@ -142,6 +194,18 @@
         }
 
         if (modeSelect) modeSelect.addEventListener('change', syncMode);
+        if (blindButton) {
+            blindButton.addEventListener('click', function () {
+                blindArmed = !blindArmed;
+                syncBlindButton();
+                if (blindArmed) {
+                    setStatus('下一次发送会用双视角对照（只看当前处境与原始片段 vs 结合你的历史理解）', false);
+                } else {
+                    setStatus('', false);
+                }
+                if (blindArmed && input) input.focus();
+            });
+        }
         if (input) {
             input.addEventListener('input', resizeInput);
             input.addEventListener('keydown', function (event) {
@@ -204,6 +268,7 @@
         };
         root.companionChat = controller;
         syncMode();
+        syncBlindButton();
         if (urls.autoload !== '0') load(false);
         return controller;
     }
