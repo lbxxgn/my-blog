@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_companion_profile.html" import companion_profile_panel %}
 
-{% block title %}伴侣设置 - {{ site_name }}{% endblock %}
+{% block title %}{{ companion_name }}设置 - {{ site_name }}{% endblock %}
 {% block page_type %}admin{% endblock %}
 
 {% block head %}
@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="container companion-admin" id="companion-admin-page"
+<div class="container companion-admin" id="companion-admin-page" data-companion-name="{{ companion_name }}"
      data-settings-url="{{ url_for('companion.api_companion_settings') }}"
      data-bootstrap-url="{{ url_for('companion.api_companion_backfill_start') }}"
      data-understanding-status-url="{{ url_for('companion.api_companion_understanding_status') }}"
@@ -24,7 +24,7 @@
      data-review-generate-url="{{ url_for('companion.api_companion_review_generate', period=current_period) }}">
     <div class="dashboard-header companion-admin-header">
         <div>
-            <h2>伴侣设置</h2>
+            <h2>{{ companion_name }}设置</h2>
             <p class="companion-admin-subtitle">管理阅读范围、原始线索和长期理解。日常陪伴从首页右侧或具体文章里直接开始。</p>
         </div>
         <a class="btn btn-primary" href="{{ url_for('companion.companion_page') }}">进入全屏对话</a>
@@ -32,7 +32,7 @@
 
     {% if not ai_configured %}
     <div class="companion-notice">
-        伴侣需要对话模型才能工作。请先到 <a href="{{ url_for('ai.ai_settings') }}">AI 设置</a> 完成配置并启用模型。
+        {{ companion_name }}需要对话模型才能工作。请先到 <a href="{{ url_for('ai.ai_settings') }}">AI 设置</a> 完成配置并启用模型。
     </div>
     {% endif %}
 
@@ -42,7 +42,7 @@
             <form id="companion-settings-form">
                 <label class="companion-setting-row">
                     <input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}>
-                    <span><strong>启用个人伴侣</strong><small>开启后首页会出现简易对话框，具体文章页也会出现“和这条聊聊”。</small></span>
+                    <span><strong>启用{{ companion_name }}</strong><small>开启后首页会出现简易对话框，具体文章页也会出现“和这条聊聊”。</small></span>
                 </label>
                 <label class="companion-setting-row">
                     <input type="checkbox" name="include_private" {% if settings.include_private %}checked{% endif %}>
@@ -57,7 +57,7 @@
                     <span><strong>允许低频主动接回（出现在你们的对话流里）</strong><small>只接回到期回看、约定续聊、重要新证据或直接冲突；间隔至少 3 天、同话题冷却 14 天、夜间 22:00–08:00 安静，没话说就保持沉默。你还可选外部定时命令 flask companion-proactive。</small></span>
                 </label>
                 <div class="companion-setting-row companion-voice-settings" style="display:block">
-                    <strong>伴侣性格与说话方式</strong>
+                    <strong>{{ companion_name }}性格与说话方式</strong>
                     <small>留空时使用内置的自然朋友人设。想让它有自己的名字、性格底色和说话习惯，可以直接写一段话（1500 字内）。</small>
                     <textarea name="persona_prompt" rows="3" maxlength="1500" style="width:100%;margin-top:6px" placeholder="例如：你叫阿迟，跟作者认识两年了。说话直、短，有点冷幽默，不怕泼冷水但绝不损人。你自己最烦形式主义……">{{ settings.persona_prompt }}</textarea>
                 </div>
@@ -74,7 +74,7 @@
                         <small>非思考模式下温度才会生效；DeepSeek 思考开启时模型会自动忽略温度参数。</small>
                     </label>
                     <label style="flex:1;min-width:200px">
-                        <strong>伴侣专用对话模型</strong><br>
+                        <strong>{{ companion_name }}专用对话模型</strong><br>
                         <input type="text" name="chat_model" maxlength="120" style="width:100%" value="{{ settings.chat_model }}" placeholder="留空沿用 AI 设置（如改填 deepseek-v4-pro）">
                         <small>只影响对话回复，不影响后台打标签与记忆抽取（后台仍用 AI 设置里的模型）。</small>
                     </label>
@@ -96,7 +96,7 @@
                         {% else %}<span class="companion-status">还没有标签</span>{% endfor %}
                     </div>
                 </fieldset>
-                <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。伴侣对话、画像、断言和决策卡也不会公开展示。</p>
+                <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。{{ companion_name }}对话、画像、断言和决策卡也不会公开展示。</p>
                 <div class="companion-form-actions">
                     <button type="submit" class="btn btn-sm btn-primary">保存设置</button>
                     <span id="companion-settings-status" class="companion-status" role="status"></span>

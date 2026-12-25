@@ -31,6 +31,12 @@
         };
     }
 
+    function assistantDisplayName() {
+        var root = document.querySelector('[data-companion-name]');
+        var value = root && root.getAttribute('data-companion-name');
+        return (value || '').trim() || '伴侣';
+    }
+
     function toast(message, type) {
         if (typeof global.showAppToast === 'function') {
             global.showAppToast(message, type || 'success');
@@ -96,7 +102,7 @@
                 item.appendChild(box);
             } else if (kind === 'proactive') {
                 item.classList.add('is-proactive');
-                var label = element('span', 'companion-message-role', '伴侣 · 主动接回');
+                var label = element('span', 'companion-message-role', assistantDisplayName() + ' · 主动接回');
                 item.appendChild(label);
                 if (meta.generated_at) {
                     item.appendChild(element('span', 'companion-message-time-note', '发于 ' + String(meta.generated_at).slice(5, 16)));
@@ -121,7 +127,9 @@
                 actions.appendChild(lessButton);
                 item.appendChild(actions);
             } else {
-                var roleText = message.role === 'user' ? '我' : (meta.blind ? '伴侣 · 双视角' : '伴侣');
+                var roleText = message.role === 'user' ? '我' : (
+                    meta.blind ? assistantDisplayName() + ' · 双视角' : assistantDisplayName()
+                );
                 item.appendChild(element('span', 'companion-message-role', roleText));
                 if (message.role === 'assistant' && meta.blind && meta.blind.reply) {
                     item.classList.add('has-dual');
@@ -211,7 +219,7 @@
 
     function appendMessageNode(container, role, text, extraClass) {
         var item = element('div', 'companion-message is-' + role + (extraClass ? ' ' + extraClass : ''));
-        item.appendChild(element('span', 'companion-message-role', role === 'user' ? '我' : '伴侣'));
+        item.appendChild(element('span', 'companion-message-role', role === 'user' ? '我' : assistantDisplayName()));
         item.appendChild(element('div', 'companion-message-content', text));
         container.appendChild(item);
         container.scrollTop = container.scrollHeight;
@@ -381,7 +389,7 @@
                 }
                 if (run && run.status === 'failed') {
                     button.disabled = false;
-                    statusEl.textContent = run.error || '前期回填失败，请到伴侣设置里查看详情后重试。';
+                    statusEl.textContent = run.error || '前期回填失败，请到设置里查看详情后重试。';
                     return;
                 }
                 if (run && run.status === 'cancelled') {

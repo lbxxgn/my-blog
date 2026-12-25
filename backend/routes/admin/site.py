@@ -11,6 +11,7 @@ from backend.models import (
     get_site_setting,
     set_site_setting,
     get_site_identity,
+    get_companion_display_name,
 )
 from backend.auth_decorators import login_required, admin_required
 from backend.utils.site_icon import (
@@ -74,6 +75,7 @@ def site_settings():
         icon_crop=get_site_setting('icon_crop', ''),
         icon_version=get_site_icon_version(),
         identity=identity,
+        companion_name=get_companion_display_name(),
     )
 
 
@@ -94,7 +96,7 @@ def site_icon_source():
 @login_required
 @admin_required
 def update_site_identity():
-    """保存站点名称、描述与作者。"""
+    """保存站点名称、描述、作者与对话助手名称。"""
     site_name = (request.form.get('site_name') or '').strip()
     site_description = (request.form.get('site_description') or '').strip()
     site_author = (request.form.get('site_author') or '').strip()
@@ -104,9 +106,18 @@ def update_site_identity():
     if len(site_name) > 80 or len(site_description) > 300 or len(site_author) > 80:
         flash('站点信息过长，请缩短后重试', 'error')
         return redirect(url_for('admin.site_settings'))
+    companion_name = ' '.join((request.form.get('companion_display_name') or '').split())
+    if len(companion_name) > 24:
+        flash('对话助手名称不能超过 24 个字', 'error')
+        return redirect(url_for('admin.site_settings'))
     set_site_setting('site_name', site_name)
     set_site_setting('site_description', site_description)
     set_site_setting('site_author', site_author)
+    if 'companion_display_name' in request.form:
+        if companion_name:
+            set_site_setting('companion_display_name', companion_name)
+        else:
+            delete_site_setting('companion_display_name')
     flash('站点信息已更新', 'success')
     return redirect(url_for('admin.site_settings'))
 

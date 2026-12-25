@@ -15,6 +15,7 @@ __all__ = [
     'delete_site_setting',
     'get_site_icon_version',
     'get_site_identity',
+    'get_companion_display_name',
 ]
 
 
@@ -105,3 +106,10 @@ def get_site_identity(defaults=None):
 def get_site_icon_version():
     """返回自定义图标的版本号（用于缓存失效），无自定义图标时为 '0'。"""
     return get_site_setting('icon_version') or '0'
+
+
+def get_companion_display_name():
+    """返回全站助手展示名称，未配置或配置异常时回退为“伴侣”。"""
+    value = get_site_setting('companion_display_name', '')
+    value = ' '.join(str(value or '').split())
+    return value if value and len(value) <= 24 else '伴侣'
