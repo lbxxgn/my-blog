@@ -11,16 +11,31 @@ class CompanionAINotConfigured(Exception):
     pass
 
 
-def create_companion_provider(user_id):
+def create_companion_provider(user_id, use_chat_model=False):
     config = get_user_ai_config(user_id)
     if not config or not config.get('ai_tag_generation_enabled') or not config.get('ai_api_key'):
         raise CompanionAINotConfigured('请先在 AI 设置中启用并配置对话模型')
+    model = config.get('ai_model')
+    if use_chat_model:
+        try:
+            from backend.models import get_companion_settings
+            model = get_companion_settings(user_id).get('chat_model') or model
+        except Exception:
+            pass
     return TagGenerator.create_provider(
         config.get('ai_provider', 'dashscope'),
         config['ai_api_key'],
-        config.get('ai_model'),
+        model,
         base_url=config.get('ai_base_url'),
     )
+
+
+def text_call_options(provider, thinking_level='default'):
+    """只为支持 thinking_level 的 Provider 传递该参数，避免自定义测试桩或第三方实现报 TypeError。"""
+    if thinking_level and thinking_level != 'default' and getattr(
+            provider, 'SUPPORTS_THINKING_LEVEL', False):
+        return {'thinking_level': thinking_level}
+    return {}
 
 
 def extract_memory_candidates(post, existing_memories, provider=None):
@@ -61,6 +76,7 @@ def extract_memory_candidates(post, existing_memories, provider=None):
         ),
         temperature=0.2,
         max_tokens=1600,
+        **text_call_options(provider, 'off'),
     )
     text = (result.get('text') or '').strip()
     try:

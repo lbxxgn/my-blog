@@ -29,7 +29,13 @@
                         include_unpublished: settingsForm.elements.include_unpublished.checked,
                         proactive_enabled: settingsForm.elements.proactive_enabled.checked,
                         excluded_category_ids: checkedValues('excluded_category_ids'),
-                        excluded_tag_ids: checkedValues('excluded_tag_ids')
+                        excluded_tag_ids: checkedValues('excluded_tag_ids'),
+                        persona_prompt: settingsForm.elements.persona_prompt
+                            ? settingsForm.elements.persona_prompt.value : '',
+                        chat_thinking_level: settingsForm.elements.chat_thinking_level
+                            ? settingsForm.elements.chat_thinking_level.value : 'auto',
+                        chat_model: settingsForm.elements.chat_model
+                            ? settingsForm.elements.chat_model.value : ''
                     }));
                     status.textContent = '已保存，正在刷新…';
                     global.setTimeout(function () { global.location.reload(); }, 300);

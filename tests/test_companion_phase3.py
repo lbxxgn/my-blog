@@ -21,6 +21,7 @@ from backend.models import (
 from backend.services.companion import chat_general
 from backend.services.companion_profile import get_profile_ai_context
 from backend.services.task_queue import run_pending_tasks
+from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -65,7 +66,7 @@ class Phase3Provider:
             selected = ([{'post_id': int(match.group(1)), 'excerpt': match.group(2)[:350], 'reason': '相关'}]
                         if match else [])
             text = json.dumps({'selected': selected}, ensure_ascii=False)
-        elif '证据约束的自然回应' in prompt:
+        elif CHAT_RESPONSE_MARKER in prompt:
             block_match = re.search(r'<related_evidence>(.*?)</related_evidence>', prompt, re.DOTALL)
             pids = [int(value) for value in re.findall(r'记录 ID (\d+)', block_match.group(1) if block_match else '')][:1]
             aids = [int(value) for value in re.findall(r'断言 ID (\d+)', prompt)][:2]

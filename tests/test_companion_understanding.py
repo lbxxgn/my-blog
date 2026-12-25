@@ -37,6 +37,7 @@ from backend.services.companion_understanding import (
     start_backfill_run,
 )
 from backend.services.task_queue import run_pending_tasks
+from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -140,7 +141,7 @@ class DeepEngineProvider:
                 if len(selected) >= 3:
                     break
             text = json.dumps({'selected': selected}, ensure_ascii=False)
-        elif '证据约束的自然回应' in prompt:
+        elif CHAT_RESPONSE_MARKER in prompt:
             if self.plain_chat:
                 text = '这是纯文本兜底回应，没有给来源 ID。'
             else:
@@ -408,26 +409,40 @@ def test_chat_explicit_correction_and_undo_and_manual_assertions(client, test_us
     assert client.patch(f"/api/companion/assertions/{created.get_json()['assertion']['id']}", json={'status': 'superseded'}).status_code == 404
 
 
-def test_deep_chat_sources_only_actually_used_and_fake_quote_triggers_retry(test_user):
+def test_deep_chat_sources_validated_without_quote_retry(test_user):
     user_id = test_user['id']
     p1 = _post(user_id, '时间分配经历', '<p>我重视自主安排，上次调整日程后效率好了很多。</p>')
     p2 = _post(user_id, '另一个自主安排经历', '<p>我重视自主安排，这次换团队后沟通更顺畅。</p>')
     _enable(user_id)
     provider = DeepEngineProvider()
-    provider.fake_quote_first = True
 
-    provider.chat_used_override = lambda prompt: [p1] + [999999] if '重试要求' not in prompt else [p1]
+    # 模型若仍按旧习惯返回 JSON，越界的来源 ID 会被丢弃，且不会触发第二次生成重试
+    provider.chat_used_override = lambda prompt: [p1] + [999999]
     result = chat_general(user_id, '我在时间分配上更看重什么', provider=provider)
     assert result['sources']
     assert {s['id'] for s in result['sources']} == {p1}
     assert all(s['id'] != p2 for s in result['sources'])
-    answer_calls = [c for c in provider.calls if '证据约束的自然回应' in c['prompt']]
-    assert len(answer_calls) == 2
-    assert '重试要求' in answer_calls[1]['prompt']
+    answer_calls = [c for c in provider.calls if CHAT_RESPONSE_MARKER in c['prompt']]
+    assert len(answer_calls) == 1
+    assert '重试要求' not in answer_calls[0]['prompt']
 
-    provider.plain_chat = True
-    plain = chat_general(user_id, '再说说另一个方面', provider=provider)
-    assert plain['sources'] == []
+    # 纯文本回复里的中文引号（如引用自己的话或修辞）不再触发伪引用重生成
+    class QuotedPlainProvider(DeepEngineProvider):
+        def generate_text(self, prompt, system_prompt=None, temperature=0.7, max_tokens=2000):
+            if CHAT_RESPONSE_MARKER in prompt:
+                self.calls.append({'prompt': prompt, 'system_prompt': system_prompt})
+                return {
+                    'text': '那句“你已经很努力了”你自己信吗？我看未必，别把客套话当成自己该达到的指标。',
+                    'tokens_used': 20, 'input_tokens': 10, 'output_tokens': 10,
+                    'model': 'fake', 'cost': 0, 'currency': 'CNY',
+                }
+            return super().generate_text(prompt, system_prompt, temperature, max_tokens)
+
+    qp = QuotedPlainProvider()
+    plain = chat_general(user_id, '我今天又被夸了但一点都开心不起来', mode='chat', provider=qp)
+    assert '你已经很努力了' in plain['answer']
+    qp_answer_calls = [c for c in qp.calls if CHAT_RESPONSE_MARKER in c['prompt']]
+    assert len(qp_answer_calls) == 1
 
 
 def test_profile_paragraph_provenance_and_source_revocation(test_user):

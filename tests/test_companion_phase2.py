@@ -27,6 +27,7 @@ from backend.services.companion_review import (
     request_monthly_review,
 )
 from backend.services.task_queue import run_pending_tasks
+from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -50,7 +51,7 @@ class FakeProvider:
             selected = ([{'post_id': int(match.group(1)), 'excerpt': match.group(2)[:350], 'reason': '直接相关'}]
                         if match else [])
             text = json.dumps({'selected': selected}, ensure_ascii=False)
-        elif '证据约束的自然回应' in prompt:
+        elif CHAT_RESPONSE_MARKER in prompt:
             block_match = re.search(r'<related_evidence>(.*?)</related_evidence>', prompt, re.DOTALL)
             ids = [int(value) for value in re.findall(r'记录 ID (\d+)', block_match.group(1) if block_match else '')][:2]
             text = json.dumps({
@@ -123,7 +124,7 @@ def test_general_chat_keeps_one_continuous_thread_and_sources(test_user):
     assert [message['role'] for message in second['messages']] == [
         'user', 'assistant', 'user', 'assistant',
     ]
-    answer_calls = [call for call in provider.calls if '证据约束的自然回应' in call['prompt']]
+    answer_calls = [call for call in provider.calls if CHAT_RESPONSE_MARKER in call['prompt']]
     assert len(answer_calls) == 2
     assert '我最近在犹豫怎样安排时间' in answer_calls[1]['prompt']
     assert '这是基于现有记录的回应' in answer_calls[1]['prompt']

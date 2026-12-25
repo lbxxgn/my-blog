@@ -498,34 +498,26 @@ def retrieve_evidence_candidates(user_id, positive_queries, counter_queries, set
         ordered = [item for item in ordered if item[score_key] > 0]
         if not ordered:
             return []
-        today = local_now().date()
-        buckets = {0: [], 1: [], 2: []}
+        # 优先相关度，保留“同一天最多 2 条”的多样性，不再跨时间桶轮询硬捞旧记录。
+        selected, day_counts = [], {}
         for item in ordered:
-            try:
-                from datetime import date
-                age = (today - date.fromisoformat(item['observed_at'])).days
-            except ValueError:
-                age = 0
-            buckets[0 if age <= 90 else 1 if age <= 365 else 2].append(item)
-        selected, used_dates = [], {}
-        day_counts = {}
-        # 先轮询不同时间段，避免所有证据都来自最近一周。
-        for round_index in range(len(ordered)):
-            progressed = False
-            for bucket_id in (0, 1, 2):
-                bucket = buckets[bucket_id]
-                while bucket and (day_counts.get(bucket[0]['observed_at'], 0) >= 2 or bucket[0]['id'] in used_dates):
-                    bucket.pop(0)
-                if bucket:
-                    item = bucket.pop(0)
-                    used_dates[item['id']] = True
-                    day_counts[item['observed_at']] = day_counts.get(item['observed_at'], 0) + 1
-                    selected.append(item)
-                    progressed = True
-                    if len(selected) >= count:
-                        return selected
-            if not progressed:
+            day = item['observed_at']
+            if day_counts.get(day, 0) >= 2:
+                continue
+            selected.append(item)
+            day_counts[day] = day_counts.get(day, 0) + 1
+            if len(selected) >= count:
                 break
+        # 候选高度集中在同一天导致没凑够时，用剩余高分候选补足名额
+        if len(selected) < count:
+            chosen_ids = {item['id'] for item in selected}
+            for item in ordered:
+                if item['id'] in chosen_ids:
+                    continue
+                selected.append(item)
+                chosen_ids.add(item['id'])
+                if len(selected) >= count:
+                    break
         return selected
 
     half = max(2, limit // 2)
@@ -824,7 +816,7 @@ def _source_from_evidence(ev):
     }
 
 
-def build_assertion_and_hypothesis_context(user_id, query, settings, max_assertions=12, max_hyps=5):
+def build_assertion_and_hypothesis_context(user_id, query, settings, max_assertions=12, max_hyps=5, concise=False):
     ensure_confirmed_memory_assertions(user_id)
     assertions = list_companion_assertions_for_ai(user_id, settings, limit=120)
     query_terms = _terms(query)
@@ -839,7 +831,8 @@ def build_assertion_and_hypothesis_context(user_id, query, settings, max_asserti
     for item in ranked_assertions:
         if len(chosen_assertions) >= max_assertions:
             break
-        if assertion_rank(item) > 0.15 or (generic_self and len(chosen_assertions) < 3):
+        min_fill = 1 if concise else 3
+        if assertion_rank(item) > 0.15 or (generic_self and len(chosen_assertions) < min_fill):
             chosen_assertions.append(item)
     chosen_assertions.sort(key=lambda item: item['id'])
 
@@ -876,13 +869,14 @@ def build_assertion_and_hypothesis_context(user_id, query, settings, max_asserti
 
     scored_hyps = sorted(hyps, key=lambda item: (hyp_score(item), item['updated_at']), reverse=True)
     chosen_hyps = [item for item in scored_hyps if hyp_score(item) > 0.12][:max_hyps]
-    if generic_self and len(chosen_hyps) < min(3, max_hyps):
+    min_hyp_fill = 1 if concise else min(3, max_hyps)
+    if generic_self and len(chosen_hyps) < min_hyp_fill:
         for item in scored_hyps:
             if hyp_score(item) < 0 or item in chosen_hyps:
                 continue
             if item['status'] in ('confirmed', 'supported') or item['confidence_level'] == 'high':
                 chosen_hyps.append(item)
-            if len(chosen_hyps) >= min(3, max_hyps):
+            if len(chosen_hyps) >= min_hyp_fill:
                 break
 
     hyp_lines = []
@@ -896,6 +890,25 @@ def build_assertion_and_hypothesis_context(user_id, query, settings, max_asserti
             else '多证据支持' if item['status'] == 'supported'
             else '存在争议（必须带条件和反例）'
         )
+        if concise:
+            hyp_lines.append(
+                f"假设 ID {item['id']}｜{label}｜适用条件：{item['scope_condition'] or '未限定'}｜"
+                f"{item['statement']}"
+            )
+            brief_counter = [ev for ev in item['evidence'] if ev['polarity'] == 'counter'][:1]
+            brief_exception = (item.get('exception_evidence') or [
+                ev for ev in item['evidence'] if ev['polarity'] == 'exception'])[:1]
+            for ev in brief_counter:
+                hyp_lines.append(f"  边界/反例（记录 ID {ev['post_id']}）：“{ev['quote']}”")
+            for ev in brief_exception:
+                hyp_lines.append(f"  独特结果/另一条路的证据（记录 ID {ev['post_id']}，说明做出过不同走法）：“{ev['quote']}”")
+            shown_brief = brief_counter + brief_exception
+            for ev in shown_brief:
+                extra_post_sources[ev['post_id']] = _source_from_evidence(ev)
+                corpus_quotes.append(ev['quote'])
+            allowed_hyps.append(item['id'])
+            hyp_sources[item['id']] = [_source_from_evidence(ev) for ev in shown_brief][:3]
+            continue
         basis = '作者明确自述类' if item['basis_kind'] == 'explicit' else '行为推断类'
         kind_label = {'loop': '处境回路', 'chapter': '正在展开的章节', 'pattern': '有条件倾向'}.get(
             item.get('hypothesis_kind'), '有条件倾向')
@@ -961,21 +974,25 @@ def _prepare_conversation_summary(user_id, conversation_id, provider, usage_resu
     conversation = get_companion_conversation(user_id, conversation_id) or {}
     total, _max_id = count_companion_messages(conversation_id)
     until_id = conversation.get('summary_until_id') or 0
-    if total < 36:
+    if total < 22:
         return conversation.get('summary_text') or ''
     with get_db_context() as conn:
         rows = conn.execute(
             'SELECT * FROM companion_messages WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 40',
             (conversation_id, until_id),
         ).fetchall()
-    if len(rows) < 16:
+    if len(rows) < 14:
         return conversation.get('summary_text') or ''
-    to_summarize = [dict(row) for row in rows[:-10]]
+    to_summarize = [dict(row) for row in rows[:-8]]
     summary, result = summarize_conversation_context(
         user_id, to_summarize, conversation.get('summary_text') or '', provider=provider)
     usage_results.append(result)
     update_companion_conversation_summary(conversation_id, user_id, summary, to_summarize[-1]['id'])
     return summary
+
+
+PAST_CUE_RE = re.compile(r'以前|过去|之前|上次|当年|那年|总是|一直|模式|为什么我总|你觉得我|了解我|老样子')
+DECISION_CUE_RE = re.compile(r'要不要|决定|纠结|选择|辞职|离职|换工作|转行|选哪个|哪条路')
 
 
 def build_deep_chat_sections(user_id, message, mode, settings, provider, post=None, prior_user_context=''):
@@ -985,29 +1002,47 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     )
 
     usage_results = []
-    base = build_assertion_and_hypothesis_context(user_id, message, settings)
+    casual_turn = (
+        mode == 'chat'
+        and len(message.strip()) <= 22
+        and not PAST_CUE_RE.search(message)
+        and not DECISION_CUE_RE.search(message)
+    )
+    base = build_assertion_and_hypothesis_context(
+        user_id, message, settings,
+        max_assertions=6 if casual_turn else 10,
+        max_hyps=1 if casual_turn else (2 if mode in ('chat', 'understand') else 4),
+        concise=True,
+    )
     agenda_key, agenda_label = detect_agenda(message)
     own_words = extract_user_own_words(user_id, message, settings)
 
     evidence_items = []
     if post is not None:
-        # 当前记录可以全文讨论，即使它被排除在长期画像之外。
+        # 当前记录可以全文讨论，即使它被排除在长期画像之外；控制上限防止超长文稀释上下文。
         author_text = post.get('author_text') or post.get('text') or ''
         evidence_items.append({
             'post_id': post['id'], 'title': post['title'],
             'created_at': post.get('observed_at') or post.get('created_at', '')[:10],
-            'excerpt': author_text[:30000], 'url': post['url'], 'is_current_post': True,
+            'excerpt': author_text[:10000], 'url': post['url'], 'is_current_post': True,
         })
-    else:
-        simple_chat = mode == 'chat' and len(message.strip()) < 14 and not re.search(r'以前|过去|为什么|总是|模式|觉得我|了解我', message)
-        if not simple_chat:
-            search_text = f'{prior_user_context}\n{message}' if prior_user_context else message
-            extra_queries = expand_cross_concept_queries(message, prior_user_context)
-            queries = [search_text] + extra_queries[:3]
-            positive_terms = ' '.join(term for term in sorted(_terms(search_text), key=len, reverse=True)[:10])
-            if positive_terms and positive_terms not in search_text:
-                queries.append(positive_terms)
-            candidates = retrieve_evidence_candidates(user_id, queries, [], settings, limit=14)
+
+    # 闲聊短句直接跳过检索；其余场景即使聊某篇文章也允许联想其他记录
+    if not casual_turn:
+        search_text = f'{prior_user_context}\n{message}' if prior_user_context else message
+        extra_queries = expand_cross_concept_queries(message, prior_user_context)
+        queries = [search_text] + extra_queries[:3]
+        positive_terms = ' '.join(term for term in sorted(_terms(search_text), key=len, reverse=True)[:10])
+        if positive_terms and positive_terms not in search_text:
+            queries.append(positive_terms)
+        candidate_limit = 10 if mode in ('chat', 'understand') else 14
+        candidates = retrieve_evidence_candidates(user_id, queries, [], settings, limit=candidate_limit)
+        current_post_id = post['id'] if post is not None else None
+        candidates = [c for c in candidates if c['id'] != current_post_id]
+
+        selected = []
+        # 日常 chat/understand 不再每轮多花一次 LLM 重排；深聊模式才做精排，且候选为空直接跳过。
+        if candidates and mode in ('clarify', 'perspective', 'decision'):
             rerank_question = (
                 f'对话里刚在谈的背景（用来理解指代）：{prior_user_context}\n当前问题：{message}'
                 if prior_user_context else message
@@ -1016,79 +1051,97 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
                 user_id, rerank_question, candidates, mode=mode, provider=provider)
             usage_results.append(result)
             candidate_map = {item['id']: item for item in candidates}
+            picked = []
             for item in selected:
                 candidate = candidate_map.get(item['post_id'])
                 if not candidate:
                     continue
                 excerpt = _norm(item['excerpt'])
-                if not excerpt or excerpt not in _norm(candidate['snippet']):
-                    continue
-                evidence_items.append({
-                    'post_id': candidate['id'], 'title': candidate['title'],
-                    'created_at': candidate['observed_at'], 'excerpt': excerpt,
-                    'url': f"/post/{candidate['id']}", 'is_current_post': False,
-                })
+                if excerpt and excerpt in _norm(candidate['snippet']):
+                    picked.append((candidate, excerpt))
+        else:
+            picked = [(c, c['snippet']) for c in candidates[:4]]
+
+        for candidate, excerpt in picked:
+            evidence_items.append({
+                'post_id': candidate['id'], 'title': candidate['title'],
+                'created_at': candidate['observed_at'],
+                'excerpt': excerpt[:600],
+                'url': f"/post/{candidate['id']}", 'is_current_post': False,
+            })
 
     evidence_lines = '\n\n'.join(
-        f"记录 ID {item['post_id']}｜{item['title'] or '未命名记录'}｜{item['created_at']}\n{item['excerpt']}"
+        f"记录 ID {item['post_id']}｜{item['title'] or '未命名记录'}｜{item['created_at']}"
+        f"{'（当前正在聊的记录）' if item.get('is_current_post') else ''}\n{item['excerpt']}"
         for item in evidence_items
-    ) or '（本次没有选出足够相关的历史原文；不要补造过去）'
+    ) or '（这次没有特别相关的过往记录，不用硬扯过去）'
     sources_by_post = {item['post_id']: {
         'id': item['post_id'], 'title': item['title'], 'url': item['url'], 'created_at': item['created_at'],
-    } for item in evidence_items}
+    } for item in evidence_items if not item.get('is_current_post')}
+    # 当前记录来源保留在 sources_by_post 中供内部去重过滤，但 run_deep_chat 不会把它当“引用历史”展示
+    if post is not None:
+        sources_by_post[post['id']] = {
+            'id': post['id'], 'title': post['title'], 'url': post['url'],
+            'created_at': post.get('created_at', ''),
+        }
     sources_by_post.update(base['extra_post_sources'])
 
     rules_text = build_interaction_rules_text(user_id)
     misread_text = build_misread_self_check_text(user_id, message)
-    inquiries_text = build_open_inquiries_text(user_id, settings)
-    own_words_text = '、'.join(own_words) if own_words else '（本批未提取到特殊个人比喻，按用户当句用语自然贴近即可）'
+    own_words_text = '、'.join(own_words) if own_words else '（无特殊比喻，按用户当句自然语气即可）'
 
-    section_text = f"""<interaction_rules>
-{rules_text}
-</interaction_rules>
+    parts = [f"<interaction_rules>\n{rules_text}\n</interaction_rules>"]
+    if mode != 'chat' or agenda_key != 'open':
+        parts.append(f"<agenda_hint>\n{agenda_label}\n</agenda_hint>")
+    response_guides = {
+        'chat': '本轮直接给出具体回应，像朋友随口接话，不写分析框架；默认 220 字以内（对方随口一句时一两句就好）。',
+        'understand': '本轮先接住对方最具体的感受或细节，再给最多一个你看得到的切入点；默认 260 字以内。',
+        'clarify': '本轮帮对方把混在一起的事实、担心和假设拆清楚，给一个能推进的视角；默认 320 字以内。',
+        'perspective': '本轮直说不同看法和依据，具体、不端着；默认 320 字以内。',
+        'decision': '本轮不替对方做决定，把核心取舍和一个最小验证方向说清楚；默认 380 字以内。',
+    }
+    parts.append(f"<response_guide>\n{response_guides.get(mode, response_guides['chat'])}\n</response_guide>")
+    parts.append(f"<user_assertions>\n{base['assertions_text']}\n</user_assertions>")
+    parts.append(f"<hypotheses>\n{base['hypotheses_text']}\n</hypotheses>")
+    misread_header = '（这是你过去容易犯的误读笔记，不是用户的缺点；没有新证据支撑就别套旧框架。）\n' if '误读成' in misread_text else ''
+    parts.append(f"<ai_misread_self_check>\n{misread_header}{misread_text}\n</ai_misread_self_check>")
+    parts.append(f"<related_evidence>\n{evidence_lines}\n</related_evidence>")
 
-<agenda_hint>
-{agenda_label}
-</agenda_hint>
+    if mode in ('clarify', 'perspective') or (len(message) >= 30 and ('？' in message or '?' in message)):
+        inquiries_text = build_open_inquiries_text(user_id, settings)
+        parts.append(f"<open_inquiries>\n{inquiries_text}\n</open_inquiries>")
+        corpus_inquiries = inquiries_text
+    else:
+        corpus_inquiries = ''
 
-<user_assertions>
-{base['assertions_text']}
-</user_assertions>
+    if mode == 'decision' or DECISION_CUE_RE.search(message):
+        decision_text = _decision_context_text(user_id)
+        parts.append(f"<decision_history>\n{decision_text}\n</decision_history>")
+    else:
+        decision_text = ''
 
-<hypotheses>
-{base['hypotheses_text']}
-</hypotheses>
+    # user_own_words 保留在尾部（供模型需要贴近表达时参考，弱引导）
+    parts.append(f"<user_own_words>\n{own_words_text}\n</user_own_words>")
+    section_text = '\n\n'.join(parts) + '\n'
 
-<user_own_words>
-{own_words_text}
-</user_own_words>
+    context_post_ids = []
+    for item in evidence_items:
+        if item['post_id'] not in context_post_ids:
+            context_post_ids.append(item['post_id'])
+    for pid in base['extra_post_sources']:
+        if pid not in context_post_ids:
+            context_post_ids.append(pid)
 
-<ai_misread_self_check>
-{misread_text}
-</ai_misread_self_check>
-
-<open_inquiries>
-{inquiries_text}
-</open_inquiries>
-
-<related_evidence>
-{evidence_lines}
-</related_evidence>
-
-<decision_history>
-{_decision_context_text(user_id)}
-</decision_history>
-"""
-    allowed_post_ids = [item['post_id'] for item in evidence_items]
-    if not post:
-        allowed_post_ids = list(dict.fromkeys(allowed_post_ids + list(base['extra_post_sources'].keys())))
+    allowed_post_ids = list(context_post_ids)
     corpus_parts = [item['excerpt'] for item in evidence_items]
     corpus_parts.extend(base['corpus_quotes'])
     corpus_parts.append(base['assertions_text'])
-    corpus_parts.extend((rules_text, misread_text, inquiries_text, own_words_text))
+    corpus_parts.extend((rules_text, misread_text, corpus_inquiries, decision_text, own_words_text))
     source_corpus = '\n'.join(corpus_parts)
     return {
         'text': section_text,
+        'context_text': section_text,
+        'context_post_ids': context_post_ids,
         'source_corpus': source_corpus,
         'allowed_post_ids': allowed_post_ids,
         'allowed_hypothesis_ids': base['allowed_hypothesis_ids'],
@@ -1166,12 +1219,18 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         prior_user_context='\n'.join(prior_user_messages),
     )
     usage_results.extend(sections.pop('usage_results'))
-    history_text = '\n'.join(
-        f"{'我' if item['role'] == 'user' else '伴侣'}：{item['content']}" for item in history[-20:]
-    ) or '（这次刚开始聊）'
+    # 历史以真实 user/assistant 角色传入模型；旧摘要作为背景资料放在动态上下文里（保护前缀缓存）。
+    sections['history_turns'] = [
+        {'role': item['role'], 'content': item['content']}
+        for item in history[-10:]
+        if item.get('role') in ('user', 'assistant') and (item.get('content') or '').strip()
+    ]
     if summary:
-        history_text = f"<earlier_conversation_summary>\n{summary}\n</earlier_conversation_summary>\n" + history_text
-    sections['text'] += f"\n<conversation_history>\n{history_text}\n</conversation_history>\n"
+        sections['text'] += f"\n<earlier_conversation_summary>\n{summary}\n</earlier_conversation_summary>\n"
+        sections['context_text'] = sections['text']
+    sections['persona_prompt'] = settings.get('persona_prompt') or ''
+    sections['thinking_override'] = settings.get('chat_thinking_level') or 'auto'
+    sections['chat_model'] = settings.get('chat_model') or ''
 
     blind_payload = None
     blind_sources = []

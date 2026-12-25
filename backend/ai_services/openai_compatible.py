@@ -30,6 +30,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     DEFAULT_PRICING = {'input': 0.001, 'output': 0.002}
     EXTRA_VALID_MODELS = []            # 定价表之外额外认可的型号（仅用于告警）
     ALLOW_ANY_MODEL = False            # 目录允许自定义模型时不校验模型清单
+    SUPPORTS_THINKING_LEVEL = True     # 支持 generate_text/chat_messages 的 thinking_level 参数
     API_KEY_PREFIX = 'sk-'             # API key 预期前缀，None 表示不检查
     CURRENCY = 'USD'
     CURRENCY_SYMBOL = '$'
@@ -95,19 +96,88 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             logger.error(f"Failed to initialize {self.PROVIDER_NAME} client: {str(e)}")
             raise
 
+    def _thinking_extra_body(self, thinking_level: str) -> Optional[Dict]:
+        """把统一的思考档位映射为 extra_body（不依赖特定版本 openai SDK 的参数签名）。
+
+        DeepSeek（含自建/反代指向 api.deepseek.com 的 custom provider）支持：
+        - off / none：关闭思考，避免思维链占用输出额度与「公文腔」；
+        - low / high / max：开启思考并指定强度。
+        其他服务商暂不强行注入私有参数，保持原有行为。
+        """
+        level = (thinking_level or 'default').strip().lower()
+        if level in ('', 'default'):
+            return None
+        base_url = (self.BASE_URL or '').lower()
+        if 'deepseek' not in base_url:
+            return None
+        if level in ('off', 'none'):
+            return {'thinking': {'type': 'disabled'}, 'reasoning_effort': 'none'}
+        if level in ('low', 'high', 'max'):
+            return {'thinking': {'type': 'enabled'}, 'reasoning_effort': level}
+        raise ValueError(f"不支持的思考强度档位: {thinking_level}")
+
     def _chat(self, system_prompt: str, user_prompt: str,
-              temperature: float, max_tokens: int):
+              temperature: float, max_tokens: int,
+              thinking_level: str = 'default'):
         """发起一次 chat completion，返回 (文本, usage)"""
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[
+        kwargs = {
+            'model': self.model,
+            'messages': [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        return response.choices[0].message.content.strip(), response.usage
+            'temperature': temperature,
+            'max_tokens': max_tokens,
+        }
+        extra_body = self._thinking_extra_body(thinking_level)
+        if extra_body:
+            kwargs['extra_body'] = extra_body
+        response = self.client.chat.completions.create(**kwargs)
+        return (response.choices[0].message.content or '').strip(), response.usage
+
+    def chat_messages(self, messages: List[Dict[str, str]],
+                      temperature: float = 0.9, max_tokens: int = 2000,
+                      thinking_level: str = 'default',
+                      response_format: Optional[Dict] = None) -> Dict[str, any]:
+        """按真实 user/assistant/system 角色序列对话（用于伴侣自然多轮，而非单条 prompt 塞历史）。"""
+        if not self.client:
+            self._init_client()
+
+        kwargs = {
+            'model': self.model,
+            'messages': list(messages),
+            'max_tokens': max_tokens,
+        }
+        # 思考模式下 DeepSeek 会静默忽略 temperature，传了也不报错；非思考模式下才生效。
+        if temperature is not None:
+            kwargs['temperature'] = temperature
+        extra_body = self._thinking_extra_body(thinking_level)
+        if extra_body:
+            kwargs['extra_body'] = extra_body
+        if response_format:
+            kwargs['response_format'] = response_format
+
+        try:
+            response = self.client.chat.completions.create(**kwargs)
+            text = (response.choices[0].message.content or '').strip()
+            usage = response.usage
+            cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens)
+            logger.info(f"{self.PROVIDER_NAME} chat_messages ({len(messages)} msgs, "
+                        f"{len(text)} chars), tokens: {usage.total_tokens}, "
+                        f"cost: {self.CURRENCY_SYMBOL}{cost:.6f}")
+            result = {'text': text, **self._usage_dict(usage, cost)}
+            prompt_details = getattr(usage, 'prompt_tokens_details', None)
+            cached_tokens = getattr(prompt_details, 'cached_tokens', None) if prompt_details else None
+            completion_details = getattr(usage, 'completion_tokens_details', None)
+            reasoning_tokens = getattr(completion_details, 'reasoning_tokens', None) if completion_details else None
+            if cached_tokens is not None:
+                result['cached_tokens'] = cached_tokens
+            if reasoning_tokens is not None:
+                result['reasoning_tokens'] = reasoning_tokens
+            return result
+        except Exception as e:
+            logger.error(f"{self.PROVIDER_NAME} chat_messages error: {str(e)}")
+            raise
 
     def _calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """按定价表估算调用成本（币种见 CURRENCY）"""
@@ -129,7 +199,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         prompt: str,
         system_prompt: str = None,
         temperature: float = 0.7,
-        max_tokens: int = 2000
+        max_tokens: int = 2000,
+        thinking_level: str = 'default'
     ) -> Dict[str, any]:
         """通用自由文本生成（每周回顾等无结构化输出要求的场景）"""
         if not self.client:
@@ -138,7 +209,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         try:
             text, usage = self._chat(
                 system_prompt or "你是一个乐于助人的中文写作助手。",
-                prompt, temperature=temperature, max_tokens=max_tokens)
+                prompt, temperature=temperature, max_tokens=max_tokens,
+                thinking_level=thinking_level)
 
             cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens)
 

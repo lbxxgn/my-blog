@@ -82,6 +82,9 @@ def get_companion_settings(user_id):
         'proactive_enabled': True,
         'excluded_category_ids': [],
         'excluded_tag_ids': [],
+        'persona_prompt': '',
+        'chat_thinking_level': 'auto',
+        'chat_model': '',
     }
     try:
         with get_db_context() as conn:
@@ -103,12 +106,18 @@ def get_companion_settings(user_id):
         _int_list(row['excluded_tag_ids_json']) if 'excluded_tag_ids_json' in keys else [])
     result['proactive_enabled'] = (
         bool(row['proactive_enabled']) if 'proactive_enabled' in keys else True)
+    thinking_level = row['chat_thinking_level'] if 'chat_thinking_level' in keys else 'auto'
+    result['chat_thinking_level'] = (
+        thinking_level if thinking_level in ('auto', 'off', 'low', 'high', 'max') else 'auto')
+    result['persona_prompt'] = (row['persona_prompt'] or '') if 'persona_prompt' in keys else ''
+    result['chat_model'] = (row['chat_model'] or '').strip() if 'chat_model' in keys else ''
     return result
 
 
 def update_companion_settings(user_id, enabled=False, include_private=False,
                               include_unpublished=False, excluded_category_ids=None,
-                              excluded_tag_ids=None, proactive_enabled=None):
+                              excluded_tag_ids=None, proactive_enabled=None,
+                              persona_prompt=None, chat_thinking_level=None, chat_model=None):
     current = get_companion_settings(user_id)
     excluded_categories = _int_list(
         current['excluded_category_ids'] if excluded_category_ids is None else excluded_category_ids)
@@ -116,6 +125,22 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
         current['excluded_tag_ids'] if excluded_tag_ids is None else excluded_tag_ids)
     proactive_value = (
         current.get('proactive_enabled', True) if proactive_enabled is None else bool(proactive_enabled))
+    extra_updates = {}
+    if persona_prompt is not None:
+        if not isinstance(persona_prompt, str) or len(persona_prompt.strip()) > 1500:
+            raise ValueError('人设提示不能超过 1500 字')
+        extra_updates['persona_prompt'] = persona_prompt.strip()
+    if chat_thinking_level is not None:
+        level = str(chat_thinking_level).strip().lower()
+        if level not in ('auto', 'off', 'low', 'high', 'max'):
+            raise ValueError('无效的思考强度档位')
+        extra_updates['chat_thinking_level'] = level
+    if chat_model is not None:
+        model_name = str(chat_model).strip()
+        if len(model_name) > 120 or any(ch in model_name for ch in '\n\r'):
+            raise ValueError('模型名称格式不正确')
+        extra_updates['chat_model'] = model_name
+
     with get_db_context() as conn:
         conn.execute(
             '''
@@ -138,6 +163,11 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
                 int(proactive_value),
             ),
         )
+        for column, value in extra_updates.items():
+            conn.execute(
+                f'UPDATE companion_settings SET {column} = ? WHERE user_id = ?',
+                (value, user_id),
+            )
         _mark_profile_stale(conn, user_id)
     return get_companion_settings(user_id)
 

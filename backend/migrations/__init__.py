@@ -58,6 +58,7 @@ MIGRATIONS = [
     ('020_companion_phase3', '伴侣完整自我画像与决策卡片闭环', 'backend.migrations.migrate_companion_phase3', 'migrate'),
     ('021_companion_understanding', '伴侣证据观察、反证假设、正式纠正与来源过滤', 'backend.migrations.migrate_companion_understanding', 'migrate'),
     ('022_companion_living_map', '伴侣相处规则、误读笔记、回路例外、长期问题、盲评与主动回看', 'backend.migrations.migrate_companion_living_map', 'migrate'),
+    ('023_companion_voice', '伴侣人设提示、思考强度档位与伴侣专用对话模型', 'backend.migrations.migrate_companion_voice', 'migrate'),
 ]
 
 
