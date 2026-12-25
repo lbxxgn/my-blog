@@ -1811,8 +1811,8 @@ GET /api/image/original-url?hash={abc123}
 ## 📚 相关文档
 
 - [系统架构文档](./ARCHITECTURE.md)
-- [部署指南](../DEPLOYMENT.md)
-- [快速启动](../QUICKSTART.md)
+- [部署指南](DEPLOYMENT.md)
+- [快速启动](QUICKSTART.md)
 - [文档索引](./README.md)
 
 ---

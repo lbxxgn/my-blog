@@ -478,8 +478,8 @@ tail -f logs/error.log
 3. **检查文档**
    - README.md - 项目总体说明
    - docs/ - 详细技术文档
-   - QUICKSTART.md - 快速启动指南
-   - DEPLOYMENT.md - 部署指南
+   - docs/QUICKSTART.md - 快速启动指南
+   - docs/DEPLOYMENT.md - 部署指南
 
 4. **回滚**
    ```bash

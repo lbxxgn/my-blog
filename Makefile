@@ -43,7 +43,7 @@ coverage:
 		--cov-fail-under=40
 
 clean-artifacts:
-	rm -rf .coverage .pytest_cache htmlcov
+	rm -rf .coverage backend/.coverage .pytest_cache .ruff_cache htmlcov backend/htmlcov
 	find . -path './.git' -prune -o -name '__pycache__' -type d -prune -exec rm -rf {} +
 	find . -path './.git' -prune -o -name '.DS_Store' -delete
 

@@ -144,7 +144,7 @@ sudo ./scripts/cleanup-https-sslip.sh
 ## 📚 使用文档
 
 详细使用方法请参考：
-- [部署指南](../DEPLOYMENT.md)
+- [部署指南](../docs/DEPLOYMENT.md)
 - [启动指南](../docs/startup.md)
 - [升级指南](../docs/upgrade.md)
 

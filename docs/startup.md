@@ -258,7 +258,7 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ```
 
-> 仓库提供了示例 [`simple-blog.service.example`](../simple-blog.service.example)，或使用 `scripts/install-service.sh` 交互式生成。
+> 仓库提供了示例 [`simple-blog.service.example`](../deploy/systemd/simple-blog.service.example)，或使用 `scripts/install-service.sh` 交互式生成。
 
 3. **启动和管理服务**
 ```bash

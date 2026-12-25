@@ -13,7 +13,7 @@
 #
 # 前置条件：
 #   1) 80 端口已对外放通（阿里云安全组入方向 + 系统防火墙）
-#   2) nginx 已按 nginx.conf.example 配置，并在 80 端口包含：
+#   2) nginx 已按 deploy/nginx/nginx.conf.example 配置，并在 80 端口包含：
 #        location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
 #
 # 完成后把提示的 server_name / 证书路径填进 nginx，并 reload。

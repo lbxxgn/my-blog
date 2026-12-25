@@ -97,8 +97,12 @@ my-blog/
 │   ├── js/                     # 传统脚本
 │   └── frontend/               # Vite 构建产物（不入库，npm run build 生成）
 ├── templates/                  # Jinja2 HTML 模板
-├── browser-extension/          # 浏览器扩展
-├── safari-extension/           # Safari 扩展
+├── extensions/                 # 浏览器与 Safari 扩展
+│   ├── browser/                # Chrome / Chromium 扩展（共享代码权威源）
+│   └── safari/                 # Safari 扩展
+├── deploy/                     # 部署配置模板
+│   ├── nginx/                  # Nginx 配置示例（HTTPS / 纯 HTTP / 自签证书）
+│   └── systemd/                # systemd service 示例
 ├── scripts/                    # 运维脚本
 │   ├── start.sh
 │   ├── upgrade.sh
@@ -122,12 +126,12 @@ my-blog/
 
 ### 快速开始
 - [快速启动](docs/startup.md) - 环境配置和启动
-- [快速升级参考](QUICKSTART.md) - 一行命令升级与启动
+- [快速升级参考](docs/QUICKSTART.md) - 一行命令升级与启动
 - [前端构建指南](docs/frontend-build.md) - React/Vite 知识库编辑器构建说明
 - [知识库重构说明](docs/knowledge-base-refactor.md) - 新版独立知识空间介绍
 
 ### 部署运维
-- [部署指南](DEPLOYMENT.md) - 完整部署文档
+- [部署指南](docs/DEPLOYMENT.md) - 完整部署文档
 
 ### 更多文档
 - [完整文档索引](docs/) - 所有文档的导航中心
@@ -165,7 +169,7 @@ make run
 项目支持以下部署方式：
 
 - **开发环境**：直接运行 `python backend/app.py`
-- **生产环境**：使用 `scripts/install-service.sh` 安装 systemd 服务（参考 [部署指南](DEPLOYMENT.md)）
+- **生产环境**：使用 `scripts/install-service.sh` 安装 systemd 服务（参考 [部署指南](docs/DEPLOYMENT.md)）
 - **Docker**：当前未提供 Docker 部署方案，请使用脚本或 systemd 方式部署
 
 ## 环境变量

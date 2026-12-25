@@ -181,8 +181,8 @@
 | AI 标签/摘要/续写/推荐/点评/合并 | 配置 chat 提供商 + API Key | 后台 AI 设置 `/admin/ai/configure` |
 | 个人伴侣 | 配置对话模型，并在后台设置阅读范围 | `/admin/companion`（配置）、首页右侧 / 文章内 / `/companion`（使用） |
 | 语义搜索 / 编辑器「相关」 | 配置 Embedding + 重建向量索引 | AI 设置「Embedding 服务」区块 |
-| Passkey / PWA | 站点运行在 **HTTPS** | 见 `DEPLOYMENT.md` HTTPS 章节 |
-| 浏览器 / Safari 扩展 | 生成 API Key 并在扩展中填写 | `python browser-extension/generate-api-key.py` |
+| Passkey / PWA | 站点运行在 **HTTPS** | 见 `docs/DEPLOYMENT.md` HTTPS 章节 |
+| 浏览器 / Safari 扩展 | 生成 API Key 并在扩展中填写 | `python extensions/browser/generate-api-key.py` |
 | 每周 AI 回顾自动执行 | crontab 定时 | `.venv/bin/flask --app backend.app weekly-review` |
 
 > Embedding 配置与排查详见 [`personal-features.md`](personal-features.md)。

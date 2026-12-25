@@ -112,7 +112,7 @@ openssl x509 -in server.pem -noout -issuer -dates              # issuer 应等�
 
 ### 2.3 nginx 配置
 
-`nginx-ssl-selfsigned.conf.example` 中的证书路径（默认 `/etc/ssl/my-blog/...`）：
+`deploy/nginx/nginx-ssl-selfsigned.conf.example` 中的证书路径（默认 `/etc/ssl/my-blog/...`）：
 
 ```nginx
 ssl_certificate     /etc/ssl/my-blog/server-fullchain.pem;
@@ -234,7 +234,7 @@ Safari / Chrome 使用系统钥匙串，加完即生效；若仍警告，彻底�
     默认复用已有 CA（`FORCE_CA=1` 强制更换），生成后自动 `openssl verify` 自检并打印 CA 指纹。
   - 日常续期只需重跑本脚本（会复用 CA，只重签服务器证书），客户端无需重装 CA。
 - `scripts/make-apple-cert-profile.sh`：把当前 `ca.pem` 打成 iPhone 用的 `.mobileconfig`（内嵌 CA，方向正确）。
-- `nginx-ssl-selfsigned.conf.example`：IP + 自签的 nginx 配置模板。
+- `deploy/nginx/nginx-ssl-selfsigned.conf.example`：IP + 自签的 nginx 配置模板。
 - `scripts/cleanup-https-sslip.sh`：清理 sslip.io / Let's Encrypt 方案残留。
 
 > 待办建议：把 `setup-https-selfsigned.sh` 改为本文的 `openssl.cnf` 方式，服务器证书有效期改为 397 天，

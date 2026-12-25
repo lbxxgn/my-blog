@@ -209,9 +209,13 @@ my-blog/
 │
 ├── logs/                        # 日志目录
 │
-├── browser-extension/           # Chrome 扩展（Manifest V3）
+├── extensions/                  # 浏览器扩展
+│   ├── browser/                 # Chrome / Chromium 扩展（Manifest V3，共享代码权威源）
+│   └── safari/                  # Safari 扩展
 │
-├── safari-extension/            # Safari 扩展
+├── deploy/                      # 部署配置模板
+│   ├── nginx/                   # Nginx 配置模板
+│   └── systemd/                 # systemd service 模板
 │
 ├── tests/                       # 单元/集成测试 + tests/e2e/ 浏览器 E2E
 ├── scripts/                     # 项目脚本与诊断工具
@@ -226,7 +230,7 @@ my-blog/
 │   └── diagnostics/
 │
 ├── .github/workflows/           # CI（backend / frontend / e2e / audit）
-├── docs/                        # 文档
+├── docs/                        # 文档（含 DEPLOYMENT.md、QUICKSTART.md）
 └── requirements.txt             # Python 依赖
 ```
 
@@ -949,7 +953,7 @@ function getOptimizedImageUrl(originalUrl, size) {
 
 ### 浏览器扩展集成
 
-提供 Chrome / Safari 扩展（`browser-extension/`、`safari-extension/`），基于 Manifest V3：
+提供 Chrome / Safari 扩展（`extensions/browser/`、`extensions/safari/`），基于 Manifest V3：
 
 ```
 浏览器扩展
@@ -1108,4 +1112,4 @@ sudo systemctl restart simple-blog
 
 ---
 
-本文档持续更新中。如有疑问，请参考 [API 文档](./api-documentation.md) 或 [部署指南](../DEPLOYMENT.md)。
+本文档持续更新中。如有疑问，请参考 [API 文档](./api-documentation.md) 或 [部署指南](DEPLOYMENT.md)。

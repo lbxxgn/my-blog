@@ -91,8 +91,8 @@ python -m backend.migrations status   # 查看迁移状态
 
 - [完整 API 文档](../docs/api-documentation.md)
 - [架构说明](../docs/ARCHITECTURE.md)
-- [快速启动指南](../QUICKSTART.md)
-- [部署指南](../DEPLOYMENT.md)
+- [快速启动指南](../docs/QUICKSTART.md)
+- [部署指南](../docs/DEPLOYMENT.md)
 
 ## 注意事项
 

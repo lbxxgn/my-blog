@@ -3,7 +3,7 @@
 Chrome Extension (Manifest V3) for quick content capture and web page annotation, syncing to the Simple Blog knowledge base backend.
 
 > **代码同步说明**：本目录是扩展共享代码（`popup/`、`content/`、`background/`）的权威源，
-> `safari-extension/` 中的同名文件由 `../scripts/sync-extensions.sh` 从本目录复制，请勿直接修改 safari 侧共享文件。
+> `extensions/safari/` 中的同名文件由项目根目录下的 `./scripts/sync-extensions.sh` 从本目录复制，请勿直接修改 safari 侧共享文件。
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Chrome Extension (Manifest V3) for quick content capture and web page annotation
 1. Open Chrome and navigate to `chrome://extensions/`
 2. Enable "Developer mode" (toggle in top right)
 3. Click "Load unpacked"
-4. Select the `browser-extension` directory
+4. Select the `extensions/browser` directory
 5. Extension should now appear in your toolbar
 
 ### Configuration
@@ -35,7 +35,7 @@ Chrome Extension (Manifest V3) for quick content capture and web page annotation
 1. Make sure the backend server is running at `http://localhost:5001`
 2. Generate an API key:
    ```bash
-   cd browser-extension
+   cd extensions/browser
    python3 generate-api-key.py
    # enter your username (e.g. admin)
    ```
@@ -51,7 +51,7 @@ Chrome Extension (Manifest V3) for quick content capture and web page annotation
 
 **Option 1: Modify manifest.json (Recommended for Production)**
 
-1. Open `browser-extension/manifest.json`
+1. Open `extensions/browser/manifest.json`
 2. Update the `host_permissions` section:
    ```json
    "host_permissions": [
@@ -286,7 +286,7 @@ Retrieve recently captured cards.
 ### File Structure
 
 ```
-browser-extension/
+extensions/browser/
 ├── manifest.json          # Extension configuration (Manifest V3)
 ├── background/
 │   ├── api-client.js      # API client

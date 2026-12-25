@@ -2,8 +2,8 @@
 
 Safari 浏览器扩展，用于快速保存网页内容到个人知识库。
 
-> **代码同步说明**：本扩展的 `popup/`、`content/`、`background/` 与 `browser-extension/` 完全相同，
-> 权威源在 `browser-extension/`。修改共享文件后请运行 `../scripts/sync-extensions.sh` 同步到本目录；
+> **代码同步说明**：本扩展的 `popup/`、`content/`、`background/` 与 `extensions/browser/` 完全相同，
+> 权威源在 `extensions/browser/`。修改共享文件后请在项目根目录运行 `./scripts/sync-extensions.sh` 同步到本目录；
 > 本目录只需维护 `manifest.json`、`icons/` 与本 README。
 
 ## 系统要求
@@ -43,10 +43,10 @@ iOS 上安装稍微复杂一些，需要：
 
 ### 生成 API 密钥
 
-在 `browser-extension/` 目录下运行（Safari 与 Chrome 共用同一套 API 密钥）：
+在 `extensions/browser/` 目录下运行（Safari 与 Chrome 共用同一套 API 密钥）：
 
 ```bash
-cd browser-extension
+cd extensions/browser
 python3 generate-api-key.py
 # 输入你的用户名（如 admin）
 ```
@@ -159,7 +159,7 @@ python backend/app.py
 ### 文件结构
 
 ```
-safari-extension/
+extensions/safari/
 ├── manifest.json          # 扩展配置 (包含 Safari 特定设置)
 ├── background/
 │   ├── api-client.js      # API 客户端
@@ -182,15 +182,16 @@ safari-extension/
 
 当你修改 Chrome 版本时，只需要：
 
-1. **JavaScript/CSS 文件** - 直接复制到 safari-extension 对应目录
+1. **JavaScript/CSS 文件** - 直接复制到 extensions/safari 对应目录
 2. **manifest.json** - 合并修改，保留 `browser_specific_settings` 字段
 
 快速同步命令：
 ```bash
 # 复制更新的文件
-cp browser-extension/background/*.js safari-extension/background/
-cp browser-extension/content/*.* safari-extension/content/
-cp browser-extension/popup/*.* safari-extension/popup/
+# 在项目根目录执行（也可直接运行 ./scripts/sync-extensions.sh）
+cp extensions/browser/background/*.js extensions/safari/background/
+cp extensions/browser/content/*.* extensions/safari/content/
+cp extensions/browser/popup/*.* extensions/safari/popup/
 
 # 然后手动合并 manifest.json 的修改
 ```
@@ -202,7 +203,7 @@ cp browser-extension/popup/*.* safari-extension/popup/
 1. **注册 Apple Developer 账号** ($99/年)
 2. **使用 Safari Extension Converter 转换**
    ```bash
-   xcrun safari-web-extension-converter /path/to/safari-extension
+   xcrun safari-web-extension-converter /path/to/extensions/safari
    ```
 3. **在 Xcode 中配置应用信息**
 4. **上传到 App Store Connect**
@@ -214,8 +215,8 @@ cp browser-extension/popup/*.* safari-extension/popup/
 
 遇到问题？
 
-1. 查看主项目的 `browser-extension/README.md` 获取更多 API 文档
-2. 检查 `browser-extension/TESTING.md` 了解测试方法
+1. 查看主项目的 `extensions/browser/README.md` 获取更多 API 文档
+2. 检查 `extensions/browser/TESTING.md` 了解测试方法
 3. 查看浏览器控制台的错误日志
 
 ## 许可证

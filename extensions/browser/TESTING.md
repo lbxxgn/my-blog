@@ -22,7 +22,7 @@ Verify the server is running by visiting `http://localhost:5001`.
 You need an API key to use the extension. The easiest way is:
 
 ```bash
-cd browser-extension
+cd extensions/browser
 python3 generate-api-key.py
 # enter your username (e.g. admin)
 ```
@@ -60,7 +60,7 @@ SELECT * FROM api_keys;
 1. Open Chrome and navigate to `chrome://extensions/`
 2. Enable **Developer mode** (toggle in top right)
 3. Click **Load unpacked**
-4. Navigate to and select the `browser-extension` directory
+4. Navigate to and select the `extensions/browser` directory
 5. The extension should now appear in your extensions list!
 
 ## Step 4: Configure the Extension

@@ -8,8 +8,8 @@ echo ""
 
 # Check if we're in the right directory
 if [ ! -f "manifest.json" ]; then
-    echo "❌ Error: Please run this script from the browser-extension directory"
-    echo "   cd browser-extension"
+    echo "❌ Error: Please run this script from the extensions/browser directory"
+    echo "   cd extensions/browser"
     echo "   ./setup-test.sh"
     exit 1
 fi

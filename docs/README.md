@@ -9,14 +9,15 @@
 ## 🚀 快速开始
 
 - [快速启动](startup.md) - 详细的环境配置和启动步骤
-- [快速升级参考](../QUICKSTART.md) - 一行命令快速升级与启动
+- [快速升级参考](QUICKSTART.md) - 一行命令快速升级与启动
 - [前端构建指南](frontend-build.md) - React/Vite 知识库编辑器构建说明
 - [知识库重构说明](knowledge-base-refactor.md) - 新版独立知识空间介绍
 
 ## 📦 部署运维
 
-- [部署指南](../DEPLOYMENT.md) - 完整的部署和升级指南
+- [部署指南](DEPLOYMENT.md) - 完整的部署和升级指南
 - [启动指南](startup.md) - 系统启动和配置说明
+- [部署配置模板](../deploy/) - Nginx 与 systemd 配置模板（`deploy/nginx/`、`deploy/systemd/`）
 - [自签 HTTPS（IP 访问）运维手册](https-self-signed-ops.md) - 无域名用 IP 跑 HTTPS：生成/nginx/iPhone/Mac 安装与排错
 
 ## ✨ 个人效率功能

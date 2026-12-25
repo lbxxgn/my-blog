@@ -10,5 +10,5 @@
 
 - [文档中心](../../README.md)
 - [启动指南](../../startup.md)
-- [部署指南](../../../DEPLOYMENT.md)
+- [部署指南](../../DEPLOYMENT.md)
 - [测试说明](../../testing.md)

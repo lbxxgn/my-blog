@@ -206,7 +206,7 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ```
 
-> **提示**：仓库提供了示例 [`simple-blog.service.example`](simple-blog.service.example)，可复制后按注释替换路径/用户后使用；也可用 `sudo ./scripts/install-service.sh` 交互式生成。默认示例以专用用户 `simpleblog` 运行，`install-service.sh` 默认以 `root` 运行，请统一成非 root 用户更安全。
+> **提示**：仓库提供了示例 [`simple-blog.service.example`](../deploy/systemd/simple-blog.service.example)，可复制后按注释替换路径/用户后使用；也可用 `sudo ./scripts/install-service.sh` 交互式生成。默认示例以专用用户 `simpleblog` 运行，`install-service.sh` 默认以 `root` 运行，请统一成非 root 用户更安全。
 
 安装并启动服务：
 
@@ -548,13 +548,13 @@ server {
 }
 ```
 
-> 上方为最小示例。仓库根目录的 [`nginx.conf.example`](nginx.conf.example) 是一份完整生产配置，已包含 `client_max_body_size 100m`（对齐 `MAX_CONTENT_LENGTH` 图片上传限制）、AI 接口读写超时、gzip、安全头、upstream keepalive 等，并通过 `nginx -t` 语法校验。部署时以其为基础替换 `YOUR_HOST`、`/path/to/my-blog`、证书路径即可。
+> 上方为最小示例。仓库 [`deploy/nginx/nginx.conf.example`](../deploy/nginx/nginx.conf.example) 是一份完整生产配置，已包含 `client_max_body_size 100m`（对齐 `MAX_CONTENT_LENGTH` 图片上传限制）、AI 接口读写超时、gzip、安全头、upstream keepalive 等，并通过 `nginx -t` 语法校验。部署时以其为基础替换 `YOUR_HOST`、`/path/to/my-blog`、证书路径即可。
 
 > **反向代理必备**：Nginx 后部署时请在 `.env` 设置 `TRUST_PROXY_HEADERS=True`，否则限流和审计日志拿到的都是 `127.0.0.1`。仅在应用端口不直接暴露公网时启用。
 
-> 无域名 / 无证书、仅用公网 IP 通过 80 端口访问？用 [`nginx-http.conf.example`](nginx-http.conf.example)（最简 HTTP 版，已去 HTTPS/证书/gzip/安全头，只保留 mime 类型、100MB 上传、AI 超时）。注意 HTTP 下 Passkey 不可用。
+> 无域名 / 无证书、仅用公网 IP 通过 80 端口访问？用 [`nginx-http.conf.example`](../deploy/nginx/nginx-http.conf.example)（最简 HTTP 版，已去 HTTPS/证书/gzip/安全头，只保留 mime 类型、100MB 上传、AI 超时）。注意 HTTP 下 Passkey 不可用。
 
-> 大陆云服务器想用「IP + 自签证书」提供 HTTPS？用 [`nginx-ssl-selfsigned.conf.example`](nginx-ssl-selfsigned.conf.example)（`server_name _;` + 自签证书，见下方「方案 B」）。
+> 大陆云服务器想用「IP + 自签证书」提供 HTTPS？用 [`nginx-ssl-selfsigned.conf.example`](../deploy/nginx/nginx-ssl-selfsigned.conf.example)（`server_name _;` + 自签证书，见下方「方案 B」）。
 
 #### 无域名 HTTPS（sslip.io + Let's Encrypt，免域名免备案）
 
@@ -576,7 +576,7 @@ sudo ./scripts/setup-https-sslip.sh
 #    sudo STAGING=1 ./scripts/setup-https-sslip.sh
 ```
 
-然后把 `nginx.conf.example` 的 `YOUR_HOST` 换成 `你的IP.sslip.io`，证书路径用脚本输出的 `/etc/letsencrypt/live/你的IP.sslip.io/...`，`.env` 对应改为：
+然后把 `deploy/nginx/nginx.conf.example` 的 `YOUR_HOST` 换成 `你的IP.sslip.io`，证书路径用脚本输出的 `/etc/letsencrypt/live/你的IP.sslip.io/...`，`.env` 对应改为：
 
 > ⚠️ `server_name` 必须与脚本签发时用的主机名**完全一致**。脚本默认用横线形式（`1-2-3-4.sslip.io`），如果你写成点形式（`1.2.3.4.sslip.io`），请求会落到默认 server，ACME 校验会报 403/404。建议两种形式都写：`server_name 1-2-3-4.sslip.io 1.2.3.4.sslip.io;`
 
@@ -626,7 +626,7 @@ sudo ./scripts/setup-https-selfsigned.sh
 # sudo PUBLIC_IP=1.2.3.4 CERT_DIR=/etc/ssl/my-blog DAYS=3650 ./scripts/setup-https-selfsigned.sh
 ```
 
-Nginx 用 [`nginx-ssl-selfsigned.conf.example`](nginx-ssl-selfsigned.conf.example)（`server_name _;`，证书指向 `/etc/ssl/my-blog/server-fullchain.pem` 与 `server.key`），`.env` 只需：
+Nginx 用 [`nginx-ssl-selfsigned.conf.example`](../deploy/nginx/nginx-ssl-selfsigned.conf.example)（`server_name _;`，证书指向 `/etc/ssl/my-blog/server-fullchain.pem` 与 `server.key`），`.env` 只需：
 
 ```ini
 FORCE_HTTPS=True
@@ -783,10 +783,10 @@ sudo systemctl start simple-blog
    ```
 
 3. **查看相关文档**
-   - [API 文档](docs/api-documentation.md)
+   - [API 文档](api-documentation.md)
    - [快速启动指南](QUICKSTART.md)
-   - [启动指南](docs/startup.md)
-   - [升级指南](docs/upgrade.md)
+   - [启动指南](startup.md)
+   - [升级指南](upgrade.md)
 
 ---
 

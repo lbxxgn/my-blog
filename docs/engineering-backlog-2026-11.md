@@ -81,8 +81,8 @@
 |---|---|---|---|---|---|
 | OPS-2 | 低 | 工作区大文件堆积 | `exports`、`backups`、`static/uploads` 合计约 700MB | 定期清理；CI 加“已跟踪但被忽略文件”检查 | clone/磁盘占用可控 |
 | OPS-4 | 低 | 无 Docker/容器化方案 | README 已注明 | 提供 Dockerfile + compose（含备份卷） | 一条命令可起完整服务 |
-| OPS-5 | 低 | Nginx 无边缘限流、上传上限 4g、HSTS 注释 | `nginx.conf.example` | 加 `limit_req`、收紧上传、HTTPS 后启用 HSTS | 边缘层可挡暴力请求 |
-| OPS-6 | 低 | systemd 安全加固有限 | `simple-blog.service.example` | 增加 `ProtectSystem`、`ReadWritePaths`、`PrivateDevices` | `systemd-analyze security` 评分提升 |
+| OPS-5 | 低 | Nginx 无边缘限流、上传上限 4g、HSTS 注释 | `deploy/nginx/nginx.conf.example` | 加 `limit_req`、收紧上传、HTTPS 后启用 HSTS | 边缘层可挡暴力请求 |
+| OPS-6 | 低 | systemd 安全加固有限 | `deploy/systemd/simple-blog.service.example` | 增加 `ProtectSystem`、`ReadWritePaths`、`PrivateDevices` | `systemd-analyze security` 评分提升 |
 | OPS-7 | 低 | 备份缺恢复演练/加密/异地 | `scripts/backup.sh` | 增加恢复脚本、校验清单、加密与异地同步 | 每季度可完成一次恢复演练 |
 
 ## 六、文档

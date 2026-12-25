@@ -3,7 +3,7 @@
 Generate API Key for Browser Extension Testing
 
 This script helps you generate an API key for testing the browser extension.
-Run it from the browser-extension directory.
+Run it from the extensions/browser directory.
 """
 
 import sys

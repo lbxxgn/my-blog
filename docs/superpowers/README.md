@@ -7,4 +7,4 @@
 
 - 当前架构：[ARCHITECTURE.md](../ARCHITECTURE.md)
 - 功能总览：[features.md](../features.md)
-- 部署与升级：[DEPLOYMENT.md](../../DEPLOYMENT.md)
+- 部署与升级：[DEPLOYMENT.md](../DEPLOYMENT.md)
