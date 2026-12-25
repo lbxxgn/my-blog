@@ -2512,3 +2512,146 @@ body[data-page="companion_full"] main {
         flex-direction: column;
     }
 }
+
+
+/* 气泡反馈与记忆自管理（第二批） */
+.companion-feedback-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    opacity: 0.78;
+    transition: opacity 0.15s ease;
+}
+.companion-message:hover .companion-feedback-bar,
+.companion-feedback-bar:focus-within {
+    opacity: 1;
+}
+.companion-feedback-btn {
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: transparent;
+    color: inherit;
+    border-radius: 999px;
+    font-size: 12px;
+    padding: 2px 10px;
+    cursor: pointer;
+    opacity: 0.85;
+}
+.companion-feedback-btn:hover {
+    opacity: 1;
+    background: rgba(128, 128, 128, 0.08);
+}
+.companion-feedback-btn.is-active {
+    border-color: rgba(79, 134, 247, 0.55);
+    background: rgba(79, 134, 247, 0.12);
+    color: #3b76e0;
+    opacity: 1;
+}
+.companion-feedback-btn:disabled {
+    cursor: wait;
+    opacity: 0.5;
+}
+.companion-feedback-status {
+    font-size: 12px;
+    color: var(--text-muted, #888);
+}
+.companion-memory-action-note {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-muted, #7a7f87);
+    background: rgba(128, 128, 128, 0.08);
+    border-radius: 6px;
+    padding: 3px 8px;
+    display: inline-block;
+}
+.agent-mem-list {
+    display: grid;
+    gap: 10px;
+}
+.agent-mem-card {
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.22));
+    border-radius: 10px;
+    padding: 10px 14px;
+}
+.agent-mem-card.is-pinned {
+    border-color: rgba(79, 134, 247, 0.5);
+    background: rgba(79, 134, 247, 0.04);
+}
+.agent-mem-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted, #888);
+}
+.agent-mem-badge {
+    border-radius: 999px;
+    padding: 1px 8px;
+    background: rgba(79, 134, 247, 0.12);
+    color: #3b76e0;
+}
+.agent-mem-badge.is-style {
+    background: rgba(168, 85, 247, 0.13);
+    color: #8b3dff;
+}
+.agent-mem-badge.is-event {
+    background: rgba(234, 179, 8, 0.15);
+    color: #b58900;
+}
+.agent-mem-pin-tag {
+    color: #3b76e0;
+    font-weight: 600;
+}
+.agent-mem-content {
+    margin: 8px 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.agent-mem-actions {
+    display: flex;
+    gap: 8px;
+}
+.agent-mem-edit-box textarea {
+    width: 100%;
+    margin-bottom: 6px;
+}
+.agent-mem-forget-btn {
+    color: #c94444;
+}
+.agent-mem-logs-box summary {
+    cursor: pointer;
+}
+.agent-mem-log-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 10px;
+}
+.agent-mem-log-row {
+    border-left: 3px solid rgba(128, 128, 128, 0.3);
+    padding: 4px 10px;
+    font-size: 13px;
+}
+.agent-mem-log-row.is-inner-note {
+    border-left-color: #a855f7;
+    background: rgba(168, 85, 247, 0.06);
+    border-radius: 0 8px 8px 0;
+}
+.agent-mem-log-meta time {
+    color: var(--text-muted, #999);
+    margin-left: 8px;
+    font-size: 12px;
+}
+.agent-mem-log-content {
+    margin: 4px 0 2px;
+}
+.agent-mem-log-reason {
+    color: var(--text-muted, #888);
+}
+
+.agent-mem-source {
+    font-size: 12px;
+    color: #8a93a6;
+}

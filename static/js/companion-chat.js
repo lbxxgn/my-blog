@@ -182,6 +182,12 @@
                 setBusy(false, '');
                 if (data.assertion_saved) {
                     global.Companion.toast('已把你的这句纠正记入长期理解，可在后台撤销');
+                } else if (data.explicit_memory && data.explicit_memory.type === 'remember') {
+                    global.Companion.toast('已记进长期记忆，换个地方聊也会记得');
+                } else if (data.explicit_memory && data.explicit_memory.type === 'forget') {
+                    global.Companion.toast('已按你说的忘掉，以后不再自动记起');
+                } else if (data.memory_actions && data.memory_actions.length) {
+                    global.Companion.toast(displayName + '自己更新了你的长期记忆');
                 }
             } catch (error) {
                 render(state.messages);

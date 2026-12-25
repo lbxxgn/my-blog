@@ -37,6 +37,18 @@ from backend.models import (
     list_companion_reviews,
     get_companion_decision,
 )
+from backend.services.companion_memory import (
+    submit_message_feedback as submit_agent_message_feedback,
+)
+from backend.models.companion_memory import (
+    list_agent_memories,
+    list_agent_memory_logs,
+    get_agent_memory,
+    add_agent_memory,
+    update_agent_memory,
+    archive_agent_memory,
+    AGENT_MEMORY_CATEGORIES,
+)
 from backend.services.companion import (
     CompanionContentError,
     get_companion_post,
@@ -256,6 +268,99 @@ def api_companion_memory_update(memory_id):
 @login_required
 def api_companion_memory_delete(memory_id):
     if not delete_companion_memory(session['user_id'], memory_id):
+        return jsonify({'success': False, 'error': '记忆不存在'}), 404
+    return jsonify({'success': True})
+
+
+@companion_bp.route('/api/companion/messages/<int:message_id>/feedback', methods=['POST'])
+@login_required
+def api_companion_message_feedback(message_id):
+    user_id = session['user_id']
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    try:
+        result = submit_agent_message_feedback(
+            user_id, message_id,
+            action=data.get('action') or '',
+            reason=str(data.get('reason') or ''),
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        log_error(exc, context='个人伴侣消息反馈失败', user_id=user_id)
+        return jsonify({'success': False, 'error': '反馈处理失败，请稍后再试'}), 500
+    return jsonify({'success': True, **result})
+
+
+@companion_bp.route('/api/companion/agent-memories', methods=['GET'])
+@login_required
+def api_companion_agent_memories():
+    user_id = session['user_id']
+    try:
+        active = list_agent_memories(user_id, status='active', limit=200)
+        logs = list_agent_memory_logs(user_id, limit=60)
+    except Exception:
+        active, logs = [], []
+    return jsonify({'success': True, 'memories': active, 'logs': logs})
+
+
+@companion_bp.route('/api/companion/agent-memories', methods=['POST'])
+@login_required
+def api_companion_agent_memory_create():
+    user_id = session['user_id']
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    content = str(data.get('content') or '').strip()
+    category = str(data.get('category') or 'fact').strip()
+    if category not in AGENT_MEMORY_CATEGORIES:
+        return jsonify({'success': False, 'error': '无效的记忆分类'}), 400
+    if not content or len(content) > 300:
+        return jsonify({'success': False, 'error': '记忆内容应为 1～300 字'}), 400
+    try:
+        mem_id, created = add_agent_memory(
+            user_id, category=category, content=content,
+            pinned=bool(data.get('pinned')), salience=7 if data.get('pinned') else 6,
+            source='manual', actor='user', reason='后台手动添加',
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    return jsonify({
+        'success': True, 'created': created, 'memory': get_agent_memory(user_id, mem_id),
+    }), (201 if created else 200)
+
+
+@companion_bp.route('/api/companion/agent-memories/<int:memory_id>', methods=['PATCH'])
+@login_required
+def api_companion_agent_memory_update(memory_id):
+    user_id = session['user_id']
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    if 'category' in data and data['category'] not in AGENT_MEMORY_CATEGORIES:
+        return jsonify({'success': False, 'error': '无效的记忆分类'}), 400
+    try:
+        updated = update_agent_memory(
+            user_id, memory_id,
+            content=data.get('content') if 'content' in data else None,
+            category=data.get('category') if 'category' in data else None,
+            pinned=data.get('pinned') if 'pinned' in data else None,
+            salience=data.get('salience') if 'salience' in data else None,
+            actor='user', reason='后台手动修改',
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    if not updated:
+        return jsonify({'success': False, 'error': '记忆不存在'}), 404
+    return jsonify({'success': True, 'memory': updated})
+
+
+@companion_bp.route('/api/companion/agent-memories/<int:memory_id>', methods=['DELETE'])
+@login_required
+def api_companion_agent_memory_delete(memory_id):
+    user_id = session['user_id']
+    if not archive_agent_memory(user_id, memory_id, reason='后台手动忘掉', actor='user'):
         return jsonify({'success': False, 'error': '记忆不存在'}), 404
     return jsonify({'success': True})
 

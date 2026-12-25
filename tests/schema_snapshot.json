@@ -115,6 +115,30 @@
   },
   {
     "type": "index",
+    "name": "idx_companion_agent_mem_logs_action",
+    "table": "companion_agent_memory_logs",
+    "sql": "CREATE INDEX idx_companion_agent_mem_logs_action ON companion_agent_memory_logs(user_id, action)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_agent_mem_logs_user",
+    "table": "companion_agent_memory_logs",
+    "sql": "CREATE INDEX idx_companion_agent_mem_logs_user ON companion_agent_memory_logs(user_id, id DESC)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_agent_mem_pinned",
+    "table": "companion_agent_memories",
+    "sql": "CREATE INDEX idx_companion_agent_mem_pinned ON companion_agent_memories(user_id, pinned, updated_at DESC)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_agent_mem_user",
+    "table": "companion_agent_memories",
+    "sql": "CREATE INDEX idx_companion_agent_mem_user ON companion_agent_memories(user_id, status, category)"
+  },
+  {
+    "type": "index",
     "name": "idx_companion_assertion_confirmed_once",
     "table": "companion_user_assertions",
     "sql": "CREATE UNIQUE INDEX idx_companion_assertion_confirmed_once ON companion_user_assertions(user_id, memory_id) WHERE source = 'confirmed_memory' AND memory_id IS NOT NULL"
@@ -463,6 +487,18 @@
   },
   {
     "type": "table",
+    "name": "companion_agent_memories",
+    "table": "companion_agent_memories",
+    "sql": "CREATE TABLE companion_agent_memories (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL,\n    category TEXT NOT NULL DEFAULT 'fact',\n    content TEXT NOT NULL,\n    keywords TEXT NOT NULL DEFAULT '',\n    salience INTEGER NOT NULL DEFAULT 5,\n    pinned INTEGER NOT NULL DEFAULT 0,\n    status TEXT NOT NULL DEFAULT 'active',\n    superseded_by INTEGER,\n    source TEXT NOT NULL DEFAULT 'chat_auto',\n    conversation_id INTEGER,\n    evidence_quote TEXT NOT NULL DEFAULT '',\n    example_user TEXT NOT NULL DEFAULT '',\n    example_reply TEXT NOT NULL DEFAULT '',\n    embedding BLOB,\n    embedding_model TEXT NOT NULL DEFAULT '',\n    hit_count INTEGER NOT NULL DEFAULT 0,\n    last_used_at TIMESTAMP,\n    last_confirmed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n)"
+  },
+  {
+    "type": "table",
+    "name": "companion_agent_memory_logs",
+    "table": "companion_agent_memory_logs",
+    "sql": "CREATE TABLE companion_agent_memory_logs (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL,\n    memory_id INTEGER,\n    action TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT 'agent',\n    content TEXT NOT NULL DEFAULT '',\n    reason TEXT NOT NULL DEFAULT '',\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n)"
+  },
+  {
+    "type": "table",
     "name": "companion_conversations",
     "table": "companion_conversations",
     "sql": "CREATE TABLE \"companion_conversations\" (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    user_id INTEGER NOT NULL,\n                    post_id INTEGER,\n                    title TEXT NOT NULL,\n                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, summary_text TEXT NOT NULL DEFAULT '', summary_until_id INTEGER NOT NULL DEFAULT 0,\n                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n                    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n                )"
@@ -525,7 +561,7 @@
     "type": "table",
     "name": "companion_messages",
     "table": "companion_messages",
-    "sql": "CREATE TABLE companion_messages (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        conversation_id INTEGER NOT NULL,\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, sources_json TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'message', meta_json TEXT NOT NULL DEFAULT '{}',\n        FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE companion_messages (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        conversation_id INTEGER NOT NULL,\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, sources_json TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'message', meta_json TEXT NOT NULL DEFAULT '{}', feedback TEXT NOT NULL DEFAULT '',\n        FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",

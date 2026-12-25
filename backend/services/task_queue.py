@@ -134,6 +134,11 @@ def _run_task(app, task):
     elif kind == 'companion_proactive':
         from backend.tasks.companion_understanding_task import process_proactive_task
         process_proactive_task(payload['user_id'])
+    elif kind == 'companion_memory_reflect':
+        from backend.services.companion_memory import run_memory_reflection_task
+        run_memory_reflection_task(
+            payload['user_id'], payload.get('user_message', ''),
+            payload.get('assistant_reply', ''), payload.get('conversation_id'))
     else:
         raise ValueError(f'unknown task kind: {kind}')
 

@@ -1000,6 +1000,7 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
         expand_cross_concept_queries, detect_agenda, extract_user_own_words,
         build_misread_self_check_text, build_interaction_rules_text, build_open_inquiries_text,
     )
+    from backend.services.companion_memory import build_agent_memory_context
 
     usage_results = []
     agenda_key, agenda_label = detect_agenda(message)
@@ -1108,6 +1109,10 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     }
     parts.append(f"<response_guide>\n{response_guides.get(mode, response_guides['chat'])}\n</response_guide>")
     parts.append(f"<user_assertions>\n{base['assertions_text']}\n</user_assertions>")
+    agent_memory_info = build_agent_memory_context(
+        user_id, message, prior_user_context=prior_user_context)
+    if agent_memory_info.get('text'):
+        parts.append(f"<agent_memories>\n{agent_memory_info['text']}\n</agent_memories>")
     parts.append(f"<hypotheses>\n{base['hypotheses_text']}\n</hypotheses>")
     misread_header = '（这是你过去容易犯的误读笔记，不是用户的缺点；没有新证据支撑就别套旧框架。）\n' if '误读成' in misread_text else ''
     parts.append(f"<ai_misread_self_check>\n{misread_header}{misread_text}\n</ai_misread_self_check>")
@@ -1127,6 +1132,14 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
         decision_text = ''
 
     # user_own_words 保留在尾部（供模型需要贴近表达时参考，弱引导）
+    examples = agent_memory_info.get('style_examples') or []
+    if examples:
+        ex_lines = [
+            '（对方曾给这些回应点过赞，说明这种语感、篇幅和节奏合他胃口。参考感觉即可，别照搬字句或硬套场景。）'
+        ]
+        for idx, ex in enumerate(examples, 1):
+            ex_lines.append(f"例{idx}｜对方说：{ex['example_user']}\n当时伴侣回：{ex['example_reply']}")
+        parts.append('<liked_reply_examples>\n' + '\n'.join(ex_lines) + '\n</liked_reply_examples>')
     parts.append(f"<user_own_words>\n{own_words_text}\n</user_own_words>")
     section_text = '\n\n'.join(parts) + '\n'
 
@@ -1193,6 +1206,9 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
                 'assertion_saved': None, 'blind': None, 'blind_comparison': '',
             }
 
+    from backend.services.companion_memory import (
+        build_memory_tool_executor, handle_explicit_memory_command, schedule_memory_reflection,
+    )
     prior_history = list_companion_messages(conversation_id, limit=20)
     last_assistant_text = next(
         (m['content'] for m in reversed(prior_history) if m['role'] == 'assistant'), '')
@@ -1219,11 +1235,38 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     usage_results = []
     summary = _prepare_conversation_summary(user_id, conversation_id, provider, usage_results)
     history = list_companion_messages(conversation_id, limit=20)
+    explicit_memory = (
+        handle_explicit_memory_command(user_id, message, conversation_id=conversation_id)
+        if message else None
+    )
     prior_user_messages = [item['content'] for item in history if item['role'] == 'user'][-2:]
     sections = build_deep_chat_sections(
         user_id, message, mode, settings, provider, post=post,
         prior_user_context='\n'.join(prior_user_messages),
     )
+    sections['memory_tool_executor'] = build_memory_tool_executor(
+        user_id, conversation_id=conversation_id)
+    if explicit_memory:
+        if explicit_memory.get('type') == 'remember':
+            action_note = (
+                f"系统刚刚已经按对方要求把这条内容写进长期记忆并锁定：「{explicit_memory['content']}」。"
+                '请用自然口语确认一句已经记住（一两句即可），绝对不要再调用 save_memory 重复保存。'
+            )
+        else:
+            forgotten = explicit_memory.get('forgotten') or []
+            if forgotten:
+                action_note = (
+                    '系统刚刚已经按对方要求把下面这几条记忆忘掉并加锁防止复活：'
+                    + '；'.join(forgotten[:3])
+                    + '。请自然回应一句以后不提了（一句即可，不用反复道歉，也别念出这些旧内容的全文）。'
+                )
+            else:
+                action_note = (
+                    f"对方让你忘掉「{explicit_memory.get('query', '')}」，长期记忆里没有匹配到已存条目，"
+                    '但系统已把这个话题列入不再主动记起的清单。请自然答应一句“行，以后不提了/不记这个了”，不要生硬拒绝。'
+                )
+        sections['text'] += f"\n<memory_action_result>\n{action_note}\n</memory_action_result>\n"
+        sections['context_text'] = sections['text']
     usage_results.extend(sections.pop('usage_results'))
     # 历史以真实 user/assistant 角色传入模型；旧摘要作为背景资料放在动态上下文里（保护前缀缓存）。
     sections['history_turns'] = [
@@ -1284,17 +1327,32 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             'comparison': payload.get('blind_comparison') or '',
             'sources': blind_sources,
         }
+    memory_actions = list(payload.get('memory_actions') or [])
+    if memory_actions:
+        meta['memory_actions'] = memory_actions
+    if explicit_memory:
+        meta['explicit_memory'] = explicit_memory
+    saved_user_msg = None
     if message:
-        add_companion_message(conversation_id, 'user', message)
-    add_companion_message(
+        saved_user_msg = add_companion_message(conversation_id, 'user', message)
+    assistant_msg = add_companion_message(
         conversation_id, 'assistant', payload['reply'], sources=sources,
         kind='message', meta=meta)
     _record_deep_usage(user_id, 'companion_deep_chat', total_usage, post_id=post['id'] if post else None)
+
+    if message and not blind:
+        schedule_memory_reflection(
+            user_id, conversation_id, message, payload['reply'],
+            message_id=saved_user_msg['id'] if saved_user_msg else None,
+        )
 
     messages = list_companion_messages(conversation_id, limit=20 if compact else 100)
     return {
         'conversation_id': conversation_id,
         'answer': payload['reply'],
+        'assistant_message_id': assistant_msg['id'],
+        'memory_actions': memory_actions,
+        'explicit_memory': explicit_memory,
         'sources': sources,
         'messages': messages,
         'existing': False,
