@@ -60,6 +60,7 @@ MIGRATIONS = [
     ('022_companion_living_map', '伴侣相处规则、误读笔记、回路例外、长期问题、盲评与主动回看', 'backend.migrations.migrate_companion_living_map', 'migrate'),
     ('023_companion_voice', '伴侣人设提示、思考强度档位与伴侣专用对话模型', 'backend.migrations.migrate_companion_voice', 'migrate'),
     ('024_companion_agent_memory', '伴侣 Agentic 记忆、反思审计日志与气泡反馈', 'backend.migrations.migrate_companion_memory', 'migrate'),
+    ('025_companion_memory_evolution', '伴侣记忆自进化：playbook计数/时序替代/快照回滚/状态表', 'backend.migrations.migrate_companion_memory_evolution', 'migrate'),
 ]
 
 

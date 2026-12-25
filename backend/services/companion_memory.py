@@ -8,6 +8,13 @@ import sqlite3
 
 from backend.models import (
     add_agent_memory,
+    add_related_links,
+    adjust_style_counters,
+    find_near_duplicate_memory,
+    get_memory_state,
+    list_style_rules,
+    merge_agent_memory_evidence,
+    supersede_agent_memory,
     add_agent_memory_note,
     archive_agent_memory,
     find_forget_matches,
@@ -15,7 +22,6 @@ from backend.models import (
     get_companion_settings,
     is_user_forgotten,
     list_agent_memories,
-    list_style_examples,
     recall_agent_memories,
     set_companion_message_feedback,
     touch_agent_memories_used,
@@ -48,6 +54,7 @@ MEMORY_TOOL_SPECS = [
                         'description': '可选，限定记忆类别',
                     },
                     'limit': {'type': 'integer', 'description': '返回条数，默认 5，最多 8'},
+                    'include_history': {'type': 'boolean', 'description': '对方问“以前/过去/曾经/去年”时设为 true，以检索已被新情况取代的历史记忆'},
                 },
                 'required': ['query'],
             },
@@ -107,6 +114,9 @@ MEMORY_TOOL_SPECS = [
     },
 ]
 
+# 聊天主流程只暴露只读 recall_memory（写入交给本地指令与后台反思/Dreaming，省掉写工具多跑一轮 LLM）
+CHAT_MEMORY_TOOL_SPECS = [MEMORY_TOOL_SPECS[0]]
+
 _SECRET_SKIP_RE = re.compile(
     r'(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}'
     r'|(?:密码|password)\s*[=:：]\s*\S{4,})',
@@ -150,28 +160,104 @@ def _embed_with_model_name(user_id, text, model_name=''):
     return vector, (model_name or model)
 
 
-def save_memory_with_vector(user_id, category, content, salience=5, pinned=False, source='chat_auto',
-                            conversation_id=None, evidence_quote='', actor='agent', reason='',
-                            respect_tombstone=False):
-    """带向量化与墓碑检查的统一写入入口。"""
-    content = ' '.join(str(content or '').split()).strip()[:300]
-    if not content:
+def save_memory_with_vector(user_id, content, category='fact', salience=5, source='chat_auto',
+                            actor='reflection', pinned=False, evidence_quote='',
+                            conversation_id=None, reason='', respect_tombstone=True,
+                            condition='', related_ids=None, batch_id=''):
+    """去重 + 向量入库统一入口；返回 (memory_id, created)。
+
+    非用户亲记来源命中近重时真正合并强化（提升重要度、补充细节、刷新确认时间），
+    不再静默丢弃新细节；用户亲记（manual）始终独立成条。
+    """
+    if respect_tombstone and is_user_forgotten(user_id, content):
         return None, False
-    if _SECRET_SKIP_RE.search(content):
-        return None, False
-    if respect_tombstone and source != 'manual' and is_user_forgotten(user_id, content):
-        logger.info('伴侣记忆被用户遗忘墓碑拦截: user=%s content=%s', user_id, content[:60])
-        return None, False
-    if source != 'manual' and _find_near_duplicate(user_id, content):
-        # 近似内容已存在：只提升重要度，不重复造条
-        dup = _find_near_duplicate(user_id, content)
-        return dup['id'], False
-    vector, model = _embed_memory_text(user_id, content)
-    return add_agent_memory(
-        user_id, category=category, content=content, salience=salience, pinned=pinned,
-        source=source, conversation_id=conversation_id, evidence_quote=evidence_quote,
-        embedding=vector, embedding_model=model, actor=actor, reason=reason,
+
+    vector, model_name = _embed_memory_text(user_id, content)
+
+    if source != 'manual' and category != 'style':
+        dup = find_near_duplicate_memory(user_id, content, category=None, vector=vector)
+        if dup:
+            can_edit = not dup.get('pinned') and dup.get('source') != 'manual'
+            has_extra_detail = (
+                len(content) >= len(dup['content']) + 8
+                and content not in dup['content']
+                and _lexical_overlap(_bigrams(content), dup['content']) >= 0.5
+            )
+            if can_edit and has_extra_detail:
+                update_agent_memory(
+                    user_id, dup['id'], content=content,
+                    salience=max(int(dup.get('salience') or 5), int(salience or 5)),
+                    embedding=vector, embedding_model=model_name,
+                    actor=actor, reason=reason or '相近记忆合并补充新细节', batch_id=batch_id,
+                )
+            else:
+                merge_agent_memory_evidence(
+                    user_id, dup['id'],
+                    salience=max(int(salience or 5), int(dup.get('salience') or 5)),
+                    evidence_quote=evidence_quote,
+                    actor=actor, reason=reason or '相近记忆再次确认，强化重要度', batch_id=batch_id,
+                )
+            return dup['id'], False
+
+    mem_id, created = add_agent_memory(
+        user_id, category=category, content=content,
+        salience=salience, source=source, actor=actor, pinned=pinned,
+        conversation_id=conversation_id, evidence_quote=evidence_quote, reason=reason,
+        embedding=vector, embedding_model=model_name, condition=condition,
+        related_ids=related_ids, batch_id=batch_id,
     )
+    if created and category != 'style':
+        # 零 LLM 开销的轻量自动关联：词法相近的记忆自动连边（供 1-hop 召回）
+        try:
+            neighbors = recall_relevant_memories(
+                user_id, content, limit=3, categories=['fact', 'event', 'preference', 'relationship'],
+                exclude_ids=[mem_id],
+            )
+            pairs = [
+                (mem_id, n['id']) for n in neighbors
+                if _lexical_overlap(_bigrams(content), n['content']) >= 0.35
+            ]
+            if pairs:
+                add_related_links(user_id, pairs, actor='system', reason='自动关联相近记忆', batch_id=batch_id)
+        except Exception:
+            pass
+    return mem_id, created
+
+
+def save_style_lesson(user_id, lesson, condition='', salience=8, source='feedback',
+                      actor='feedback', reason='差评提炼的说话经验'):
+    """ACE Curator 式写入经验条目：相近经验只强化计数/合并，不无限追加新行。
+
+    返回 (memory_id, created)。
+    """
+    lesson = (lesson or '').strip()
+    condition = (condition or '').strip()
+    if not lesson:
+        return None, False
+    content = (f'{condition}：{lesson}' if condition and condition not in lesson else lesson)[:200]
+    existing = [
+        m for m in list_agent_memories(user_id, status='active', category='style', limit=200)
+        if not m.get('example_reply')
+    ]
+    for item in existing:
+        cand_text = (item.get('condition') or '') + ' ' + item['content']
+        qb, db = _bigrams(content), _bigrams(cand_text)
+        overlap = _lexical_overlap(qb, cand_text)
+        cover_min = len(qb & db) / max(1, min(len(qb), len(db)))
+        if overlap >= 0.8 or (cover_min >= 0.85 and overlap >= 0.5):
+            merge_agent_memory_evidence(
+                user_id, item['id'], salience=max(int(salience or 8), int(item.get('salience') or 5) + 1),
+                evidence_quote='', actor=actor, reason=reason or '同类经验再次验证',
+            )
+            adjust_style_counters(user_id, [item['id']], helpful_delta=1)
+            if condition and not item.get('condition'):
+                update_agent_memory(user_id, item['id'], condition=condition, actor=actor, reason='补充经验触发场景')
+            return item['id'], False
+    mem_id, created = add_agent_memory(
+        user_id, category='style', content=content, condition=condition,
+        salience=salience, source=source, actor=actor, reason=reason,
+    )
+    return mem_id, created
 
 
 def _find_near_duplicate(user_id, content):
@@ -183,7 +269,11 @@ def _find_near_duplicate(user_id, content):
 
 
 def execute_memory_tool(user_id, name, arguments, conversation_id=None):
-    """执行模型发来的一次记忆工具调用，返回 (JSON结果字符串, 供前端展示的meta动作或None)。"""
+    """执行一次记忆工具调用，返回 (JSON结果字符串, 供前端展示的meta动作或None)。
+
+    注：聊天主流程已只暴露只读 recall_memory；save/update/forget 分支保留给内部兼容与
+    旧会话测试调用，且一律强制尊重遗忘墓碑。
+    """
     if isinstance(arguments, str):
         try:
             args = json.loads(arguments or '{}')
@@ -205,7 +295,12 @@ def execute_memory_tool(user_id, name, arguments, conversation_id=None):
                 limit = min(max(int(args.get('limit') or 5), 1), 8)
             except (TypeError, ValueError):
                 limit = 5
-            items = recall_relevant_memories(user_id, query, limit=limit, categories=categories)
+            include_history = bool(args.get('include_history')) or bool(
+                re.search(r'以前|过去|曾经|去年|之前是|当时|早年', query)
+            )
+            items = recall_relevant_memories(
+                user_id, query, limit=limit, categories=categories, include_history=include_history,
+            )
             ids = [m['id'] for m in items]
             if ids:
                 touch_agent_memories_used(user_id, ids)
@@ -217,6 +312,9 @@ def execute_memory_tool(user_id, name, arguments, conversation_id=None):
                         'category': m['category'],
                         'content': m['content'],
                         'pinned': m['pinned'],
+                        'is_history': bool(m.get('is_history')),
+                        'time_note': ('旧记忆（记于' + str(m.get('created_at') or '')[:10] + '，后被新情况取代）')
+                                     if m.get('is_history') else '当前有效记忆',
                         'updated_at': m.get('updated_at') or m.get('created_at') or '',
                     }
                     for m in items
@@ -231,7 +329,7 @@ def execute_memory_tool(user_id, name, arguments, conversation_id=None):
                 user_id, category=category, content=content,
                 salience=args.get('salience', 5), source='agent_tool',
                 conversation_id=conversation_id, actor='agent',
-                reason='对话中主动记下', respect_tombstone=False,
+                reason='对话中主动记下', respect_tombstone=True,
             )
             record = None
             if mem_id:
@@ -283,87 +381,172 @@ def build_memory_tool_executor(user_id, conversation_id=None):
     return executor
 
 
-def recall_relevant_memories(user_id, query, limit=10, categories=None):
-    """词法 + 可选向量 + 重要度混合召回。"""
+def recall_relevant_memories(user_id, query, limit=10, categories=None, exclude_ids=None, include_history=False):
+    """词法 + 可选向量 + 重要度 + 行为计数的混合召回（支持查历史时序版本）。"""
     query_vector, _ = _embed_memory_text(user_id, query) if query else (None, '')
     try:
-        return recall_agent_memories(
+        rows = recall_agent_memories(
             user_id, query, limit=limit, query_vector=query_vector,
             categories=categories, min_score=0.14,
+            include_history=include_history,
         )
+        if exclude_ids:
+            ex = set(exclude_ids)
+            rows = [r for r in rows if r['id'] not in ex]
+        return rows
     except sqlite3.OperationalError:
         return []
 
 
 def build_agent_memory_context(user_id, message, prior_user_context='', exclude_ids=None):
-    """构建注入本轮动态上下文的记忆块（放在末尾 context_for_this_turn 中，不动 system 前缀）。"""
-    exclude_ids = set(exclude_ids or [])
-    query = f'{prior_user_context}\n{message}'.strip()
+    """组装跨会话记忆注入块：Core 整体印象 + 三层分池召回 + 1-hop 关联 + 条件化说话经验。
+
+    分池预算避免事实/近况互相挤占（ENGRAM 分层经验），并控制总条数防规则过载。
+    """
+    from backend.models.companion_memory import _PUBLIC_COLUMNS, get_db_context, _row_to_dict
+
+    exclude_set = set(exclude_ids or [])
+    query = f'{prior_user_context}\n{message}'.strip() or message
     try:
-        recalled = recall_relevant_memories(user_id, query, limit=10)
-        pinned = [m for m in _safe_list_active(user_id, limit=500) if m.get('pinned')]
-        # 兜底少量高重要度事实/喜好：用户问宽泛问题时也能带出来
-        fallback = []
-        if len(recalled) < 4 and len(message.strip()) >= 4:
-            fallback = _safe_list_active(user_id, category=['fact', 'preference'], limit=12)[:4]
+        core_profile = (get_memory_state(user_id, 'core_profile', '') or '').strip()[:600]
+    except Exception:
+        core_profile = ''
+
+    try:
+        pinned_rows = [
+            m for m in list_agent_memories(user_id, status='active', limit=200)
+            if m.get('pinned') and m['id'] not in exclude_set and m['category'] != 'style'
+        ][:4]
+        sem_rows = recall_relevant_memories(
+            user_id, query, limit=5,
+            categories=['fact', 'preference', 'relationship'], exclude_ids=exclude_set,
+        )
+        ev_rows = recall_relevant_memories(
+            user_id, query, limit=3,
+            categories=['event'], exclude_ids=exclude_set,
+        )
     except Exception as exc:
         logger.info('伴侣记忆上下文读取跳过: %s', exc)
-        recalled, pinned, fallback = [], [], []
+        pinned_rows, sem_rows, ev_rows = [], [], []
 
-    merged, seen = [], set()
-    for item in pinned + recalled + fallback:
-        mid = item['id']
-        if mid in seen or mid in exclude_ids:
-            continue
-        seen.add(mid)
-        merged.append(item)
-    merged = merged[:12]
+    seen = set(exclude_set)
+    merged = []
+    for group in (pinned_rows, sem_rows, ev_rows):
+        for item in group:
+            if item['id'] not in seen and len(merged) < 12:
+                seen.add(item['id'])
+                merged.append(item)
+
+    # 1-hop 关联扩展：带出已命中记忆直接关联的 1～2 条记忆
+    linked_candidates = {}
+    for item in list(merged)[:8]:
+        for rid in item.get('related_ids') or []:
+            if rid not in seen and rid not in linked_candidates:
+                linked_candidates[rid] = True
+    if linked_candidates:
+        try:
+            placeholders = ','.join('?' for _ in linked_candidates)
+            with get_db_context() as conn:
+                rows = conn.execute(
+                    f'SELECT {_PUBLIC_COLUMNS} FROM companion_agent_memories '
+                    f"WHERE user_id = ? AND status = 'active' AND category != 'style' "
+                    f'AND id IN ({placeholders})',
+                    [user_id, *linked_candidates.keys()],
+                ).fetchall()
+            extras = sorted(
+                (_row_to_dict(r) for r in rows),
+                key=lambda m: (-int(m.get('salience') or 5), m['id']),
+            )[:2]
+            for item in extras:
+                if len(merged) < 14 and item['id'] not in seen:
+                    seen.add(item['id'])
+                    merged.append(item)
+        except sqlite3.OperationalError as exc:
+            logger.info('伴侣记忆 1-hop 关联扩展跳过: %s', exc)
+
+    # 程序层：带触发条件的 ACE 说话经验（召回时把用户本轮话放进条件匹配）
+    style_rules = list_style_rules(user_id, query=message or query, limit=3)
+    style_rules = [r for r in style_rules if r['id'] not in exclude_set][:3]
+    style_lines = []
+    for r in style_rules:
+        text = r['content']
+        if r.get('condition') and r['condition'] not in text:
+            text = f"{r['condition']}：{text}"
+        style_lines.append(text)
+
+    implicit_lines = []
+    try:
+        from backend.models import list_companion_assertions
+        for a in list_companion_assertions(user_id, status='confirmed', limit=20):
+            text = (a.get('assertion_text') or '').strip()
+            if text and len(implicit_lines) < 2 and not any(text[:10] in ln for ln in style_lines):
+                implicit_lines.append(text[:120])
+    except Exception:
+        pass
 
     lines = []
-    for item in merged:
-        label = item.get('category_label') or item['category']
-        pin_mark = '｜长期置顶' if item['pinned'] else ''
-        date_hint = (item.get('updated_at') or item.get('created_at') or '')[:10]
+    if core_profile:
         lines.append(
-            f"- [ID {item['id']}｜{label}{pin_mark}｜记于 {date_hint}] {item['content']}"
+            '你心底对这个人的整体印象（是你自己的感觉底色，别当成条目念出来）：\n'
+            f'<core_profile>\n{core_profile}\n</core_profile>'
         )
 
-    # 相处经验（style）单独汇总：不只靠语义召回，避免重要规则沉底
-    style_items = []
-    for item in _safe_list_active(user_id, category='style', limit=8):
-        if item['id'] not in seen:
-            style_items.append(item['content'])
-            seen.add(item['id'])
-    style_items = style_items[:5]
-
-    text_parts = []
-    if lines:
-        text_parts.append(
-            '（你主动记住的、关于对方和你们之间的事，跨会话共享。像熟人一样自然带出来；'
-            '对方刚说的近况与纠正永远优先；标“记于”较早的近况不要当成永远不变的现状；'
-            '不要提“记忆库、ID、档案、上下文包”这些内部词。）'
+    if merged:
+        mem_lines = []
+        for m in merged:
+            date_hint = str(m.get('created_at') or '')[:10]
+            if m['category'] == 'event' and date_hint:
+                mem_lines.append(f'- {m["content"]}（{date_hint}记）')
+            else:
+                mem_lines.append(f'- {m["content"]}')
+        lines.append(
+            '你记得关于这个人的一些事（不用硬凑进回复；最新的原话永远优先于旧记忆，也别在聊天里说出“记忆库/档案”这种词）：\n'
+            + '\n'.join(mem_lines)
         )
-        text_parts.extend(lines)
-    if style_items:
-        text_parts.append('你从这些经历里总结出的相处经验（下次聊天照着做）：')
-        text_parts.extend(f"- {text}" for text in style_items)
-    if lines or style_items:
-        # 更新非置顶的命中统计（不影响 updated_at 排序）
-        used_ids = [m['id'] for m in merged if not m['pinned']]
+
+    if style_lines:
+        lines.append(
+            '相处里慢慢摸索出的说话分寸（当前话题对得上就参考，对不上别硬套）：\n'
+            + '\n'.join(f'- {ln}' for ln in style_lines)
+        )
+
+    if implicit_lines:
+        lines.append(
+            '你平时从 TA 那里留意到的小习惯（是你自己的观察，不是 TA 下的指令）：\n'
+            + '\n'.join(f'- {ln}' for ln in implicit_lines)
+        )
+
+    non_pinned_ids = [m['id'] for m in merged if not m.get('pinned')]
+    if non_pinned_ids:
         try:
-            touch_agent_memories_used(user_id, used_ids)
-        except sqlite3.OperationalError:
+            touch_agent_memories_used(user_id, non_pinned_ids)
+        except Exception:
             pass
 
-    try:
-        examples = list_style_examples(user_id, limit=2)
-    except sqlite3.OperationalError:
-        examples = []
+    examples = list_agent_memories(user_id, status='active', category='style', limit=40)
+    examples = [m for m in examples if m.get('example_reply') and m['id'] not in exclude_set][:2]
+    style_examples = [
+        {
+            'id': m['id'], 'content': m['content'],
+            'user': m.get('example_user') or '', 'assistant': m['example_reply'],
+            'example_user': m.get('example_user') or '', 'example_reply': m['example_reply'],
+        }
+        for m in examples
+    ]
+    if style_examples:
+        ex_block = '\n'.join(
+            f"对方说：{e['user'][:80]}\n你当时这样回得挺好：{e['assistant'][:200]}"
+            for e in style_examples if e['user']
+        )
+        if ex_block:
+            lines.append('这两次回复的感觉对方挺受用，可以学那个劲儿（别照抄内容）：\n' + ex_block)
 
     return {
-        'text': '\n'.join(text_parts) if (lines or style_items) else '',
-        'style_examples': examples,
+        'text': ('<agent_memories>\n' + '\n\n'.join(lines) + '\n</agent_memories>') if lines else '',
+        'style_examples': style_examples,
         'memory_ids': [m['id'] for m in merged],
+        'style_ids': [r['id'] for r in style_rules],
+        'core_profile': core_profile,
     }
 
 
@@ -390,10 +573,30 @@ def handle_explicit_memory_command(user_id, message, conversation_id=None):
         content = match.group(2).strip().rstrip('。')
         pinned = bool(match.group(1) and '永远' in match.group(1))
         category = _guess_explicit_category(content)
+        superseded_old = []
+        if not pinned and category in ('fact', 'preference', 'relationship', 'event'):
+            for item in _safe_list_active(user_id, limit=200):
+                if item['category'] != category or item.get('pinned') or item['content'] == content:
+                    continue
+                if _lexical_overlap(_bigrams(content), item['content']) >= 0.64:
+                    vec, mname = _embed_memory_text(user_id, content)
+                    new_id, ok = supersede_agent_memory(
+                        user_id, item['id'], content, category=category, salience=7,
+                        source='manual', actor='user', reason='用户明确告知新情况，保留旧版本',
+                        embedding=vec, embedding_model=mname,
+                    )
+                    if ok and new_id:
+                        superseded_old.append(item['id'])
+                        result_new_id = new_id
+            if superseded_old:
+                return {
+                    'type': 'remember', 'id': result_new_id, 'content': content,
+                    'category': category, 'created': True, 'superseded': superseded_old,
+                }
         mem_id, created = save_memory_with_vector(
             user_id, category=category, content=content, salience=8 if pinned else 7,
             pinned=pinned, source='manual', conversation_id=conversation_id,
-            actor='user', reason='聊天中明确要求记住',
+            actor='user', reason='聊天中明确要求记住', respect_tombstone=False,
         )
         if mem_id:
             return {
@@ -444,7 +647,6 @@ def process_memory_reflection(user_id, user_message, assistant_reply, conversati
     assistant_reply = (assistant_reply or '').strip()
     if len(user_message) < 4:
         return {'skipped': True, 'added': 0, 'updated': 0, 'archived': 0, 'ops': []}
-    # 用户已经用“记住/忘掉”显式处理过了，不再由反思器重复加工
     if handle_explicit_memory_command_is_pure_command(user_message):
         return {'skipped': True, 'explicit': True, 'added': 0, 'updated': 0, 'archived': 0, 'ops': []}
 
@@ -486,57 +688,76 @@ def process_memory_reflection(user_id, user_message, assistant_reply, conversati
         return {'skipped': True, 'error': str(exc)[:120], 'added': 0, 'updated': 0, 'archived': 0, 'ops': []}
 
     applied, added, updated, archived = [], 0, 0, 0
+    protected_skipped = 0
     for op in reflection.get('ops', [])[:_REFLECTION_OP_LIMIT]:
         kind = op['op']
-        if kind == 'add':
-            mem_id, created = save_memory_with_vector(
-                user_id, category=op['category'], content=op['content'],
-                salience=op['salience'], source='reflection',
-                conversation_id=conversation_id, evidence_quote=user_message[:120],
-                actor='reflector', reason=op['reason'] or '后台反思自动记录',
-                respect_tombstone=True,
-            )
-            if mem_id and created:
-                added += 1
-                applied.append({'op': 'add', 'id': mem_id, 'content': op['content']})
-        elif kind == 'update':
-            mid = op['memory_id']
-            existing = get_agent_memory(user_id, mid)
-            if not existing or existing['status'] != 'active':
-                continue
-            # 用户若已把新陈述忘掉过，不再覆盖回去
-            if is_user_forgotten(user_id, op['content']):
-                continue
-            updated_row = update_agent_memory(
-                user_id, mid, content=op['content'], category=op['category'],
-                salience=op['salience'], actor='reflector',
-                reason=op['reason'] or '后台反思修正记忆',
-            )
-            if updated_row:
-                vector, model = _embed_memory_text(user_id, updated_row['content'])
-                if vector:
-                    try:
-                        with get_db_context() as conn:
-                            from array import array
-                            conn.execute(
-                                'UPDATE companion_agent_memories SET embedding = ?, embedding_model = ? WHERE id = ? AND user_id = ?',
-                                (array('f', vector).tobytes(), model, mid, user_id),
-                            )
-                    except sqlite3.OperationalError:
-                        pass
-                updated += 1
-                applied.append({'op': 'update', 'id': mid, 'content': updated_row['content']})
-        elif kind == 'archive':
-            mid = op['memory_id']
-            existing = get_agent_memory(user_id, mid)
-            if not existing or existing['status'] != 'active':
-                continue
-            # 反思器只能归档自己/系统管理的非置顶记忆；用户置顶的记忆只有用户本人能删
-            if existing.get('pinned'):
-                continue
-            if archive_agent_memory(user_id, mid, reason=op['reason'] or '背景反思认为已过时', actor='reflector'):
-                archived += 1
-                applied.append({'op': 'archive', 'id': mid, 'content': existing['content']})
+        try:
+            if kind == 'add':
+                mem_id, created = save_memory_with_vector(
+                    user_id, category=op['category'], content=op['content'],
+                    salience=op['salience'], source='reflection',
+                    conversation_id=conversation_id, evidence_quote=user_message[:120],
+                    actor='reflector', reason=op['reason'] or '后台反思自动记录',
+                    respect_tombstone=True,
+                )
+                if mem_id and created:
+                    added += 1
+                    applied.append({'op': 'add', 'id': mem_id, 'content': op['content']})
+            elif kind == 'update':
+                mid = op['memory_id']
+                existing = get_agent_memory(user_id, mid)
+                if not existing or existing['status'] != 'active':
+                    continue
+                # 信任护栏：用户亲记（manual）和置顶记忆内容不可被反思器覆盖
+                if existing.get('source') == 'manual' or existing.get('pinned'):
+                    protected_skipped += 1
+                    continue
+                if is_user_forgotten(user_id, op['content']):
+                    continue
+                vector, model = _embed_memory_text(user_id, op['content'])
+                if op['category'] == 'style':
+                    mid_new, _ = save_style_lesson(
+                        user_id, op['content'], salience=op['salience'],
+                        source='reflection', actor='reflector', reason=op['reason'] or '反思器更新经验',
+                    )
+                    updated += 1
+                    applied.append({'op': 'update', 'id': mid_new or mid, 'content': op['content']})
+                elif op['category'] in ('fact', 'preference', 'relationship'):
+                    # 事实/偏好状态变更走时序替代：保留旧版本可查历史
+                    new_id, ok = supersede_agent_memory(
+                        user_id, mid, op['content'], category=op['category'],
+                        salience=op['salience'], source='reflection', actor='reflector',
+                        reason=op['reason'] or '反思器时序更新', evidence_quote=user_message[:120],
+                        embedding=vector, embedding_model=model,
+                    )
+                    if ok and new_id:
+                        updated += 1
+                        applied.append({'op': 'supersede', 'id': new_id, 'old_id': mid, 'content': op['content']})
+                else:
+                    updated_row = update_agent_memory(
+                        user_id, mid, content=op['content'], category=op['category'],
+                        salience=op['salience'], actor='reflector',
+                        reason=op['reason'] or '后台反思修正记忆',
+                        embedding=vector, embedding_model=model,
+                    )
+                    if updated_row:
+                        updated += 1
+                        applied.append({'op': 'update', 'id': mid, 'content': updated_row['content']})
+            elif kind == 'archive':
+                mid = op['memory_id']
+                existing = get_agent_memory(user_id, mid)
+                if not existing or existing['status'] != 'active':
+                    continue
+                # 用户亲记与置顶记忆都只有用户本人能删，反思器无权归档
+                if existing.get('pinned') or existing.get('source') == 'manual':
+                    protected_skipped += 1
+                    continue
+                if archive_agent_memory(user_id, mid, reason=op['reason'] or '背景反思认为已过时', actor='reflector'):
+                    archived += 1
+                    applied.append({'op': 'archive', 'id': mid, 'content': existing['content']})
+        except Exception as exc:
+            logger.info('反思器单条操作跳过: %s', exc)
+            continue
 
     inner_note = (reflection.get('inner_note') or '').strip()
     if inner_note:
@@ -555,6 +776,7 @@ def process_memory_reflection(user_id, user_message, assistant_reply, conversati
     return {
         'skipped': False, 'added': added, 'updated': updated,
         'archived': archived, 'ops': applied, 'inner_note': inner_note,
+        'protected_skipped': protected_skipped,
     }
 
 
@@ -577,10 +799,16 @@ def run_memory_reflection_task(user_id, user_message, assistant_reply, conversat
         recent = [{'role': r['role'], 'content': r['content']} for r in reversed(rows)]
     except sqlite3.OperationalError:
         pass
-    return process_memory_reflection(
+    result = process_memory_reflection(
         user_id, user_message, assistant_reply, conversation_id=conversation_id,
         recent_messages=recent,
     )
+    try:
+        from backend.services.companion_dream import maybe_schedule_memory_dream
+        maybe_schedule_memory_dream(user_id)
+    except Exception:
+        pass
+    return result
 
 
 def schedule_memory_reflection(user_id, conversation_id, user_message, assistant_reply, message_id=None):
@@ -674,10 +902,13 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
             example_user=prev_user[:300], example_reply=msg['content'][:600],
             actor='feedback', reason='用户点赞回复',
         )
+        # ACE Playbook 归因：本轮注入过的条件经验条目记一次 helpful
+        injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
+        reinforced = adjust_style_counters(user_id, injected_ids, helpful_delta=1)
         return {
             'message': msg, 'lesson': '',
             'feedback': 'up', 'toast': '记住这种感觉了，以后类似话题多往这个方向回',
-            'style_example_id': mem_id,
+            'style_example_id': mem_id, 'reinforced_styles': reinforced,
         }
 
     # action == 'down'：重写这条回复 + 对比提炼说话经验
@@ -704,6 +935,7 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
         raise ValueError('重写没有生成有效内容，请稍后再试')
 
     lesson = ''
+    lesson_payload = {}
     lesson_result = None
     try:
         lesson_payload, lesson_result = extract_style_lesson(
@@ -717,14 +949,21 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
     if not lesson:
         lesson = '相似话题少套模板句式、共情开场和空洞总结，直接回应对方最具体的细节'
 
-    lesson_full = f'避开这类回复里的毛病：{lesson}'[:200]
-    add_agent_memory(
-        user_id, category='style', content=lesson_full, salience=8,
+    cond_text = (lesson_payload or {}).get('condition') or '' if isinstance(lesson_payload, dict) else ''
+    # 归因本轮注入过的经验条目（有害计数 +1），并写入/合并新经验
+    injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
+    if injected_ids:
+        adjust_style_counters(user_id, injected_ids, harmful_delta=1)
+    save_style_lesson(
+        user_id, lesson, condition=cond_text, salience=8,
         source='feedback', actor='feedback', reason='差评提炼的说话经验',
     )
     updated_msg = update_companion_message_reply(
         user_id, message_id, new_text,
-        meta_patch={'rewritten_from': msg['content'][:800], 'style_lesson': lesson},
+        meta_patch={
+            'rewritten_from': msg['content'][:800], 'style_lesson': lesson,
+            'injected_style_ids': [],
+        },
     )
     msg = set_companion_message_feedback(user_id, message_id, 'down')
 

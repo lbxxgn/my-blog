@@ -1112,7 +1112,8 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     agent_memory_info = build_agent_memory_context(
         user_id, message, prior_user_context=prior_user_context)
     if agent_memory_info.get('text'):
-        parts.append(f"<agent_memories>\n{agent_memory_info['text']}\n</agent_memories>")
+        mem_text = agent_memory_info['text']
+        parts.append(mem_text if mem_text.startswith('<agent_memories>') else f"<agent_memories>\n{mem_text}\n</agent_memories>")
     parts.append(f"<hypotheses>\n{base['hypotheses_text']}\n</hypotheses>")
     misread_header = '（这是你过去容易犯的误读笔记，不是用户的缺点；没有新证据支撑就别套旧框架。）\n' if '误读成' in misread_text else ''
     parts.append(f"<ai_misread_self_check>\n{misread_header}{misread_text}\n</ai_misread_self_check>")
@@ -1158,6 +1159,8 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     corpus_parts.extend((rules_text, misread_text, corpus_inquiries, decision_text, own_words_text))
     source_corpus = '\n'.join(corpus_parts)
     return {
+        'injected_style_ids': (agent_memory_info or {}).get('style_ids', []) if isinstance(agent_memory_info, dict) else [],
+        'injected_memory_ids': (agent_memory_info or {}).get('memory_ids', []) if isinstance(agent_memory_info, dict) else [],
         'text': section_text,
         'context_text': section_text,
         'context_post_ids': context_post_ids,
@@ -1330,6 +1333,10 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     memory_actions = list(payload.get('memory_actions') or [])
     if memory_actions:
         meta['memory_actions'] = memory_actions
+    if sections.get('injected_style_ids'):
+        meta['injected_style_ids'] = sections['injected_style_ids'][:6]
+    if sections.get('injected_memory_ids'):
+        meta['injected_memory_ids'] = sections['injected_memory_ids'][:14]
     if explicit_memory:
         meta['explicit_memory'] = explicit_memory
     saved_user_msg = None

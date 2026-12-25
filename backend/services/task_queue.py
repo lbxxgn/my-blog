@@ -139,6 +139,9 @@ def _run_task(app, task):
         run_memory_reflection_task(
             payload['user_id'], payload.get('user_message', ''),
             payload.get('assistant_reply', ''), payload.get('conversation_id'))
+    elif kind == 'companion_memory_dream':
+        from backend.services.companion_dream import run_memory_dream_task
+        run_memory_dream_task(payload['user_id'])
     else:
         raise ValueError(f'unknown task kind: {kind}')
 
