@@ -174,6 +174,53 @@ def test_short_casual_chat_skips_llm_rerank_and_keeps_persona_consistent(test_us
     assert provider.calls[1]['messages'][0]['content'] == first_system
 
 
+def test_practical_short_and_detailed_turns_use_different_response_strategies(test_user, monkeypatch):
+    user_id = test_user['id']
+    _enable(user_id)
+    provider = _NativeChatProvider()
+    provider.replies = iter([
+        '用 `docker ps`，加上 `-a` 可以看到已经停止的容器。',
+        '嗯，这就对了。',
+        '先把一周拆成三次二十分钟：周一快走、周三力量、周五快走，完成后再加码。',
+    ])
+
+    def unexpected_retrieval(*_args, **_kwargs):
+        raise AssertionError('通用实际问题不应检索个人记录')
+
+    monkeypatch.setattr(
+        'backend.services.companion_understanding.retrieve_evidence_candidates', unexpected_retrieval)
+
+    practical = chat_general(
+        user_id, 'Docker 怎么查看正在运行的容器？', mode='chat', provider=provider)
+    assert practical['agenda'] == 'solve'
+    practical_call = provider.calls[-1]
+    practical_prompt = practical_call['messages'][-1]['content']
+    assert '第一句就先给结论、做法或可用结果' in practical_prompt
+    assert '不强行共情' in practical_prompt
+    assert '长度以把问题解决为准' in practical_prompt
+    assert '通用知识可以直接回答' in practical_call['messages'][0]['content']
+    assert practical_call['thinking_level'] == 'low'
+    assert practical_call['max_tokens'] == 1600
+
+    chat_general(user_id, '哈哈，懂了', mode='chat', provider=provider)
+    short_call = provider.calls[-1]
+    short_prompt = short_call['messages'][-1]['content']
+    assert '用几个字到两句自然接住即可' in short_prompt
+    assert '不主动总结、上课或追问' in short_prompt
+    assert short_call['thinking_level'] == 'off'
+    assert short_call['max_tokens'] == 900
+
+    chat_general(
+        user_id, '帮我制定一份详细的一周锻炼计划，每天只有二十分钟',
+        mode='chat', provider=provider)
+    detailed_call = provider.calls[-1]
+    detailed_prompt = detailed_call['messages'][-1]['content']
+    assert '对方明确要求展开' in detailed_prompt
+    assert '不受日常闲聊的默认长度限制' in detailed_prompt
+    assert detailed_call['thinking_level'] == 'low'
+    assert detailed_call['max_tokens'] == 2200
+
+
 def test_settings_new_fields_validation_and_api(client, test_user):
     user_id = test_user['id']
     client.post('/login', data={'username': test_user['username'], 'password': test_user['password']})

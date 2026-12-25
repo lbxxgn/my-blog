@@ -88,6 +88,7 @@ AGENDA_LABELS = {
     'challenge': '想被挑战（明确要不同意见，直接指出薄弱假设）',
     'decide': '要做选择（看清取舍与未知，给最小验证方向）',
     'change': '想改变（想试一个具体可逆的新走法）',
+    'solve': '想解决（要实际答案、方法或完成具体任务，先直接给可用结果）',
     'open': '议程未明（按当句语气自然回应，优先接住再判断要不要推进）',
 }
 
@@ -101,6 +102,10 @@ VENT_EMOTION_RE = re.compile(
 DECIDE_RE = re.compile(r'要不要|该不该|选哪个|选哪条|去不去|辞不辞|还是.{1,12}[？?]?$')
 CLARIFY_RE = re.compile(r'为什么|到底|搞不懂|分不清|是不是我|怎么回事')
 CHANGE_RE = re.compile(r'想改|想试试|怎么调整|怎么走出来|不想再这样|想做点改变')
+SOLVE_RE = re.compile(
+    r'怎么(?:用|写|装|安装|部署|配置|排查|解决|处理|做|查看|查|看)|如何|'
+    r'帮我(?:写|改|排查|解决|翻译|总结|分析|整理|制定|推荐|看)|'
+    r'请(?:写|改|翻译|总结|解释|推荐)|求(?:步骤|教程|方案)|报错|步骤|教程')
 
 VIVID_WORDS = (
     '发紧', '发沉', '心口', '堵得慌', '憋屈', '憋着', '松下来', '松一口气', '糊弄', '踏实',
@@ -133,8 +138,10 @@ def detect_agenda(message):
         return 'change', AGENDA_LABELS['change']
     if DECIDE_RE.search(text):
         return 'decide', AGENDA_LABELS['decide']
-    if VENT_EMOTION_RE.search(text) and not text.endswith('?'):
+    if VENT_EMOTION_RE.search(text) and not text.endswith(('?', '？')):
         return 'vent', AGENDA_LABELS['vent']
+    if SOLVE_RE.search(text):
+        return 'solve', AGENDA_LABELS['solve']
     if CLARIFY_RE.search(text):
         return 'understand', AGENDA_LABELS['understand']
     return 'open', AGENDA_LABELS['open']
