@@ -484,7 +484,7 @@ def test_decision_validation_and_profile_api(client, test_user, monkeypatch):
     chat_prompt = provider.calls[-1]['prompt']
     assert '直接给出具体回应' in chat_prompt
     assert '不急着给建议' not in chat_prompt
-    assert '220 字以内' in chat_prompt
+    assert '这轮在小窗里先说最有用的重点' in chat_prompt
 
     assert client.post('/api/companion/general-conversation', json={
         'message': '坏模式', 'mode': 'unknown',

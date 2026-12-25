@@ -1002,19 +1002,25 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     )
 
     usage_results = []
+    agenda_key, agenda_label = detect_agenda(message)
     casual_turn = (
         mode == 'chat'
+        and agenda_key == 'open'
         and len(message.strip()) <= 22
         and not PAST_CUE_RE.search(message)
         and not DECISION_CUE_RE.search(message)
     )
+    personal_evidence_requested = bool(
+        PAST_CUE_RE.search(message)
+        or re.search(r'结合我|根据我|我的(?:记录|经历|情况)|适合我|我自己', message)
+    )
     base = build_assertion_and_hypothesis_context(
         user_id, message, settings,
         max_assertions=6 if casual_turn else 10,
-        max_hyps=1 if casual_turn else (2 if mode in ('chat', 'understand') else 4),
+        max_hyps=(0 if agenda_key == 'solve' and not personal_evidence_requested else
+                  1 if casual_turn else (2 if mode in ('chat', 'understand') else 4)),
         concise=True,
     )
-    agenda_key, agenda_label = detect_agenda(message)
     own_words = extract_user_own_words(user_id, message, settings)
 
     evidence_items = []
@@ -1027,8 +1033,8 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
             'excerpt': author_text[:10000], 'url': post['url'], 'is_current_post': True,
         })
 
-    # 闲聊短句直接跳过检索；其余场景即使聊某篇文章也允许联想其他记录
-    if not casual_turn:
+    # 闲聊和通用实际问题不硬翻个人记录；其余场景即使聊某篇文章也允许联想其他记录。
+    if not casual_turn and (agenda_key != 'solve' or personal_evidence_requested):
         search_text = f'{prior_user_context}\n{message}' if prior_user_context else message
         extra_queries = expand_cross_concept_queries(message, prior_user_context)
         queries = [search_text] + extra_queries[:3]
@@ -1094,11 +1100,11 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     if mode != 'chat' or agenda_key != 'open':
         parts.append(f"<agenda_hint>\n{agenda_label}\n</agenda_hint>")
     response_guides = {
-        'chat': '本轮直接给出具体回应，像朋友随口接话，不写分析框架；默认 220 字以内（对方随口一句时一两句就好）。',
-        'understand': '本轮先接住对方最具体的感受或细节，再给最多一个你看得到的切入点；默认 260 字以内。',
-        'clarify': '本轮帮对方把混在一起的事实、担心和假设拆清楚，给一个能推进的视角；默认 320 字以内。',
-        'perspective': '本轮直说不同看法和依据，具体、不端着；默认 320 字以内。',
-        'decision': '本轮不替对方做决定，把核心取舍和一个最小验证方向说清楚；默认 380 字以内。',
+        'chat': '本轮直接给出具体回应，像朋友自然接话；对方要答案或方法时就先解决问题，不写咨询框架。',
+        'understand': '本轮先接住对方最具体的感受或细节，再给最多一个你看得到的切入点。',
+        'clarify': '本轮帮对方把混在一起的事实、担心和假设拆清楚，给一个能推进的视角。',
+        'perspective': '本轮直说不同看法和依据，具体、不端着。',
+        'decision': '本轮不替对方做决定，把核心取舍和一个最小验证方向说清楚。',
     }
     parts.append(f"<response_guide>\n{response_guides.get(mode, response_guides['chat'])}\n</response_guide>")
     parts.append(f"<user_assertions>\n{base['assertions_text']}\n</user_assertions>")
