@@ -8,6 +8,7 @@
         var kind = urls.kind === 'post' ? 'post' : 'general';
         var postId = Number(urls.postId) || null;
         var compact = urls.compact === '1';
+        var displayName = (urls.companionName || '').trim() || '伴侣';
         var messagesEl = root.querySelector('[data-chat-messages]');
         var form = root.querySelector('[data-chat-form]');
         var input = root.querySelector('[data-chat-input]');
@@ -28,7 +29,7 @@
             };
             if (kind === 'post') return {
                 emptyTitle: '还没有聊过这条记录',
-                emptyText: '可以让伴侣先读读这条，也可以直接写下你的想法。'
+                emptyText: '可以让' + displayName + '先读读这条，也可以直接写下你的想法。'
             };
             return {
                 emptyTitle: '这段对话从这里开始',
@@ -67,7 +68,7 @@
             var box = global.Companion.element('div', 'companion-chat-load-error');
             box.appendChild(global.Companion.element('p', '', message));
             if (urls.settingsPageUrl) {
-                var link = global.Companion.element('a', 'btn btn-sm', '去伴侣设置看看');
+                var link = global.Companion.element('a', 'btn btn-sm', '去' + displayName + '设置看看');
                 link.href = urls.settingsPageUrl;
                 box.appendChild(link);
             }
@@ -162,7 +163,9 @@
                 messagesEl, 'assistant', useBlind ? '我在用两个视角分别想……' : '我在想想……', 'is-typing');
             setBusy(true, useBlind
                 ? '双视角对照中：一个熟悉你，一个不带过去印象，会比平常多几秒…'
-                : (kind === 'post' && allowEmpty ? '伴侣正在读这条记录…' : '伴侣正在听，也在想你说过的话…'));
+                : (kind === 'post' && allowEmpty
+                    ? displayName + '正在读这条记录…'
+                    : displayName + '正在听，也在想你说过的话…'));
 
             var payload = { message: message, mode: mode, compact: compact };
             if (useBlind) payload.blind = true;
@@ -322,7 +325,7 @@
                     exclusionButton.setAttribute('aria-pressed', data.excluded ? 'true' : 'false');
                     exclusionButton.textContent = data.excluded ? '恢复长期理解' : '不用于长期理解';
                     global.Companion.toast(data.excluded
-                        ? '这篇仍可以和伴侣聊，但不再进入长期画像和自动检索'
+                        ? '这篇仍可以和' + displayName + '聊，但不再进入长期画像和自动检索'
                         : '已恢复纳入长期理解范围');
                 } catch (error) {
                     global.Companion.toast(error.message, 'error');

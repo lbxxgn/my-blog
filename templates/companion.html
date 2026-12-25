@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_companion_profile.html" import companion_profile_panel %}
 
-{% block title %}和伴侣聊聊 - {{ site_name }}{% endblock %}
+{% block title %}和{{ companion_name }}聊聊 - {{ site_name }}{% endblock %}
 {% block page_type %}companion_full{% endblock %}
 
 {% block head %}
@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="companion-studio" id="companion-studio"
+<div class="companion-studio" id="companion-studio" data-companion-name="{{ companion_name }}"
      data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
      data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
      data-decisions-url="{{ url_for('companion.api_companion_decisions') }}"
@@ -23,12 +23,12 @@
         <div class="companion-studio-brand">
             <a class="companion-back-link" href="{{ url_for('blog.index') }}" aria-label="回到首页" title="回到首页">←</a>
             <div>
-                <strong>知心伴侣</strong>
+                <strong>{{ companion_name }}</strong>
                 <span>只读你的日常文章和笔记</span>
             </div>
         </div>
 
-        <nav class="companion-studio-tabs" role="tablist" aria-label="伴侣空间">
+        <nav class="companion-studio-tabs" role="tablist" aria-label="{{ companion_name }}空间">
             <button type="button" role="tab" id="companion-tab-chat" aria-controls="companion-panel-chat"
                     aria-selected="true" data-studio-tab="chat">对话</button>
             <button type="button" role="tab" id="companion-tab-decisions" aria-controls="companion-panel-decisions"
@@ -39,7 +39,7 @@
                     aria-selected="false" tabindex="-1" data-studio-tab="profile">自我画像</button>
         </nav>
 
-        <a class="companion-settings-link" href="{{ url_for('companion.companion_admin_page') }}">伴侣设置</a>
+        <a class="companion-settings-link" href="{{ url_for('companion.companion_admin_page') }}">{{ companion_name }}设置</a>
     </div>
 
     <div class="companion-studio-main">
@@ -83,7 +83,7 @@
 
                 {% if selected_post %}
                 <div class="companion-opening">
-                    <button type="button" class="btn btn-sm" data-chat-start>让伴侣先读读这条</button>
+                    <button type="button" class="btn btn-sm" data-chat-start>让{{ companion_name }}先读读这条</button>
                 </div>
                 {% endif %}
 
@@ -111,7 +111,7 @@
                         <button type="button" class="btn btn-sm companion-make-decision" data-make-decision hidden>整理成决策卡</button>
                         <button type="submit" class="btn btn-primary" data-chat-send>发送</button>
                     </div>
-                    <p class="companion-chat-footnote">对话只有你能看到。伴侣是 AI，会在重要判断上保留不确定性，最终决定始终由你来做。</p>
+                    <p class="companion-chat-footnote">对话只有你能看到。{{ companion_name }}是 AI，会在重要判断上保留不确定性，最终决定始终由你来做。</p>
                 </form>
             </div>
 
@@ -195,7 +195,7 @@
                         <input type="date" name="review_at">
                     </label>
                     <label class="companion-field companion-field-wide">
-                        <span>证伪信号（可选：未来出现什么具体事实，就说明现在的判断要调整？伴侣也会给建议）</span>
+                        <span>证伪信号（可选：未来出现什么具体事实，就说明现在的判断要调整？{{ companion_name }}也会给建议）</span>
                         <input type="text" name="falsifier_signal" maxlength="400" placeholder="例如：连续两周新岗位的自主决策时间仍少于每天 1 小时">
                     </label>
                 </div>

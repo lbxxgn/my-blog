@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 
 from backend.config import REMEMBER_DEVICE_DAYS, SITE_AUTHOR, SITE_DESCRIPTION, SITE_NAME
-from backend.models import get_site_icon_version, get_site_identity
+from backend.models import get_companion_display_name, get_site_icon_version, get_site_identity
 from backend.utils.timezone import utc_to_local
 
 __all__ = ['register_template_filters', 'register_context_processors']
@@ -56,6 +56,7 @@ def register_context_processors(app, vite_asset):
             site_name=identity.get('site_name') or SITE_NAME,
             site_description=identity.get('site_description') or SITE_DESCRIPTION,
             site_author=identity.get('site_author') or SITE_AUTHOR,
+            companion_name=get_companion_display_name(),
             remember_device_days=REMEMBER_DEVICE_DAYS,
             site_icon_version=get_site_icon_version(),
             vite_asset=vite_asset,

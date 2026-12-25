@@ -5,6 +5,7 @@
         var studio = document.getElementById('companion-studio');
         if (!studio || !global.Companion) return;
 
+        var displayName = studio.dataset.companionName || '伴侣';
         var h = global.Companion.element;
         var tabButtons = Array.from(studio.querySelectorAll('[data-studio-tab]'));
         var panels = Array.from(studio.querySelectorAll('[data-studio-panel]'));
@@ -91,7 +92,7 @@
             event.preventDefault();
             var submitButton = document.getElementById('companion-submit-decision');
             submitButton.disabled = true;
-            globalStatus.textContent = '伴侣正在结合你的画像、历史记录和过去的选择来分析…';
+            globalStatus.textContent = displayName + '正在结合你的画像、历史记录和过去的选择来分析…';
             try {
                 var payload = {
                     title: createForm.elements.title.value,
@@ -102,7 +103,7 @@
                     review_at: createForm.elements.review_at.value,
                     falsifier_signal: createForm.elements.falsifier_signal ? createForm.elements.falsifier_signal.value : ''
                 };
-                globalStatus.textContent = '伴侣正在用“熟悉你的证据视角”和“不带过去印象的盲评视角”分别分析…';
+                globalStatus.textContent = displayName + '正在用“熟悉你的证据视角”和“不带过去印象的盲评视角”分别分析…';
                 var data = await global.Companion.request(decisionsUrl, global.Companion.jsonOptions('POST', payload, 0));
                 createForm.reset();
                 createForm.hidden = true;
@@ -284,7 +285,7 @@
 
             var analysisDetails = h('details', 'decision-details decision-analysis-details');
             analysisDetails.open = decision.status === 'exploring' && !decision.final_choice;
-            analysisDetails.appendChild(h('summary', '', '伴侣看到的取舍、未知与验证方向'));
+            analysisDetails.appendChild(h('summary', '', displayName + '看到的取舍、未知与验证方向'));
             analysisDetails.appendChild(buildAnalysis(decision));
             card.appendChild(analysisDetails);
 

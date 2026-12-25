@@ -76,7 +76,7 @@
     </article>
 
     {% if session.get('user_id') == post.author_id and post.post_type != 'knowledge' %}
-    <section class="post-companion-panel" id="companion-post-panel" aria-label="围绕当前记录的伴侣对话" hidden>
+    <section class="post-companion-panel" id="companion-post-panel" aria-label="围绕当前记录的{{ companion_name }}对话" hidden>
         <div class="post-companion-header">
             <div>
                 <h2>关于这条记录</h2>
@@ -89,6 +89,7 @@
         </div>
         <div class="post-companion-body" data-companion-chat
              data-kind="post" data-post-id="{{ post.id }}" data-compact="0" data-autoload="0"
+             data-companion-name="{{ companion_name }}"
              data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
              data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
              data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
@@ -96,12 +97,12 @@
                 <p class="companion-empty">展开后在这里开始你们的对话。</p>
             </div>
             <div class="companion-opening">
-                <button type="button" class="btn btn-sm" data-chat-start>让伴侣先读读这条</button>
+                <button type="button" class="btn btn-sm" data-chat-start>让{{ companion_name }}先读读这条</button>
             </div>
             <form class="companion-chat-form" data-chat-form>
                 <label class="companion-compose-box">
                     <span class="sr-only">围绕这条记录说点什么</span>
-                    <textarea rows="3" maxlength="4000" data-chat-input placeholder="这条记录让你想到了什么？也可以告诉伴侣哪里理解得不对…"></textarea>
+                    <textarea rows="3" maxlength="4000" data-chat-input placeholder="这条记录让你想到了什么？也可以告诉{{ companion_name }}哪里理解得不对…"></textarea>
                 </label>
                 <div class="companion-compose-bar">
                     <select data-chat-mode aria-label="交流方式">

@@ -44,6 +44,48 @@ class TestSiteAndEditEntry:
         manifest = client.get('/site.webmanifest').get_json()
         assert manifest['name'] == '新站名'
 
+    def test_companion_display_name_updates_site_pages_and_resets(self, client, temp_db, test_admin_user):
+        from backend.models import get_companion_display_name, update_companion_settings
+
+        assert get_companion_display_name() == '伴侣'
+        update_companion_settings(test_admin_user['id'], enabled=True)
+        _login(client, test_admin_user)
+
+        settings_page = client.get('/admin/site').get_data(as_text=True)
+        assert 'name="companion_display_name"' in settings_page
+        assert 'value="伴侣"' in settings_page
+
+        form_data = {
+            'site_name': '我的站点',
+            'site_description': '',
+            'site_author': '',
+            'companion_display_name': '  阿迟  ',
+        }
+        response = client.post('/admin/site/general', data=form_data)
+        assert response.status_code == 302
+        assert get_companion_display_name() == '阿迟'
+
+        home = client.get('/').get_data(as_text=True)
+        studio = client.get('/companion').get_data(as_text=True)
+        admin = client.get('/admin/companion').get_data(as_text=True)
+        settings_page = client.get('/admin/site').get_data(as_text=True)
+        assert '<h3 class="widget-title">阿迟</h3>' in home
+        assert 'data-companion-name="阿迟"' in home
+        assert '<strong>阿迟</strong>' in studio
+        assert '>阿迟设置</' in studio
+        assert '{{ companion_name }}' not in studio
+        assert '<h2>阿迟设置</h2>' in admin
+        assert 'value="阿迟"' in settings_page
+
+        form_data['companion_display_name'] = '名' * 25
+        client.post('/admin/site/general', data=form_data)
+        assert get_companion_display_name() == '阿迟'
+
+        form_data['companion_display_name'] = ''
+        client.post('/admin/site/general', data=form_data)
+        assert get_companion_display_name() == '伴侣'
+        assert '<h3 class="widget-title">伴侣</h3>' in client.get('/').get_data(as_text=True)
+
     def test_post_page_shows_edit_link_for_author(self, client, temp_db, test_user):
         from backend.models import create_post
         post_id = create_post('Editable', 'body', True, None, test_user['id'])

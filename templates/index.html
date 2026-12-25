@@ -113,11 +113,12 @@
             {% if session.get('user_id') %}
             <div class="sidebar-widget companion-home-widget">
                 <div class="companion-home-header">
-                    <h3 class="widget-title">伴侣</h3>
+                    <h3 class="widget-title">{{ companion_name }}</h3>
                     <a href="{{ url_for('companion.companion_page') }}" class="companion-full-link" title="进入全屏深聊">深聊 ↗</a>
                 </div>
                 <div class="companion-home-chat" data-companion-chat
                      data-kind="general" data-compact="1" data-autoload="1" data-default-mode="chat"
+                     data-companion-name="{{ companion_name }}"
                      data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
                      data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
                      data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
@@ -126,7 +127,7 @@
                     </div>
                     <form class="companion-home-form" data-chat-form>
                         <div class="companion-home-input-row">
-                            <textarea rows="1" maxlength="4000" data-chat-input aria-label="和伴侣说点什么" placeholder="直接跟我说…"></textarea>
+                            <textarea rows="1" maxlength="4000" data-chat-input aria-label="和{{ companion_name }}说点什么" placeholder="直接跟我说…"></textarea>
                             <button type="submit" class="companion-home-send" data-chat-send aria-label="发送">
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
                             </button>

@@ -29,6 +29,12 @@
                 <label for="site_author">作者名称</label>
                 <input type="text" id="site_author" name="site_author" value="{{ identity.site_author }}" maxlength="80">
             </div>
+            <div class="form-group">
+                <label for="companion_display_name">对话助手名称</label>
+                <input type="text" id="companion_display_name" name="companion_display_name"
+                       value="{{ companion_name }}" maxlength="24">
+                <p class="u-hint-sm">显示在首页、对话页和导航中，例如“阿迟”“灯下”。留空则恢复为“伴侣”；性格与说话方式仍可在 <a href="{{ url_for('companion.companion_admin_page') }}">{{ companion_name }}设置</a> 中调整。</p>
+            </div>
             <button type="submit" class="btn btn-primary">保存站点信息</button>
         </form>
     </div>
