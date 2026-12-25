@@ -21,6 +21,7 @@ __all__ = [
     'get_deleted_posts',
     'purge_deleted_post',
     'publish_due_posts',
+    'cleanup_post_relations',
 ]
 
 
@@ -142,10 +143,62 @@ def restore_post_revision(revision_id):
     return True
 
 
+def cleanup_post_relations(conn, post_id):
+    """永久删除文章时清理关联数据。
+
+    SQLite 连接默认不开启外键级联，重建表（migration）时也可能丢掉级联约束，
+    因此这里统一手动清理各关联表，避免留下孤儿记录。
+    """
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM post_tags WHERE post_id = ?', (post_id,))
+    cursor.execute('DELETE FROM comments WHERE post_id = ?', (post_id,))
+    cursor.execute('DELETE FROM post_revisions WHERE post_id = ?', (post_id,))
+    cursor.execute(
+        'DELETE FROM note_links WHERE source_post_id = ? OR target_post_id = ?',
+        (post_id, post_id),
+    )
+    cursor.execute('DELETE FROM ai_tag_history WHERE post_id = ?', (post_id,))
+    cursor.execute('DELETE FROM drafts WHERE post_id = ?', (post_id,))
+    cursor.execute('UPDATE cards SET linked_article_id = NULL WHERE linked_article_id = ?', (post_id,))
+    cursor.execute(
+        "DELETE FROM embeddings WHERE source_type IN ('post', 'doc') AND source_id = ?",
+        (post_id,),
+    )
+    # 伴侣相关表（schema 中声明了 ON DELETE CASCADE，这里手动兜底）
+    for table in (
+        'companion_post_analysis',
+        'companion_observation_posts',
+        'companion_excluded_posts',
+        'companion_observations',
+        'companion_hypothesis_evidence',
+        'companion_memory_evidence',
+        'companion_conversations',
+    ):
+        cursor.execute(f'DELETE FROM {table} WHERE post_id = ?', (post_id,))
+    try:
+        from .embeddings import invalidate_vector_cache
+        invalidate_vector_cache()
+    except Exception:
+        pass
+
+
 def soft_delete_post(post_id):
     with get_db_context() as conn:
         cursor = conn.execute('UPDATE posts SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL', (post_id,))
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+        if changed:
+            # 移入回收站后同步删除向量，避免语义搜索浪费候选位（恢复时重新入队重建）
+            conn.execute(
+                "DELETE FROM embeddings WHERE source_type IN ('post', 'doc') AND source_id = ?",
+                (post_id,),
+            )
+    if changed:
+        try:
+            from .embeddings import invalidate_vector_cache
+            invalidate_vector_cache()
+        except Exception:
+            pass
+    return changed
 
 
 def restore_deleted_post(post_id):
@@ -154,7 +207,13 @@ def restore_deleted_post(post_id):
         if not row:
             return False
         conn.execute('UPDATE posts SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?', (post_id,))
-        return True
+    # 恢复后重建向量（软删除时已清理）
+    try:
+        from .posts import _enqueue_post_embedding
+        _enqueue_post_embedding(post_id)
+    except Exception:
+        pass
+    return True
 
 
 def get_deleted_posts():
@@ -171,11 +230,15 @@ def get_deleted_posts():
 
 def purge_deleted_post(post_id):
     with get_db_context() as conn:
-        cursor = conn.execute('DELETE FROM posts WHERE id = ? AND deleted_at IS NOT NULL', (post_id,))
-        if cursor.rowcount:
-            _safe_delete_post_fts(conn.cursor(), post_id)
-            return True
-        return False
+        row = conn.execute(
+            'SELECT id FROM posts WHERE id = ? AND deleted_at IS NOT NULL', (post_id,)
+        ).fetchone()
+        if not row:
+            return False
+        cleanup_post_relations(conn, post_id)
+        cursor = conn.execute('DELETE FROM posts WHERE id = ?', (post_id,))
+        _safe_delete_post_fts(conn.cursor(), post_id)
+        return cursor.rowcount > 0
 
 
 def publish_due_posts(limit=100):

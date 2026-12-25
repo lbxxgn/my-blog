@@ -10,7 +10,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from .db import get_db_context, _safe_replace_post_fts, _safe_delete_post_fts
 from .utils import truncate_text
-from .revisions import create_post_revision
+from .revisions import create_post_revision, cleanup_post_relations
 
 __all__ = [
     'create_post',
@@ -173,6 +173,7 @@ def update_post(post_id, title, content, is_published, category_id=None, access_
 def delete_post(post_id):
     """Delete a post"""
     with get_db_context() as conn:
+        cleanup_post_relations(conn, post_id)
         cursor = conn.cursor()
         cursor.execute('DELETE FROM posts WHERE id = ?', (post_id,))
 
@@ -182,8 +183,22 @@ def delete_post(post_id):
         conn.commit()
         _remove_post_embedding(post_id)
 
+def _private_visibility_conditions(viewer_user_id=None, viewer_role=None):
+    """列表查询的 private 可见性 SQL 条件（未登录仅看非 private；作者/管理员可见）。
+
+    与 sanitize_posts_for_viewer 的隐藏规则保持一致，保证 COUNT 与分页不被
+    隐藏的私密文章撑大，避免出现空页。
+    """
+    if viewer_role == 'admin':
+        return None, []
+    if viewer_user_id is not None:
+        return "(COALESCE(posts.access_level, 'public') != 'private' OR posts.author_id = ?)", [viewer_user_id]
+    return "COALESCE(posts.access_level, 'public') != 'private'", []
+
+
 def get_all_posts(include_drafts=False, page=1, per_page=20, category_id=None, type=None, post_type='blog',
-                   q=None, status=None, access_level=None, author_id=None):
+                   q=None, status=None, access_level=None, author_id=None,
+                   viewer_user_id=None, viewer_role=None):
     """Get all posts with pagination, optionally including drafts and filtering by category and type"""
     with get_db_context() as conn:
         cursor = conn.cursor()
@@ -196,6 +211,11 @@ def get_all_posts(include_drafts=False, page=1, per_page=20, category_id=None, t
 
         if not include_drafts:
             where_conditions.append('posts.is_published = 1')
+
+        private_cond, private_params = _private_visibility_conditions(viewer_user_id, viewer_role)
+        if private_cond:
+            where_conditions.append(private_cond)
+            params.extend(private_params)
 
         if category_id == 'none':
             where_conditions.append('posts.category_id IS NULL')
@@ -324,20 +344,43 @@ def get_all_post_ids(include_drafts=False, category_id=None, type=None, post_typ
             pass
 
 
-def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, category_id=None, post_type='blog'):
+def _parse_post_cursor(cursor_value):
+    """解析文章游标。
+
+    新格式为 ``"<created_at>|<id>"``（同一秒有多篇文章时按 id 继续翻页）；
+    兼容旧版纯 ``created_at`` 时间戳（无法区分同秒，仅按时间小于翻页）。
+    """
+    if not cursor_value:
+        return None, None
+    raw = str(cursor_value).strip()
+    if '|' in raw:
+        time_part, id_part = raw.rsplit('|', 1)
+        try:
+            return time_part, int(id_part)
+        except ValueError:
+            return time_part, None
+    return raw, None
+
+
+def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, category_id=None, post_type='blog',
+                         viewer_user_id=None, viewer_role=None):
     """
     Get all posts using cursor-based pagination for better performance
 
     Args:
-        cursor_time: Time-based cursor (created_at of last post in previous page)
+        cursor_time: 时间游标；推荐传上一页返回的复合游标（created_at|id），
+            兼容旧版纯 created_at 时间戳
         per_page: Number of posts per page
         include_drafts: Whether to include draft posts
         category_id: Filter by category ID
         post_type: Filter by content space ('blog'/'knowledge'/None for all)
+        viewer_user_id: 当前查看者 id（用于过滤 private 文章）
+        viewer_role: 当前查看者角色（admin 可见全部）
 
     Returns:
         dict with posts, next_cursor, has_more
     """
+    cursor_time, cursor_id = _parse_post_cursor(cursor_time)
     with get_db_context() as conn:
         cursor = conn.cursor()
 
@@ -350,6 +393,11 @@ def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, ca
         if not include_drafts:
             where_conditions.append('posts.is_published = 1')
 
+        private_cond, private_params = _private_visibility_conditions(viewer_user_id, viewer_role)
+        if private_cond:
+            where_conditions.append(private_cond)
+            params.extend(private_params)
+
         if category_id == 'none':
             where_conditions.append('posts.category_id IS NULL')
         elif category_id is not None:
@@ -361,8 +409,15 @@ def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, ca
             params.append(post_type)
 
         if cursor_time:
-            where_conditions.append('posts.created_at < ?')
-            params.append(cursor_time)
+            if cursor_id is not None:
+                # 复合游标：同秒文章按 id 继续翻页，避免漏数据
+                where_conditions.append(
+                    '(posts.created_at < ? OR (posts.created_at = ? AND posts.id < ?))'
+                )
+                params.extend([cursor_time, cursor_time, cursor_id])
+            else:
+                where_conditions.append('posts.created_at < ?')
+                params.append(cursor_time)
 
         where_clause = ' AND '.join(where_conditions) if where_conditions else '1=1'
 
@@ -378,7 +433,7 @@ def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, ca
             LEFT JOIN categories ON posts.category_id = categories.id
             LEFT JOIN users ON posts.author_id = users.id
             WHERE ''' + where_clause + '''
-            ORDER BY posts.created_at DESC
+            ORDER BY posts.created_at DESC, posts.id DESC
             LIMIT ?
         '''
         params.append(per_page + 1)  # Fetch one extra to check if there's more
@@ -388,11 +443,11 @@ def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, ca
         posts = [dict(row) for row in rows[:per_page]]  # Only return requested amount
         has_more = len(rows) > per_page
 
-        # Get next cursor (created_at of last post)
+        # 复合游标：时间 + id，保证同秒多篇文章翻页不漏
         next_cursor = None
         if posts:
-            next_cursor = posts[-1]['created_at']
-
+            last = posts[-1]
+            next_cursor = f"{last['created_at']}|{last['id']}"
 
         return {
             'posts': posts,
@@ -529,7 +584,8 @@ def search_posts(query, include_drafts=False, page=1, per_page=20, post_type_fil
             'total_pages': (total_count + per_page - 1) // per_page if total_count > 0 else 1
         }
 
-def get_posts_by_author(author_id, include_drafts=False, page=1, per_page=20, post_type='blog'):
+def get_posts_by_author(author_id, include_drafts=False, page=1, per_page=20, post_type='blog',
+                        viewer_user_id=None, viewer_role=None):
     """获取指定作者的文章（默认仅博客空间）"""
     with get_db_context() as conn:
         cursor = conn.cursor()
@@ -540,6 +596,11 @@ def get_posts_by_author(author_id, include_drafts=False, page=1, per_page=20, po
 
         if not include_drafts:
             where_conditions.append('posts.is_published = 1')
+
+        private_cond, private_params = _private_visibility_conditions(viewer_user_id, viewer_role)
+        if private_cond:
+            where_conditions.append(private_cond)
+            params.extend(private_params)
 
         if post_type is not None:
             where_conditions.append('posts.post_type = ?')

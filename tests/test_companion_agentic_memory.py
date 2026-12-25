@@ -245,7 +245,7 @@ def test_reflection_respects_tombstones_pinned_guardrail_and_inner_note_isolatio
             'inner_note': '他提到换城市后睡眠变浅了，下次少讲大道理多关心作息。',
         }, {'tokens_used': 0}
 
-    monkeypatch.setattr(svc, 'reflect_chat_memory', fake_reflect)
+    monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect)
     result = process_memory_reflection(uid, '我下周去杭州余杭那边上班了，汇报也挪到这周五', '挺好，新环境慢慢适应。')
     assert result['added'] == 1 and result['updated'] == 0 and result['archived'] == 0
 
@@ -330,8 +330,7 @@ def test_feedback_up_saves_style_example_and_down_rewrites_message(test_user, cl
             assert '说话经验' in prompt
             return {'text': '{"lesson":"少用“我听到你说”复述开头，第一句直接给具体态度"}', 'tokens_used': 20}
 
-    from backend.services import companion_memory as svc
-    monkeypatch.setattr(svc, '_provider_for_user', lambda u, p=None: _RewriteProvider())
+    monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: _RewriteProvider())
 
     resp_down = client.post(f'/api/companion/messages/{assistant_msg["id"]}/feedback', json={'action': 'down', 'reason': '太像心理咨询了'})
     assert resp_down.status_code == 200, resp_down.get_json()

@@ -90,6 +90,18 @@ python3 scripts/generate_manifest.py
 .venv/bin/python scripts/generate_schema_snapshot.py
 ```
 
+#### css_clean.py
+统一页面级 CSS 格式并检查重复选择器（`make css-check` / `make check` 会调用）
+```bash
+python3 scripts/css_clean.py --check static/css/*.css
+```
+
+#### a11y_check.py
+用 axe-core 对本地站点做 WCAG 2A/2AA 无障碍巡检（需先启动本地服务、安装 Playwright 与前端依赖，详见脚本头部说明）
+```bash
+python3 scripts/a11y_check.py [base_url]
+```
+
 #### setup-https-sslip.sh
 无域名 HTTPS：用 `你的IP.sslip.io` 申请 Let's Encrypt 免费证书（免域名、免备案）
 ```bash

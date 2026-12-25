@@ -32,6 +32,7 @@
 ## 🧪 测试文档
 
 - [测试说明](testing.md) - 测试运行方式、测试结构与 schema 快照
+- [Bug 审查报告（2026-12-21）](bug-audit-2026-12-21.md) - 全量审查发现、修复建议与回归记录
 - [工程化优化待办](engineering-backlog-2026-11.md) - 2026-11 审计后剩余可选项
 - [交互与体验优化待办](optimization-backlog.md) - P0/P1 修复记录与 P2 计划
 - [前端交互复核（2026-11）](frontend-interaction-review.md) - 公开站点/知识库/后台的交互问题复核与修复进展

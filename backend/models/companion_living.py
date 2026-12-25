@@ -1,6 +1,6 @@
 """伴侣“活着的理解地图”数据访问：相处规则、AI 误读笔记、长期问题与主动回看频控。"""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 
 from .db import get_db_context
@@ -49,7 +49,8 @@ def _date_str(value):
 
 
 def _utc_now_sql():
-    return datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+    # naive UTC，与 SQLite CURRENT_TIMESTAMP 的存储口径一致
+    return datetime.now(timezone.utc).replace(tzinfo=None).strftime('%Y-%m-%d %H:%M:%S')
 
 
 def add_companion_rule(user_id, rule, condition='', source_type='explicit',

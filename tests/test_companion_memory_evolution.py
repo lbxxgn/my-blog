@@ -99,12 +99,11 @@ def test_reflector_cannot_overwrite_or_archive_manual_and_pinned(test_user, monk
             'inner_note': '',
         }, {'tokens_used': 0}
 
-    from backend.services import companion_memory as svc
-    monkeypatch.setattr(svc, 'reflect_chat_memory', fake_reflect)
+    monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect)
     r1 = process_memory_reflection(uid, '随便聊一句生日的话题吧', '嗯嗯我在听呢')
     assert r1['protected_skipped'] == 2 and r1['updated'] == 0 and r1['archived'] == 0
 
-    monkeypatch.setattr(svc, 'reflect_chat_memory', fake_reflect2)
+    monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect2)
     r2 = process_memory_reflection(uid, '聊聊我平时喜欢听什么说话方式', '好')
     assert r2['protected_skipped'] == 2
 
@@ -218,8 +217,7 @@ def test_ace_style_playbook_condition_and_feedback_attribution(test_user, monkey
                 'tokens_used': 20,
             }
 
-    from backend.services import companion_memory as svc
-    monkeypatch.setattr(svc, '_provider_for_user', lambda u, p=None: _LessonProvider())
+    monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: _LessonProvider())
     res_down = submit_message_feedback(uid, msg_down['id'], 'down', reason='像客服套话')
     assert res_down['feedback'] == 'down'
     assert get_agent_memory(uid, rule_a)['harmful'] == 1
@@ -365,7 +363,7 @@ def test_dream_and_rollback_http_routes_and_task_queue_dispatch(test_user, clien
 
     monkeypatch.setattr('backend.ai_services.companion_memory.consolidate_memory_dream', fake_dream)
     # 假 provider 防止后台路由去创建真实 DeepSeek 客户端
-    monkeypatch.setattr('backend.services.companion_memory._provider_for_user', lambda u, p=None: p or object())
+    monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: p or object())
 
     # 未登录拦截
     assert client.post('/api/companion/agent-memories/dream').status_code in (302, 401)

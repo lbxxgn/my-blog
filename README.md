@@ -64,7 +64,7 @@ python backend/app.py
 - **传统前端**：Vanilla JS + Quill 编辑器
 - **新版知识库编辑器**：React 19.3 + Vite 8.1 + BlockNote 0.55 + Mantine 9
 - **AI**：阿里百炼 / DeepSeek / 自定义 OpenAI 兼容（API Key 在后台「AI 设置」配置）
-- **测试**：pytest + pytest-cov（1270 个单元/集成 + 26 个浏览器 E2E）
+- **测试**：pytest + pytest-cov（1367 个单元/集成 + 26 个浏览器 E2E）
 
 ## 项目结构
 
@@ -82,9 +82,10 @@ my-blog/
 │   │   ├── knowledge.py        # knowledge_bp (/knowledge)
 │   │   ├── drafts.py           # drafts_bp
 │   │   ├── review.py           # review_bp (/review)
+│   │   ├── companion/          # companion_bp（页面与设置 / 对话与记忆 / 深度理解 / 相处规则 / 决策回顾）
 │   │   └── legacy.py           # legacy_bp（旧客户端路径兼容）
-│   ├── services/               # 服务层（备份、持久化任务队列、每周回顾）
-│   ├── tasks/                  # 后台任务（图片优化、Embedding）
+│   ├── services/               # 服务层（备份、持久化任务队列、每周回顾、伴侣）
+│   ├── tasks/                  # 后台任务（图片优化、Embedding、伴侣理解）
 │   ├── ai_services/            # AI 服务
 │   ├── utils/                  # 工具模块
 │   │   └── asset_version.py    # 静态资源版本管理
@@ -107,6 +108,8 @@ my-blog/
 │   ├── setup-https-sslip.sh        # 无域名 HTTPS（Let's Encrypt，海外）
 │   ├── setup-https-selfsigned.sh   # IP + 自签证书（大陆云）
 │   ├── cleanup-https-sslip.sh      # 清理 Let's Encrypt 残留
+│   ├── build-frontend.sh           # 构建 React 知识库编辑器
+│   ├── generate_schema_snapshot.py # 更新 schema 快照
 │   └── generate_manifest.py
 ├── tests/                      # 测试代码
 │   ├── test_kb_editor_api.py

@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 
 import pytest
 
@@ -33,8 +34,13 @@ class TestStaticCacheHeaders:
         assert response.status_code == 200
         assert response.headers['Cache-Control'] == 'public, max-age=604800'
 
-    def test_fonts_are_immutable(self, client):
-        response = client.get('/static/frontend/assets/inter-v12-latin-200-BxfrU12A.woff2')
+    def test_fonts_are_immutable(self, client, tmp_path, monkeypatch):
+        # 字体缓存规则与具体构建产物无关：用临时静态目录构造一个字体文件，
+        # 避免依赖 static/frontend 的 Vite 哈希文件名（未构建前端或升级依赖时会失效）。
+        (tmp_path / 'test-font.woff2').write_bytes(b'wOF2')
+        monkeypatch.setattr(client.application, 'static_folder', str(tmp_path))
+
+        response = client.get('/static/test-font.woff2')
 
         assert response.status_code == 200
         assert 'immutable' in response.headers['Cache-Control']
@@ -107,9 +113,12 @@ class TestViteAsset:
         assert assets.vite_asset()['js'] == ['frontend/assets/one.js']
 
         manifest_path = tmp_path / 'static/frontend/.vite/manifest.json'
+        # 显式推进 mtime，避免文件系统时间戳精度或同刻写入导致缓存未失效
+        old_mtime = manifest_path.stat().st_mtime
         manifest_path.write_text(
             json.dumps({'src/main.tsx': {'file': 'assets/two.js'}}), encoding='utf-8'
         )
+        os.utime(manifest_path, (old_mtime, old_mtime + 5))
 
         assert assets.vite_asset()['js'] == ['frontend/assets/two.js']
 
@@ -159,6 +168,25 @@ class TestStartupRequeue:
         client.application.auto_regenerate_assets()
 
         assert set(queued) == {str(pending), str(completed_without_medium)}
+
+    def test_stuck_processing_record_is_requeued(self, client, temp_db, tmp_path, monkeypatch):
+        """进程在优化中崩溃后，卡在 processing 的记录启动时应重新入队。"""
+        from backend.tasks import image_optimization_task
+
+        stuck = tmp_path / 'stuck.jpg'
+        stuck.write_bytes(b'x')
+        self._insert(str(stuck), 'processing')
+
+        queued = []
+        monkeypatch.setattr(
+            image_optimization_task,
+            'queue_image_optimization',
+            lambda path: queued.append(path),
+        )
+
+        client.application.auto_regenerate_assets()
+
+        assert queued == [str(stuck)]
 
     def test_requeue_failure_is_swallowed(self, client, temp_db, tmp_path, monkeypatch):
         from backend.tasks import image_optimization_task

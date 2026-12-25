@@ -1,0 +1,187 @@
+"""伴侣长期记忆：工具调用、向量检索、显式记忆指令、反思整理与回复反馈。 - feedback"""
+
+import copy
+import logging
+from backend.models import (
+    add_agent_memory,
+    adjust_style_counters,
+    get_companion_settings,
+    set_companion_message_feedback,
+    update_companion_message_reply,
+)
+from backend.models.companion_memory import get_db_context
+from backend.ai_services.companion_memory import (
+    extract_style_lesson,
+    rewrite_companion_reply,
+)
+
+from .tools import (
+    save_style_lesson,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _provider_for_user(user_id, provider=None):
+    if provider is not None:
+        return provider
+    from backend.ai_services.companion import create_companion_provider
+    return create_companion_provider(user_id)
+
+
+def _apply_chat_model_override(provider, model_name):
+    model_name = (model_name or '').strip()
+    if model_name and getattr(provider, 'model', None) != model_name and hasattr(provider, 'model'):
+        cloned = copy.copy(provider)
+        cloned.model = model_name
+        return cloned
+    return provider
+
+
+def submit_message_feedback(user_id, message_id, action, reason='', provider=None):
+    action = str(action or '').strip().lower()
+    reason = (reason or '').strip()[:300]
+    if action not in ('up', 'down', 'clear'):
+        raise ValueError('不支持的反馈操作')
+
+    if action == 'clear':
+        msg = set_companion_message_feedback(user_id, message_id, '')
+        if not msg:
+            raise ValueError('消息不存在')
+        return {'message': msg, 'lesson': ''}
+
+    msg = set_companion_message_feedback(user_id, message_id, '')
+    if action == 'up':
+        msg = set_companion_message_feedback(user_id, message_id, 'up')
+    if not msg or msg['role'] != 'assistant':
+        raise ValueError('只能对自己的伴侣回复给出反馈')
+    if msg.get('kind') != 'message':
+        raise ValueError('这条消息类型不支持此反馈')
+
+    with get_db_context() as conn:
+        prev_user_row = conn.execute(
+            '''
+            SELECT content FROM companion_messages
+            WHERE conversation_id = ? AND id < ? AND role = 'user'
+            ORDER BY id DESC LIMIT 1
+            ''',
+            (msg['conversation_id'], message_id),
+        ).fetchone()
+    prev_user = prev_user_row['content'] if prev_user_row else ''
+    settings = get_companion_settings(user_id)
+    provider = None
+    if action == 'down':
+        provider = _apply_chat_model_override(
+            _provider_for_user(user_id, provider), settings.get('chat_model'),
+        )
+
+    if action == 'up':
+        # 点赞直接存为动态 few-shot 范本（同句重复点赞复用原行），零额外模型调用
+        content = (
+            f'用户喜欢「{prev_user[:30]}」这类语境下简洁具体、不端着的回应方式'
+            '（参考下面配好的好例子语感，不必照搬字面）'
+        )
+        mem_id, _ = add_agent_memory(
+            user_id, category='style', content=content, salience=7, source='feedback',
+            example_user=prev_user[:300], example_reply=msg['content'][:600],
+            actor='feedback', reason='用户点赞回复',
+        )
+        # ACE Playbook 归因：本轮注入过的条件经验条目记一次 helpful
+        injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
+        reinforced = adjust_style_counters(user_id, injected_ids, helpful_delta=1)
+        return {
+            'message': msg, 'lesson': '',
+            'feedback': 'up', 'toast': '记住这种感觉了，以后类似话题多往这个方向回',
+            'style_example_id': mem_id, 'reinforced_styles': reinforced,
+        }
+
+    # action == 'down'：重写这条回复 + 对比提炼说话经验
+    with get_db_context() as conn:
+        hist = conn.execute(
+            '''
+            SELECT role, content FROM companion_messages
+            WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT 6
+            ''',
+            (msg['conversation_id'], message_id),
+        ).fetchall()
+    history_turns = [{'role': r['role'], 'content': r['content']} for r in reversed(hist)]
+
+    usage_results = []
+    rewrite_usage = None
+    rewrite, rewrite_usage = _rewrite_reply_compat(
+        user_id, prev_user, msg['content'], history_turns=history_turns,
+        reason=reason, persona_prompt=settings.get('persona_prompt') or '', provider=provider,
+    )
+    if rewrite_usage:
+        usage_results.append(rewrite_usage)
+    new_text = (rewrite.get('reply') or '').strip()
+    if not new_text:
+        raise ValueError('重写没有生成有效内容，请稍后再试')
+
+    lesson = ''
+    lesson_payload = {}
+    lesson_result = None
+    try:
+        lesson_payload, lesson_result = extract_style_lesson(
+            user_id, prev_user, msg['content'], good_reply=new_text, reason=reason, provider=provider,
+        )
+        lesson = (lesson_payload.get('lesson') or '').strip()
+    except Exception as exc:
+        logger.info('风格经验提炼跳过: %s', exc)
+    if lesson_result:
+        usage_results.append(lesson_result)
+    if not lesson:
+        lesson = '相似话题少套模板句式、共情开场和空洞总结，直接回应对方最具体的细节'
+
+    cond_text = (lesson_payload or {}).get('condition') or '' if isinstance(lesson_payload, dict) else ''
+    # 归因本轮注入过的经验条目（有害计数 +1），并写入/合并新经验
+    injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
+    if injected_ids:
+        adjust_style_counters(user_id, injected_ids, harmful_delta=1)
+    save_style_lesson(
+        user_id, lesson, condition=cond_text, salience=8,
+        source='feedback', actor='feedback', reason='差评提炼的说话经验',
+    )
+    updated_msg = update_companion_message_reply(
+        user_id, message_id, new_text,
+        meta_patch={
+            'rewritten_from': msg['content'][:800], 'style_lesson': lesson,
+            'injected_style_ids': [],
+        },
+    )
+    msg = set_companion_message_feedback(user_id, message_id, 'down')
+
+    try:
+        from backend.ai_services.companion_understanding import merge_usage
+        from backend.services.companion_understanding import _record_deep_usage
+        total_usage = merge_usage(usage_results)
+        _record_deep_usage(user_id, 'companion_feedback_rewrite', total_usage, post_id=msg.get('post_id'))
+    except Exception:
+        pass
+
+    return {
+        'message': {**updated_msg, 'feedback': 'down'}, 'reply': new_text, 'lesson': lesson,
+        'feedback': 'down',
+        'toast': f'已重写，并把这条经验记下了：{lesson}',
+    }
+
+
+def _rewrite_reply_compat(user_id, user_message, bad_reply, history_turns=None,
+                          reason='', persona_prompt='', provider=None):
+    if callable(getattr(provider, 'chat_messages', None)):
+        return rewrite_companion_reply(
+            user_id, user_message, bad_reply, history_turns=history_turns,
+            reason=reason, persona_prompt=persona_prompt, provider=provider,
+        )
+    # 兼容只实现 generate_text 的桩
+    prompt_lines = [
+        persona_prompt or '你是对方熟悉的朋友，说话自然直接。',
+        '现在请重写一条被用户嫌“太套路”的回复，直接输出重写正文，不要解释：',
+        f'对方原话：{user_message}',
+        f'被嫌套路的旧回复：{bad_reply}',
+    ]
+    if reason:
+        prompt_lines.append(f'用户补充原因：{reason}')
+    result = provider.generate_text('\n\n'.join(prompt_lines), temperature=1.0, max_tokens=1200)
+    text = (result.get('text') or '').strip()
+    return {'reply': text}, result

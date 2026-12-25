@@ -10,10 +10,10 @@
 - tags.py          标签
 - comments.py      评论与图片优化记录
 - cards.py         卡片与标注
-- companion.py     个人伴侣设置、长期线索、完整画像、对话、决策卡与月度回顾
-- companion_understanding.py 证据观察、反证假设、用户断言、来源排除与回填状态
+- companion/       个人伴侣设置、长期线索、完整画像、对话、决策卡与月度回顾
+- companion_understanding/ 证据观察、反证假设、用户断言、来源排除与回填状态
 - companion_living.py 相处规则、AI 误读笔记、长期问题与主动回看频控
-- companion_memory.py 伴侣 Agentic 跨会话记忆、混合召回、审计日志与气泡反馈
+- companion_memory/ 伴侣 Agentic 跨会话记忆、混合召回、审计日志与气泡反馈
 - revisions.py     文章修订历史
 - site_settings.py 站点键值配置
 - ai_catalog.py    AI 提供商与模型目录

@@ -125,11 +125,11 @@ def maybe_schedule_memory_dream(user_id):
 
 def run_memory_dream(user_id, provider=None, force=False):
     """执行一次记忆大整理，返回摘要字典（任何单步失败都在护栏内安全降级）。"""
-    from backend.services.companion_memory import (
+    from backend.services.companion_memory.feedback import (
         _apply_chat_model_override,
-        _embed_memory_text,
         _provider_for_user,
     )
+    from backend.services.companion_memory.retrieval import _embed_memory_text
     from backend.ai_services.companion_memory import consolidate_memory_dream
 
     lock = _lock_for(user_id)
