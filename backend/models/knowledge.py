@@ -436,12 +436,14 @@ def reorder_knowledge_doc(doc_id, sort_order, category_id=None):
 
 def delete_knowledge_doc(doc_id):
     """删除知识库文档"""
+    from .revisions import cleanup_post_relations
     with get_db_context() as conn:
         cursor = conn.cursor()
-        _safe_delete_post_fts(cursor, doc_id)
-        cursor.execute('DELETE FROM post_tags WHERE post_id = ?', (doc_id,))
+        cleanup_post_relations(conn, doc_id)
         cursor.execute('DELETE FROM posts WHERE id = ? AND post_type = ?', (doc_id, 'knowledge'))
         success = cursor.rowcount > 0
+        # 先删 posts（测试环境的 AFTER DELETE 触发器会同步删 FTS），再兜底清理 FTS
+        _safe_delete_post_fts(cursor, doc_id)
     if success:
         _remove_doc_embedding(doc_id)
     return success

@@ -53,7 +53,7 @@ Simple Blog 是一个基于 Flask 的现代化博客系统，采用模块化蓝�
 | 提供商 | SDK | 模型 |
 |--------|-----|------|
 | 阿里百炼 | openai（兼容模式） | 通义千问系列 |
-| DeepSeek | openai（兼容模式） | deepseek-v4-flash / deepseek-v4-pro |
+| DeepSeek | openai（兼容模式） | deepseek-flash（默认）/ deepseek-v4-pro |
 | 自定义 | openai（兼容模式） | 任意 OpenAI 兼容接口（自备 Base URL） |
 
 ### 前端
@@ -100,9 +100,10 @@ my-blog/
 │   │   ├── comments.py         # 评论与图片优化记录
 │   │   ├── users.py            # 用户/Passkey/AI 配置/API Key
 │   │   ├── cards.py            # 卡片与标注
-│   │   ├── companion.py        # 伴侣设置、线索、完整画像、对话、决策卡与月度回顾
-│   │   ├── companion_understanding.py # 证据观察、反证假设、正式断言、排除与回填模型
+│   │   ├── companion/          # 伴侣设置、线索、完整画像、对话、决策卡与月度回顾（settings/memories/conversations/reviews/profile/decisions）
+│   │   ├── companion_understanding/ # 证据观察、反证假设、正式断言、排除与回填模型（common/exclusions/assertions/observations/hypotheses/runs）
 │   │   ├── companion_living.py # 相处规则、AI 误读笔记、长期问题与主动回看频控
+│   │   ├── companion_memory/   # 跨会话 Agentic 记忆、变更审计与自进化状态（common/crud/style/recall/rollback/feedback）
 │   │   ├── embeddings.py       # 向量存取与相似度检索（带进程内缓存）
 │   │   ├── revisions.py        # 文章/文档修订历史与回收站辅助
 │   │   ├── ai_catalog.py       # AI 提供商与模型目录（站点级）
@@ -118,7 +119,7 @@ my-blog/
 │   │   ├── admin/              # 管理后台路由 + 移动端上传蓝图
 │   │   ├── api.py              # RESTful API
 │   │   ├── ai/                 # AI 功能路由（config / generation / organize / mentor）
-│   │   ├── companion.py        # 伴侣全屏页、后台配置页与私密 API
+│   │   ├── companion/          # companion_bp：页面与设置、对话与记忆、深度理解、相处规则、决策回顾（blueprint/pages/chat/understanding/living/decisions）
 │   │   ├── knowledge_base.py   # 旧版插件 API（页面已重定向到 knowledge）
 │   │   ├── knowledge.py        # 新版知识空间
 │   │   ├── drafts.py           # 草稿同步路由
@@ -130,17 +131,19 @@ my-blog/
 │   │   ├── task_queue.py       # SQLite 持久化后台任务队列
 │   │   ├── companion.py        # 伴侣记忆提取、范围控制、相关检索与对话编排
 │   │   ├── companion_review.py # 伴侣月度自我理解回顾
-│   │   ├── companion_understanding.py # 正文分离、观察细读、反证检索、对话证据包与回填
+│   │   ├── companion_understanding/ # 正文分离、观察细读、反证检索、对话证据包与回填（evidence/observation/hypothesis/deep_chat）
 │   │   ├── companion_profile.py # 人读的完整画像小册子（不进模型对话上下文）、段落依据与版本
-│   │   ├── companion_living.py # 议程/跨概念检索、盲评隔离上下文、误读自检与低频主动引擎
+│   │   ├── companion_living/   # 议程/跨概念检索、盲评隔离上下文、误读自检与低频主动引擎（signals/context/proactive）
 │   │   ├── companion_decision.py # 决策卡盲评对照分析、本人选择与结果回看里程碑
+│   │   ├── companion_memory/   # Agentic 记忆、反思审计与 Dreaming 整理/回滚（tools/retrieval/reflection/feedback）
+│   │   ├── companion_dream.py  # 记忆大整理（Dreaming）与批次快照回滚
 │   │   └── weekly_review.py    # 每周回顾生成
 │   │
 │   ├── ai_services/            # AI 服务层
 │   │   ├── tag_generator.py    # 标签生成服务
 │   │   ├── card_merger.py      # AI 卡片合并
-│   │   ├── companion.py        # 伴侣对话、完整画像、决策分析与结果回看提示词
-│   │   ├── companion_understanding.py # 噪声细读、假设提案、反证、重排与证据约束回应
+│   │   ├── companion/          # 伴侣对话、完整画像、决策分析与结果回看提示词（common/prompts/extraction/chat/reviews/decisions）
+│   │   ├── companion_understanding/ # 噪声细读、假设提案、反证、重排与证据约束回应（prompts/common/analysis/chat）
 │   │   ├── base.py             # 提供商抽象基类
 │   │   ├── openai_compatible.py # OpenAI 兼容 API 共享实现
 │   │   ├── dashscope_provider.py
@@ -152,20 +155,26 @@ my-blog/
 │   │
 │   ├── utils/                  # 工具函数
 │   │   ├── asset_version.py    # 静态资源版本管理
+│   │   ├── hdr.py              # HDR 照片 gain map 处理
 │   │   ├── image_cleanup.py    # 图片清理逻辑
-│   │   ├── image_processor.py  # 图片处理
+│   │   ├── image_upload.py     # 图片上传统一校验与落盘
+│   │   ├── media_paths.py      # 媒体相对路径/绝对路径转换
+│   │   ├── password.py         # 密码强度校验
 │   │   ├── secret_box.py       # API Key 对称加密
 │   │   ├── site_icon.py        # 站点图标处理
+│   │   ├── sqlite_schema.py    # 幂等 schema 变更助手
 │   │   ├── markdown_renderer.py # 内容渲染（markdown / html 分流）
 │   │   ├── template_helpers.py # 模板辅助函数（static_file/vite_asset）
+│   │   ├── text.py             # 文本工具
 │   │   └── timezone.py         # 本地时区工具
 │   │
 │   ├── tasks/                  # 后台任务
 │   │   ├── image_optimization_task.py  # 图片优化线程池
 │   │   ├── companion_task.py           # 伴侣记忆提取任务
+│   │   ├── companion_understanding_task.py # 伴侣观察/回填/画像/月度等持久化任务
 │   │   └── embedding_task.py           # Embedding 任务（生产走持久化队列）
 │   │
-│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 021）
+│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 025）
 │       ├── __init__.py         # 迁移运行器（schema_migrations 版本表）
 │       ├── __main__.py         # python -m backend.migrations [status]
 │       └── migrate_*.py        # 各版本迁移
@@ -412,7 +421,7 @@ CREATE TABLE drafts (
 ```sql
 CREATE TABLE optimized_images (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    original_path TEXT NOT NULL,
+    original_path TEXT NOT NULL,      -- 相对项目根目录的路径（017 迁移规范化）
     original_hash TEXT,
     thumbnail_path TEXT,
     medium_path TEXT,
@@ -422,7 +431,8 @@ CREATE TABLE optimized_images (
     status TEXT DEFAULT 'pending',    -- pending/processing/completed/failed
     error_message TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    completed_at TIMESTAMP
+    completed_at TIMESTAMP,
+    feed_path TEXT                    -- 017 迁移新增：1920 宽大图档
 );
 ```
 
@@ -554,7 +564,7 @@ CREATE TABLE ai_tag_history (
 );
 ```
 
-#### 个人伴侣表（018～022）
+#### 个人伴侣表（018～025）
 
 - `companion_settings`：是否启用，以及是否包含私密 / 密码保护、未发布内容；022 增 `proactive_enabled`、`last_proactive_at`。
 - `companion_memories`：线索类型、内容和 `candidate / confirmed / rejected / outdated` 状态。
@@ -573,6 +583,9 @@ CREATE TABLE ai_tag_history (
 - `companion_profile_versions`：最近 20 版完整画像与段落依据快照；`companion_profile` 增 `paragraphs_json`、`change_summary_json`。`companion_conversations` 增摘要文本与已摘要消息 ID。
 - 022 增量字段：`companion_hypotheses` 增 `hypothesis_kind`（loop/chapter/pattern）、`loop_json`、`exception_count`、`last_exception_at`；`companion_hypothesis_evidence.polarity` 支持 `exception`（独特结果/另一条路，不计入反例也不刷支持天数，在 chapter 上可作正向支持）；`companion_decisions` 增 `falsifier_signal`、`prediction_confidence`、`blind_analysis_json`、`perspective_diff`；`companion_messages` 增 `kind`（message/milestone/proactive）与 `meta_json`（盲评对照、里程碑、真实生成时间）。
 - 022 新表：`companion_interaction_rules`（explicit 默认 active，inferred 默认 proposed 待确认）、`companion_misreads`（AI 自身误读框架、纠正原话与次数，非用户缺点）、`companion_inquiry_threads`（最多 3 个 active，关联多个可并存的 hypothesis_ids 与续聊日）、`companion_nudge_topics`（每话题冷却、snooze 与静音）。
+- 023（`023_companion_voice`）：`companion_settings` 增 `persona_prompt`（人设语气）、`chat_thinking_level`（思考强度档位）、`chat_model`（伴侣专用对话模型）。
+- 024（`024_companion_agent_memory`）：新增 `companion_agent_memories`（跨会话 Agentic 记忆，含类别/重要度/置顶/状态/来源证据/可选向量/命中次数）与 `companion_agent_memory_logs`（记忆变更审计）；`companion_messages` 增 `feedback`（赞/踩反馈）。
+- 025（`025_companion_memory_evolution`）：`companion_agent_memories` 增 `condition`（playbook 触发条件）、`helpful`/`harmful`（效用计数）、`related_ids`；`companion_agent_memory_logs` 增 `snapshot_json`、`batch_id`（整理批次回滚）；新增 `companion_memory_state`（按用户+key 的 KV 状态，如 Core 画像、最近整理时间）。
 
 所有查询限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，排除知识库、卡片、批注、分类/标签排除、单篇排除和已判噪声（长期范围）；显式单篇聊天不应用单篇/分类排除。新引擎不读取 `candidate` 旧记忆，只读取正式断言、验证假设和通过重排的作者正文片段。**完整画像只供 UI 阅读，不进入对话、盲评、决策或回看 prompt**。盲评上下文单独构造：只含当前处境与按 `build_companion_scope` 过滤的作者原文片段，不含画像、断言、假设、误读、规则、历史对话或回看启发；盲评先独立运行，随后把盲评结果作为对照材料交给全视角比较。假设只要有任一证据不在当前长期范围内，整条不送模型。019/020/021 历史迁移说明见对应版本；021/022 只加列、新建表与索引，不重建旧表。
 
@@ -583,7 +596,7 @@ CREATE TABLE ai_tag_history (
 ### 蓝图注册
 
 ```python
-# backend/app.py::create_app()
+# backend/bootstrap/blueprints.py::register_blueprints()（由 backend/app.py::create_app() 调用）
 
 # 认证蓝图
 app.register_blueprint(auth_bp)
@@ -635,7 +648,7 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
 | `review_bp` | 无 | 回顾与统计 | `/review`, `/api/review/today`, `/api/review/activity`, `/api/review/weekly` |
-| `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/memories/*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
+| `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/memories/*`, `/api/companion/agent-memories*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
 | `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/*`, `/api/cards/*`（内部转发到 knowledge_base 视图） |
 | `mobile_bp` | `/mobile` | 移动端 | `/mobile/upload`, `/mobile/my-posts` |
 
@@ -671,7 +684,7 @@ app = create_app({'TESTING': True, 'DATABASE_URL': 'sqlite:///:memory:'})
 生产环境的异步任务写入 SQLite `background_tasks` 表，由每个进程内的 worker 抢占执行：
 
 - 入队：`backend/services/task_queue.py::enqueue(kind, payload, dedupe_key=...)`
-- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_extract`（仅兼容旧队列任务）、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`
+- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_extract`（仅兼容旧队列任务）、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`
 - 去重：`dedupe_key` + 部分唯一索引（仅 `pending`/`running` 生效）
 - 重试：失败按指数退避，超过 `max_attempts` 置为 `failed`
 - 抢占：`BEGIN IMMEDIATE` + 条件更新，多 worker 只执行一次
@@ -867,11 +880,11 @@ def queue_image_optimization(original_path):
     create_optimized_image_record(original_path)
 
     # 异步处理（线程池）
-    # 生成尺寸：
-    # - thumbnail: 150×150
-    # - medium: 600×400
-    # - large: 1200×800
-    # - feed: 1920×1280
+    # 生成尺寸（按宽度分档，高度按原图比例缩放）：
+    # - thumbnail: 300×300（另保留高度上限）
+    # - medium: 宽 720
+    # - large: 宽 1280
+    # - feed: 宽 1920
 ```
 
 ### 响应式图片加载
@@ -1058,7 +1071,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `022_companion_living_map`。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段（只加列与新表/索引，不重建旧表）。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `025_companion_memory_evolution`（共 26 个）。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段，`023_companion_voice` 增加人设/思考档位/专用模型，`024_companion_agent_memory` 增加 Agentic 记忆与审计表，`025_companion_memory_evolution` 增加效用计数、整理快照回滚与状态表（022 之后均为只加列与新表/索引，不重建旧表）。
 
 ```bash
 # 应用所有待执行迁移

@@ -15,6 +15,14 @@ def _sanitize_for_viewer(posts):
     return sanitize_posts_for_viewer(posts, session.get('user_id'), session.get('role'))
 
 
+def _viewer_scope():
+    """当前会话的列表可见性参数（用于 SQL 层过滤 private 文章，保持计数准确）。"""
+    return {
+        'viewer_user_id': session.get('user_id'),
+        'viewer_role': session.get('role'),
+    }
+
+
 @blog_bp.route('/offline')
 def offline():
     """离线兜底页：由 Service Worker 预缓存，断网时直接展示（不依赖任何外部资源）。"""
@@ -47,12 +55,14 @@ def index():
 
     # 检查是否使用游标分页（更高效的分页方式）
     cursor_time = request.args.get('cursor')
+    viewer = _viewer_scope()
     if cursor_time:
         posts_data = get_all_posts_cursor(
             cursor_time=cursor_time,
             per_page=per_page,
             include_drafts=False,
-            category_id=category_id
+            category_id=category_id,
+            **viewer
         )
     else:
         # 保持向后兼容性，继续支持传统OFFSET分页
@@ -60,7 +70,8 @@ def index():
             include_drafts=False,
             page=page,
             per_page=per_page,
-            category_id=category_id
+            category_id=category_id,
+            **viewer
         )
     posts_data['posts'] = _sanitize_for_viewer(posts_data['posts'])
     categories = get_all_categories(post_type='blog', only_with_posts=True, space='blog')
@@ -162,6 +173,15 @@ def archive():
         where_conditions = ["is_published = 1", "post_type = 'blog'", "deleted_at IS NULL"]
         params = []
 
+        viewer_uid = session.get('user_id')
+        viewer_role = session.get('role')
+        if viewer_role != 'admin':
+            if viewer_uid is not None:
+                where_conditions.append("(COALESCE(access_level, 'public') != 'private' OR author_id = ?)")
+                params.append(viewer_uid)
+            else:
+                where_conditions.append("COALESCE(access_level, 'public') != 'private'")
+
         if days:
             where_conditions.append(f"created_at >= datetime('now', '-{days} days')")
 
@@ -225,12 +245,14 @@ def view_category(category_id):
 
     # 检查是否使用游标分页（更高效的分页方式）
     cursor_time = request.args.get('cursor')
+    viewer = _viewer_scope()
     if cursor_time:
         posts_data = get_all_posts_cursor(
             cursor_time=cursor_time,
             per_page=per_page,
             include_drafts=False,
-            category_id=category_id
+            category_id=category_id,
+            **viewer
         )
     else:
         # 保持向后兼容性，继续支持传统OFFSET分页
@@ -238,7 +260,8 @@ def view_category(category_id):
             include_drafts=False,
             page=page,
             per_page=per_page,
-            category_id=category_id
+            category_id=category_id,
+            **viewer
         )
 
     posts_data['posts'] = _sanitize_for_viewer(posts_data['posts'])
@@ -319,7 +342,8 @@ def view_tag(tag_id):
     if per_page not in [10, 20, 40, 80]:
         per_page = 20
 
-    posts_data = get_posts_by_tag(tag_id, include_drafts=False, page=page, per_page=per_page)
+    posts_data = get_posts_by_tag(tag_id, include_drafts=False, page=page, per_page=per_page,
+                                  **_viewer_scope())
     posts_data['posts'] = _sanitize_for_viewer(posts_data['posts'])
 
     # 计算分页信息
@@ -370,7 +394,8 @@ def view_author(author_id):
         per_page = 20
 
     posts_data = get_posts_by_author(author_id, include_drafts=False,
-                                     page=page, per_page=per_page)
+                                     page=page, per_page=per_page,
+                                     **_viewer_scope())
     posts_data['posts'] = _sanitize_for_viewer(posts_data['posts'])
 
     # 计算分页信息

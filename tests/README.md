@@ -36,6 +36,15 @@ tests/
 ├── test_bootstrap.py              # 应用启动与初始化顺序
 ├── test_bootstrap_admin_cli.py    # 管理员密码策略与 CLI
 ├── test_bootstrap_assets.py       # 静态缓存头、Vite manifest、启动恢复
+├── test_bugfix_p3.py              # P3 审计遗留回归：队列竞态、复合游标、删除清理等
+├── test_companion.py              # 伴侣基础设置、记忆、单篇与连续对话、月度回顾
+├── test_companion_phase2.py       # 伴侣第二阶段（连续对话来源、记忆事件、月度回顾）
+├── test_companion_phase3.py       # 伴侣完整自我画像与决策卡闭环
+├── test_companion_understanding.py # 深度理解引擎：观察、反证假设、正式断言与回填
+├── test_companion_living_map.py   # 相处规则、误读笔记、长期问题、盲评与主动回看
+├── test_companion_voice.py        # 自然人格多轮结构、思考强度透传、专用模型覆盖
+├── test_companion_agentic_memory.py # Agentic 记忆工具、混合召回、反思审计与「太套路」重写
+├── test_companion_memory_evolution.py # 记忆自进化：效用计数、时序替代、Dreaming 整理与回滚
 ├── test_db_check.py               # 数据库完整性检查
 ├── test_drafts.py                 # 草稿同步
 ├── test_drafts_routes_edge.py     # 草稿 API 失败分支
@@ -94,8 +103,8 @@ tests/
     └── test_pwa_and_health.py     # 健康检查、manifest、Service Worker、404
 ```
 
-当前共有 **1270** 个单元/集成测试，外加 **26** 个浏览器 E2E 用例（默认跳过，需 `E2E=1` 开启）：
-`pytest --collect-only -q` 共收集 **1296** 个用例。
+当前共有 **1367** 个单元/集成测试，外加 **26** 个浏览器 E2E 用例（默认跳过，需 `E2E=1` 开启）：
+`pytest --collect-only -q` 共收集 **1393** 个用例。
 
 ## 运行测试
 

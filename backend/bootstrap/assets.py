@@ -127,7 +127,7 @@ def register_asset_maintenance(app):
                 cursor = conn.cursor()
                 cursor.execute('''
                     SELECT original_path FROM optimized_images
-                    WHERE status IN ('pending', 'failed')
+                    WHERE status IN ('pending', 'failed', 'processing')
                        OR (status = 'completed' AND (medium_path IS NULL OR medium_path = ''))
                     ORDER BY created_at ASC
                 ''')

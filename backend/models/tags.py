@@ -132,6 +132,8 @@ def delete_tag(tag_id):
     """Delete a tag - refactored to use context manager"""
     with get_db_context() as conn:
         cursor = conn.cursor()
+        # 外键未强制级联时，先清掉文章-标签关联，避免残留孤儿 post_tags
+        cursor.execute('DELETE FROM post_tags WHERE tag_id = ?', (tag_id,))
         cursor.execute('DELETE FROM tags WHERE id = ?', (tag_id,))
 
 def merge_tag(source_id, target_id):
@@ -200,8 +202,10 @@ def get_post_tags(post_id):
         tags = [dict(row) for row in cursor.fetchall()]
         return tags
 
-def get_posts_by_tag(tag_id, include_drafts=False, page=1, per_page=20, post_type='blog'):
+def get_posts_by_tag(tag_id, include_drafts=False, page=1, per_page=20, post_type='blog',
+                     viewer_user_id=None, viewer_role=None):
     """Get all posts with a specific tag"""
+    from .posts import _private_visibility_conditions
     with get_db_context() as conn:
         cursor = conn.cursor()
 
@@ -211,6 +215,11 @@ def get_posts_by_tag(tag_id, include_drafts=False, page=1, per_page=20, post_typ
 
         if not include_drafts:
             where_conditions.append('posts.is_published = 1')
+
+        private_cond, private_params = _private_visibility_conditions(viewer_user_id, viewer_role)
+        if private_cond:
+            where_conditions.append(private_cond)
+            params.extend(private_params)
 
         if post_type is not None:
             where_conditions.append('posts.post_type = ?')

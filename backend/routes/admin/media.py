@@ -7,7 +7,7 @@ from backend.models import create_optimized_image_record
 from backend.auth_decorators import login_required, role_required, api_key_required
 from backend.config import UPLOAD_FOLDER, ALLOWED_EXTENSIONS, MAX_IMAGE_BYTES
 from backend.utils.image_upload import ImageUploadError, store_image_upload
-from backend.utils.media_paths import to_storage_path
+from backend.utils.media_paths import to_storage_path, storage_path_to_abs
 from backend.utils.text import escape_like
 
 
@@ -161,4 +161,32 @@ def media_library_delete():
             os.remove(path)
         except OSError as exc:
             return jsonify({'success': False, 'error': str(exc)}), 500
+
+        # 同步清理该原图对应的优化图文件与 optimized_images 记录，避免留下孤儿文件
+        try:
+            keys = list(dict.fromkeys([to_storage_path(path), str(path)]))
+            placeholders = ','.join('?' * len(keys))
+            rows = conn.execute(
+                f'SELECT id, thumbnail_path, medium_path, large_path, feed_path '
+                f'FROM optimized_images WHERE original_path IN ({placeholders})',
+                keys,
+            ).fetchall()
+            for row in rows:
+                for column in ('thumbnail_path', 'medium_path', 'large_path', 'feed_path'):
+                    rel = row[column] if column in row.keys() else None
+                    if not rel:
+                        continue
+                    try:
+                        target = storage_path_to_abs(rel)
+                        if target and target.is_file():
+                            target.unlink()
+                    except OSError:
+                        pass
+            if rows:
+                conn.execute(
+                    f"DELETE FROM optimized_images WHERE id IN ({','.join('?' * len(rows))})",
+                    [row['id'] for row in rows],
+                )
+        except Exception as exc:  # 清理优化记录失败不应影响原图已删除的结果
+            logger.warning(f'清理图片优化记录失败: {name}: {exc}')
         return jsonify({'success': True})

@@ -4,7 +4,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 
 from backend.config import UPLOAD_FOLDER
 from backend.image_processor import generate_image_sizes
@@ -47,30 +47,42 @@ class ImageOptimizationQueue:
                 cls._instance.executor = ThreadPoolExecutor(max_workers=_worker_count())
                 cls._instance.queue = Queue()
                 cls._instance.processing = False
+                cls._instance._state_lock = threading.Lock()
             return cls._instance
 
     def enqueue(self, image_path):
         """添加图片到优化队列"""
         self.queue.put(image_path)
         logger.info(f'图片已加入优化队列: {image_path}')
+        self._ensure_draining()
 
-        if not self.processing:
-            self._process_queue()
+    def _ensure_draining(self):
+        """确保有且只有一个线程在 drain 队列（加锁避免 processing 标志竞态）。"""
+        with self._state_lock:
+            if self.processing:
+                return
+            self.processing = True
+        self._drain_queue()
 
-    def _process_queue(self):
-        """处理队列中的图片"""
-        if self.queue.empty():
-            self.processing = False
-            return
-
-        self.processing = True
-        image_path = self.queue.get()
-
-        # 提交到线程池
-        self.executor.submit(self._optimize_image, image_path)
-
-        # 继续处理下一个
-        self._process_queue()
+    def _drain_queue(self):
+        """循环把队列中的图片提交到线程池，直到队列为空。"""
+        try:
+            while True:
+                try:
+                    image_path = self.queue.get_nowait()
+                except Empty:
+                    with self._state_lock:
+                        # 收尾与 enqueue 的检查都用 _state_lock 串行化：
+                        # 若此刻又有新任务入队则继续 drain，否则才真正结束。
+                        if self.queue.empty():
+                            self.processing = False
+                            return
+                    continue
+                self.executor.submit(self._optimize_image, image_path)
+        except Exception:
+            with self._state_lock:
+                self.processing = False
+            raise
 
     def _optimize_image(self, image_path):
         """优化单张图片"""

@@ -1,7 +1,7 @@
 """轻量持久化后台任务队列（SQLite）。
 
 用于替代进程内临时线程：任务落库，多 worker 通过 SQLite 事务抢占，
-进程重启后可继续；失败的任按指数退避重试。
+进程重启后可继续；失败的任务按指数退避重试。
 """
 import json
 import logging
@@ -9,7 +9,7 @@ import os
 import socket
 import threading
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from backend.models import get_db_context
 
@@ -20,13 +20,18 @@ _worker_thread = None
 _WORKER_ID = f'{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}'
 
 
+def _utcnow_naive():
+    """当前 UTC 时间（naive，与 SQLite CURRENT_TIMESTAMP 的存储口径一致）。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def _now_sql():
-    return datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+    return _utcnow_naive().strftime('%Y-%m-%d %H:%M:%S')
 
 
 def enqueue(kind, payload, dedupe_key=None, delay_seconds=0, max_attempts=3):
     """写入任务；重复 dedupe_key 返回 None。表不存在时返回 None。"""
-    run_after = (datetime.utcnow() + timedelta(seconds=delay_seconds)).strftime('%Y-%m-%d %H:%M:%S')
+    run_after = (_utcnow_naive() + timedelta(seconds=delay_seconds)).strftime('%Y-%m-%d %H:%M:%S')
     try:
         with get_db_context() as conn:
             cur = conn.execute(
@@ -89,7 +94,7 @@ def _finish(task, error=None):
             )
         else:
             delay = min(300, 2 ** attempts)
-            run_after = (datetime.utcnow() + timedelta(seconds=delay)).strftime('%Y-%m-%d %H:%M:%S')
+            run_after = (_utcnow_naive() + timedelta(seconds=delay)).strftime('%Y-%m-%d %H:%M:%S')
             conn.execute(
                 '''UPDATE background_tasks
                    SET status='pending', last_error=?, run_after=?, updated_at=?

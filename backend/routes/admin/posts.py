@@ -388,7 +388,13 @@ def edit_post(post_id):
         access_level = request.form.get('access_level', 'public')
         submitted_password = (request.form.get('access_password') or '').strip()
         publish_at = _normalize_publish_at(request.form.get('publish_at'))
-        if publish_at:
+        if post['is_published']:
+            # 已发布文章保持发布状态：忽略编辑页里残留/误填的定时发布时间，
+            # 避免一次普通保存就把文章静默下线并转入定时发布。
+            if publish_at:
+                flash('文章已发布，已忽略填写的定时发布时间；如需定时发布请先取消发布', 'warning')
+            publish_at = None
+        elif publish_at:
             is_published = False
 
         if access_level == 'password':

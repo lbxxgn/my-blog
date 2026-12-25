@@ -1,7 +1,7 @@
 # Simple Blog API 文档
 
 **版本**: v2.5
-**最后更新**: 2026-11-17
+**最后更新**: 2026-12-25
 **基础URL**: `http://your-domain.com`
 
 ---
@@ -25,6 +25,7 @@
 - [新知识空间API](#新知识空间api)
 - [导入导出API](#导入导出api)
 - [工具API](#工具api)
+- [个人伴侣 API](#个人伴侣-api)
 
 ---
 
@@ -1719,6 +1720,25 @@ GET /api/image/original-url?hash={abc123}
 
 ---
 
+## 🧭 个人伴侣 API
+
+所有接口均需登录，且只读写当前登录用户自己的数据（路由实现见 `backend/routes/companion/`，功能说明见 [features.md](features.md)）。
+
+| 分组 | 端点 |
+|------|------|
+| 设置与初始化 | `POST /api/companion/settings`、`POST /api/companion/bootstrap` |
+| 对话 | `GET/POST /api/companion/conversation`（单篇记录）、`GET/POST /api/companion/general-conversation`（连续对话）、`POST /api/companion/messages/<id>/feedback`（赞/踩与「太套路」重写） |
+| 旧版线索 | `GET /api/companion/memories`、`PATCH/DELETE /api/companion/memories/<id>` |
+| Agentic 记忆 | `GET/POST /api/companion/agent-memories`、`PATCH/DELETE /api/companion/agent-memories/<id>`、`POST /api/companion/agent-memories/dream`（Dreaming 整理）、`POST /api/companion/agent-memories/logs/<log_id>/rollback`（整理批次回滚） |
+| 画像 | `GET /api/companion/profile`、`POST /api/companion/profile/generate` |
+| 深度理解 | `POST /api/companion/understanding/backfill`、`GET /api/companion/understanding/status`、`POST /api/companion/understanding/cancel`、`POST /api/companion/understanding/posts/<post_id>/reinclude`、`GET/POST /api/companion/assertions`、`PATCH /api/companion/assertions/<id>`、`GET /api/companion/hypotheses`、`PATCH /api/companion/hypotheses/<id>`、`POST /api/companion/exclusions` |
+| 活的理解地图 | `GET /api/companion/living-context`、`GET/POST /api/companion/threads`、`PATCH /api/companion/threads/<id>`、`GET/POST /api/companion/rules`、`PATCH /api/companion/rules/<id>`、`GET /api/companion/misreads`、`PATCH /api/companion/misreads/<id>`、`POST /api/companion/proactive/feedback` |
+| 决策卡与月度回顾 | `GET/POST /api/companion/decisions`、`PATCH/DELETE /api/companion/decisions/<id>`、`POST /api/companion/decisions/<id>/review`、`POST /api/companion/reviews/<period>/generate`、`GET /api/companion/reviews/<period>` |
+
+> 页面入口：`/companion`（全屏空间）与 `/admin/companion`（阅读范围、画像维护、记忆管理）。
+
+---
+
 ## ⚠️ 错误响应
 
 所有API在错误情况下返回统一格式：
@@ -1798,6 +1818,7 @@ GET /api/image/original-url?hash={abc123}
 ---
 
 **更新日志：**
+- v2.5 (2026-12-25): 新增个人伴侣 API 分组，补齐 018～025 迁移引入的对话、Agentic 记忆、画像、深度理解、决策卡与月度回顾端点
 - v2.4 (2026-09-25): 新增统一搜索/语义搜索/相关推荐端点，新增回顾API（那年今日/热力图/每周回顾）；配套功能见 [个人效率功能说明](personal-features.md)
 - v2.2 (2026-03-19): 更新所有 API 端点，补充 Passkey、知识库、AI 功能、移动端等遗漏端点
 - v2.2 (2026-03-16): 初始版本
