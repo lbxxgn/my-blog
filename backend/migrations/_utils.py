@@ -28,7 +28,9 @@ def db_path():
 @contextmanager
 def transaction(path=None):
     """打开一个迁移事务：正常结束时 commit，出错时 rollback 并重新抛出。"""
-    conn = sqlite3.connect(str(path or db_path()))
+    target = Path(path) if path else db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target))
     try:
         yield conn
         conn.commit()

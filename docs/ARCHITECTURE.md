@@ -204,10 +204,10 @@ my-blog/
 │   └── frontend/               # Vite 构建产物（不入库，npm run build 生成）
 │       └── .vite/manifest.json
 │
-├── db/                          # 数据库目录
+├── db/                          # 数据库目录（运行时自动创建，不入库）
 │   └── simple_blog.db          # SQLite 数据库
 │
-├── logs/                        # 日志目录
+├── logs/                        # 日志目录（运行时自动创建，不入库；backups/、exports/ 同理）
 │
 ├── extensions/                  # 浏览器扩展
 │   ├── browser/                 # Chrome / Chromium 扩展（Manifest V3，共享代码权威源）

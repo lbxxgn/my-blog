@@ -87,6 +87,7 @@ def get_applied_versions(conn):
 
 def apply_migrations(verbose=True):
     """应用所有未执行的迁移，返回 (成功数, 跳过数, 失败列表)"""
+    Path(get_db_path()).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(get_db_path())
     try:
         applied = get_applied_versions(conn)
@@ -126,6 +127,7 @@ def apply_migrations(verbose=True):
 
 def print_status():
     """打印迁移状态"""
+    Path(get_db_path()).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(get_db_path())
     try:
         applied = get_applied_versions(conn)

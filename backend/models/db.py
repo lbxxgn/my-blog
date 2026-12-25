@@ -8,6 +8,7 @@ import sqlite3
 import logging
 import os
 from contextlib import contextmanager
+from pathlib import Path
 import backend.config as config
 from backend.utils.sqlite_schema import add_columns_if_missing
 
@@ -60,6 +61,8 @@ def get_db_connection(db_path=None):
     """
     if db_path is None:
         db_path = config.DATABASE_URL.replace('sqlite:///', '')
+
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
     # 连接数据库，增加超时时间以处理长时间查询
     conn = sqlite3.connect(

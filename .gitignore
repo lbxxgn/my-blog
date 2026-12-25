@@ -25,21 +25,18 @@ wheels/
 venv/
 ENV/
 
-# Database (keep db/ directory but ignore database files)
+# Database (runtime directory, auto-created by app/migrations)
 *.db
-db/*.db
-db/*.db-shm
-db/*.db-wal
-!db/.gitkeep
+*.db-shm
+*.db-wal
+/db/
 
 # Environment variables
 .env
 .env.local
 
-# Logs - keep directory but ignore log files
-logs/*.log
-logs/*.log.*
-!logs/.gitkeep
+# Logs (runtime directory, auto-created by logger)
+/logs/
 server-test.log
 
 # Test coverage & lint cache artifacts
@@ -65,14 +62,10 @@ Thumbs.db
 *.swo
 *~
 
-# Exports (user-specific data)
+# Runtime export & full backup directories (auto-created by app/scripts)
 exports/
-exports.zip
-!exports/.gitkeep
-
-# Full backups (user-specific data)
-backups/*
-!backups/.gitkeep
+/exports.zip
+/backups/
 
 # XML exports and backups
 *.xml

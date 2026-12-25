@@ -80,3 +80,26 @@ def test_apply_migrations_is_idempotent(migration_db):
     assert failed == []
     assert done == 0
     assert skipped == len(MIGRATIONS)
+
+
+def test_db_and_migrations_create_missing_parent_dirs(tmp_path, monkeypatch):
+    """全新克隆没有 db/ 目录时，直接连接与迁移也应自动创建父目录"""
+    from pathlib import Path
+    from backend.migrations import apply_migrations
+    from backend.models.db import get_db_connection
+
+    target = Path(tmp_path) / 'fresh' / 'nested' / 'simple_blog.db'
+    conn = get_db_connection(str(target))
+    conn.close()
+    assert target.exists()
+
+    target.unlink()
+    for sidecar in target.parent.glob(target.name + '-*'):
+        sidecar.unlink()
+    monkeypatch.setenv('DATABASE_URL', f'sqlite:///{target}')
+    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{target}')
+
+    done, skipped, failed = apply_migrations(verbose=False)
+    assert failed == []
+    assert done > 0
+    assert target.exists()
