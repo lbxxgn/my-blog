@@ -121,6 +121,12 @@
   },
   {
     "type": "index",
+    "name": "idx_companion_agent_mem_logs_batch",
+    "table": "companion_agent_memory_logs",
+    "sql": "CREATE INDEX idx_companion_agent_mem_logs_batch ON companion_agent_memory_logs(user_id, batch_id)"
+  },
+  {
+    "type": "index",
     "name": "idx_companion_agent_mem_logs_user",
     "table": "companion_agent_memory_logs",
     "sql": "CREATE INDEX idx_companion_agent_mem_logs_user ON companion_agent_memory_logs(user_id, id DESC)"
@@ -130,6 +136,12 @@
     "name": "idx_companion_agent_mem_pinned",
     "table": "companion_agent_memories",
     "sql": "CREATE INDEX idx_companion_agent_mem_pinned ON companion_agent_memories(user_id, pinned, updated_at DESC)"
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_agent_mem_style",
+    "table": "companion_agent_memories",
+    "sql": "CREATE INDEX idx_companion_agent_mem_style ON companion_agent_memories(user_id, category, status, helpful, harmful)"
   },
   {
     "type": "index",
@@ -489,13 +501,13 @@
     "type": "table",
     "name": "companion_agent_memories",
     "table": "companion_agent_memories",
-    "sql": "CREATE TABLE companion_agent_memories (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL,\n    category TEXT NOT NULL DEFAULT 'fact',\n    content TEXT NOT NULL,\n    keywords TEXT NOT NULL DEFAULT '',\n    salience INTEGER NOT NULL DEFAULT 5,\n    pinned INTEGER NOT NULL DEFAULT 0,\n    status TEXT NOT NULL DEFAULT 'active',\n    superseded_by INTEGER,\n    source TEXT NOT NULL DEFAULT 'chat_auto',\n    conversation_id INTEGER,\n    evidence_quote TEXT NOT NULL DEFAULT '',\n    example_user TEXT NOT NULL DEFAULT '',\n    example_reply TEXT NOT NULL DEFAULT '',\n    embedding BLOB,\n    embedding_model TEXT NOT NULL DEFAULT '',\n    hit_count INTEGER NOT NULL DEFAULT 0,\n    last_used_at TIMESTAMP,\n    last_confirmed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n)"
+    "sql": "CREATE TABLE companion_agent_memories (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL,\n    category TEXT NOT NULL DEFAULT 'fact',\n    content TEXT NOT NULL,\n    keywords TEXT NOT NULL DEFAULT '',\n    salience INTEGER NOT NULL DEFAULT 5,\n    pinned INTEGER NOT NULL DEFAULT 0,\n    status TEXT NOT NULL DEFAULT 'active',\n    superseded_by INTEGER,\n    source TEXT NOT NULL DEFAULT 'chat_auto',\n    conversation_id INTEGER,\n    evidence_quote TEXT NOT NULL DEFAULT '',\n    example_user TEXT NOT NULL DEFAULT '',\n    example_reply TEXT NOT NULL DEFAULT '',\n    embedding BLOB,\n    embedding_model TEXT NOT NULL DEFAULT '',\n    hit_count INTEGER NOT NULL DEFAULT 0,\n    last_used_at TIMESTAMP,\n    last_confirmed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, condition TEXT NOT NULL DEFAULT '', helpful INTEGER NOT NULL DEFAULT 0, harmful INTEGER NOT NULL DEFAULT 0, related_ids TEXT NOT NULL DEFAULT '[]',\n    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n)"
   },
   {
     "type": "table",
     "name": "companion_agent_memory_logs",
     "table": "companion_agent_memory_logs",
-    "sql": "CREATE TABLE companion_agent_memory_logs (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL,\n    memory_id INTEGER,\n    action TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT 'agent',\n    content TEXT NOT NULL DEFAULT '',\n    reason TEXT NOT NULL DEFAULT '',\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n)"
+    "sql": "CREATE TABLE companion_agent_memory_logs (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    user_id INTEGER NOT NULL,\n    memory_id INTEGER,\n    action TEXT NOT NULL,\n    actor TEXT NOT NULL DEFAULT 'agent',\n    content TEXT NOT NULL DEFAULT '',\n    reason TEXT NOT NULL DEFAULT '',\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n, snapshot_json TEXT NOT NULL DEFAULT '', batch_id TEXT NOT NULL DEFAULT '')"
   },
   {
     "type": "table",
@@ -556,6 +568,12 @@
     "name": "companion_memory_evidence",
     "table": "companion_memory_evidence",
     "sql": "CREATE TABLE companion_memory_evidence (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        memory_id INTEGER NOT NULL,\n        post_id INTEGER NOT NULL,\n        quote TEXT NOT NULL,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        FOREIGN KEY (memory_id) REFERENCES companion_memories(id) ON DELETE CASCADE,\n        FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,\n        UNIQUE(memory_id, post_id, quote)\n    )"
+  },
+  {
+    "type": "table",
+    "name": "companion_memory_state",
+    "table": "companion_memory_state",
+    "sql": "CREATE TABLE companion_memory_state (\n    user_id INTEGER NOT NULL,\n    key TEXT NOT NULL,\n    value TEXT NOT NULL DEFAULT '',\n    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (user_id, key),\n    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n)"
   },
   {
     "type": "table",

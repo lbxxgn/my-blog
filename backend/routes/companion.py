@@ -299,10 +299,17 @@ def api_companion_agent_memories():
     user_id = session['user_id']
     try:
         active = list_agent_memories(user_id, status='active', limit=200)
-        logs = list_agent_memory_logs(user_id, limit=60)
+        logs = list_agent_memory_logs(user_id, limit=80)
+        superseded = list_agent_memories(user_id, status='superseded', limit=30)
     except Exception:
-        active, logs = [], []
-    return jsonify({'success': True, 'memories': active, 'logs': logs})
+        active, logs, superseded = [], [], []
+    from backend.services.companion_dream import get_core_profile
+    from backend.models import get_memory_state
+    return jsonify({
+        'success': True, 'memories': active, 'logs': logs,
+        'superseded': superseded, 'core_profile': get_core_profile(user_id),
+        'last_dream_at': get_memory_state(user_id, 'last_dream_at', ''),
+    })
 
 
 @companion_bp.route('/api/companion/agent-memories', methods=['POST'])
@@ -341,8 +348,16 @@ def api_companion_agent_memory_update(memory_id):
     if 'category' in data and data['category'] not in AGENT_MEMORY_CATEGORIES:
         return jsonify({'success': False, 'error': '无效的记忆分类'}), 400
     try:
+        emb, emb_model = None, ''
+        if data.get('content'):
+            try:
+                from backend.services.companion_memory import _embed_memory_text
+                emb, emb_model = _embed_memory_text(user_id, str(data['content']))
+            except Exception:
+                emb, emb_model = None, ''
         updated = update_agent_memory(
             user_id, memory_id,
+            embedding=emb, embedding_model=emb_model,
             content=data.get('content') if 'content' in data else None,
             category=data.get('category') if 'category' in data else None,
             pinned=data.get('pinned') if 'pinned' in data else None,
@@ -354,6 +369,28 @@ def api_companion_agent_memory_update(memory_id):
     if not updated:
         return jsonify({'success': False, 'error': '记忆不存在'}), 404
     return jsonify({'success': True, 'memory': updated})
+
+
+@companion_bp.route('/api/companion/agent-memories/dream', methods=['POST'])
+@login_required
+def api_companion_agent_memory_dream():
+    """手动立即触发一次 Dreaming 记忆大整理（同步执行，完成后前端立即可见并可撤销）。"""
+    from backend.services.companion_dream import run_memory_dream
+    user_id = session['user_id']
+    result = run_memory_dream(user_id, force=True)
+    return jsonify({'success': True, **result})
+
+
+@companion_bp.route('/api/companion/agent-memories/logs/<int:log_id>/rollback', methods=['POST'])
+@login_required
+def api_companion_agent_memory_log_rollback(log_id):
+    """撤销某一条记忆变更日志（dream_batch 日志会整批回滚）。"""
+    from backend.models import rollback_agent_memory_log
+    user_id = session['user_id']
+    ok = rollback_agent_memory_log(user_id, log_id)
+    if not ok:
+        return jsonify({'success': False, 'error': '这条记录不支持撤销，或状态已变化'}), 400
+    return jsonify({'success': True})
 
 
 @companion_bp.route('/api/companion/agent-memories/<int:memory_id>', methods=['DELETE'])

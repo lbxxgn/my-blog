@@ -135,9 +135,21 @@
             <div class="companion-section-header">
                 <div>
                     <h3>{{ companion_name }}自己管理的长期记忆（跨会话共享）</h3>
-                    <p>这类记忆在首页小窗、全屏伴侣页和文章页之间通用。{{ companion_name }}会在对话里调用记忆工具主动记/改/忘，也会在聊完后后台反思；你可以直接在这里增改、置顶，或让它彻底忘掉。聊天里发“记住：…”或“忘掉…”会立即生效。</p>
+                    <p>这类记忆在首页小窗、全屏伴侣页和文章页之间通用。{{ companion_name }}在聊天里专注陪你说话，记忆交给后台自动反思和定期“深度整理（Dreaming）”打理，还会把稳定认识沉淀成下方的整体印象；你可以直接在这里增改、置顶、撤销误操作，或让它彻底忘掉。聊天里发“记住：…”或“忘掉…”会立即生效。</p>
                 </div>
             </div>
+            <div class="agent-core-box">
+                <div class="agent-core-head">
+                    <div>
+                        <strong>它心里的“整体你”（核心常驻印象）</strong>
+                        <p class="agent-core-desc">由 Dreaming 空闲整理自动沉淀（≤600字），聊天时自然打底，不写成死板规矩。</p>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" id="agent-memory-dream-btn">立即深度整理</button>
+                </div>
+                <p class="agent-core-text" id="agent-core-profile">读取中…</p>
+                <small class="agent-core-meta" id="agent-core-meta">会合并重复碎片、更新过时状态、补充记忆关联。每次整理都有完整快照，误改可在下方日志一键撤销。</small>
+            </div>
+
             <form class="companion-assertion-form" id="agent-memory-form">
                 <label class="companion-field">
                     <span>手动补一条记忆（比如你亲口告诉过它、但不想等反思的事）</span>
@@ -176,6 +188,10 @@
                 <summary><strong>它的内心手记与记忆变更日志</strong>（看它是怎么自己打理记忆的）</summary>
                 <p class="companion-empty" style="margin-top:6px">“内心手记”是它给自己写的悄悄话，只给你看，不会当成你的事实塞回对话里；下面的记录是它每次新增、修改、忘掉记忆的操作日志。</p>
                 <div id="agent-memory-logs"></div>
+            </details>
+            <details class="agent-mem-logs-box" style="margin-top:10px">
+                <summary><strong>已被新情况取代的历史记忆</strong>（旧版本不会丢，问“以前…”时也能想起来）</summary>
+                <div id="agent-memory-history" style="margin-top:8px"></div>
             </details>
         </section>
 

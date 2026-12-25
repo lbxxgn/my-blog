@@ -1,4 +1,4 @@
-"""伴侣自进化记忆的模型调用：后台记忆反思、风格经验提炼与差评重写。"""
+"""伴侣自进化记忆的模型调用：后台记忆反思、风格经验提炼、差评重写与 Dreaming 大整理。"""
 
 import json
 import re
@@ -21,11 +21,6 @@ _SECRET_RE = re.compile(
 )
 
 
-def _merge_results(results):
-    from .companion_understanding import merge_usage
-    return merge_usage(results)
-
-
 def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='',
                         candidate_memories=None, provider=None):
     """后台反思一轮对话，输出结构化的 add / update / archive 操作与可选内心手记。
@@ -35,10 +30,20 @@ def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='
     """
     provider = _provider(user_id, provider)
     candidate_memories = candidate_memories or []
-    mem_lines = '\n'.join(
-        f"ID {m['id']}｜分类 {m.get('category', 'fact')}｜内容：{m.get('content', '')}｜重要度 {m.get('salience', 5)}"
-        for m in candidate_memories
-    ) or '（当前没有相近的已存记忆）'
+
+    def _mem_line(m):
+        flags = []
+        if m.get('pinned'):
+            flags.append('用户置顶')
+        if m.get('source') == 'manual':
+            flags.append('用户亲记')
+        flag_text = ('【' + '、'.join(flags) + '】') if flags else ''
+        return (
+            f"ID {m['id']}｜分类 {m.get('category', 'fact')}｜{flag_text}"
+            f"内容：{m.get('content', '')}｜重要度 {m.get('salience', 5)}"
+        )
+
+    mem_lines = '\n'.join(_mem_line(m) for m in candidate_memories) or '（当前没有相近的已存记忆）'
 
     prompt = f"""请做伴侣的“后台记忆反思”，判断这轮对话里有哪些值得跨会话长期记住、更新或忘掉的事。
 
@@ -58,6 +63,7 @@ def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='
 - 如果下方【已存相关记忆】里已有相近条目：
   - 用户补充/修正了它 → 用 update 并给出对应 memory_id（不要重复 add）。
   - 用户明确说已经变了、不是这样了、要求别记了 → 用 archive 并给出 memory_id。
+  - 标了【用户亲记】或【用户置顶】的条目属于用户本人地盘：除非用户这一轮原话明确在改这一条，否则绝不对它提 update。
 - 全新且值得长期保留的内容 → 用 add。
 - 本轮没有任何值得记/改/忘的内容 → 返回空数组 ops，这很正常，宁缺毋滥。
 - 每轮最多 3 条操作。content 必须写成自洽、带主语的一句陈述（≤60字），不要出现“刚才/这句话/他提到”这类脱离上下文的指代。
@@ -126,7 +132,7 @@ def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='
 
 
 def extract_style_lesson(user_id, user_message, bad_reply, good_reply='', reason='', provider=None):
-    """从一次差评（或差评+重写后版本）中提炼一条具体的说话经验。"""
+    """从一次差评（或差评+重写后版本）中提炼一条带触发条件的具体说话经验。"""
     provider = _provider(user_id, provider)
     good_block = ('重写后更被认可的方向（参考对照）：\n' + good_reply[:1000]) if good_reply else ''
     reason_line = ('用户补充的不满原因：' + reason[:300]) if reason else ''
@@ -144,21 +150,23 @@ def extract_style_lesson(user_id, user_message, bad_reply, good_reply='', reason
 {reason_line}
 
 要求：
-1. 提炼一条 25～70 字的具体可执行经验，写清“下次遇到类似话题要避免什么具体句式/结构、改用什么方式说”。
-2. 好例子：“开头别用‘我能感受到’这类共情句，第一句直接说出具体判断”。
-3. 坏例子：“要更有共情力”“不要套路”（太空泛，执行不了）。
-4. 只返回 JSON：{{"lesson":"具体说话经验"}}
+1. condition：写清这条经验适用的触发场景（≤25字，概括一类情境，例如“对方在吐槽领导或加班时”，不要只写某一句原话）。
+2. lesson：提炼一条 25～70 字的具体可执行经验，写清“下次遇到这类情境要避免什么具体句式/结构、改用什么方式说”。
+3. 好例子：condition="对方在纠结要不要换工作时"，lesson="别先列利弊清单讲道理，先问她心里其实更偏向哪边"。
+4. 坏例子：lesson="要更有共情力"“不要套路”（太空泛，执行不了）。
+5. 只返回 JSON：{{"condition":"触发场景","lesson":"具体说话经验"}}
 """
     result = provider.generate_text(
         prompt,
-        system_prompt='你负责从用户反馈中总结具体可执行的说话经验。只返回 JSON。',
+        system_prompt='你负责从用户反馈中总结具体可执行、带适用场景的说话经验。只返回 JSON。',
         temperature=0.3,
-        max_tokens=300,
+        max_tokens=360,
         **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     lesson = _clean_str(data.get('lesson'), 120)
-    return {'lesson': lesson}, result
+    condition = _clean_str(data.get('condition'), 50)
+    return {'lesson': lesson, 'condition': condition}, result
 
 
 def rewrite_companion_reply(user_id, user_message, bad_reply, history_turns=None,
@@ -172,7 +180,6 @@ def rewrite_companion_reply(user_id, user_message, bad_reply, history_turns=None
           '直接给出重写的正文，不要解释你要改什么，不要加“好的我重新说”之类的开场白。'
     )
     messages = [{'role': 'system', 'content': system_prompt}]
-    # 放入少量最近轮次保持连贯（限制长度防止历史里重复内容被原样复读）
     for item in (history_turns or [])[-6:]:
         role = item.get('role')
         content = str(item.get('content') or '').strip()
@@ -204,6 +211,128 @@ def rewrite_companion_reply(user_id, user_message, bad_reply, history_turns=None
         text = re.sub(r'^```[a-zA-Z]*\s*|\s*```$', '', text).strip()
     text = re.sub(r'^(?:重写|重新回复)[:：]\s*', '', text).strip()
     return {'reply': re.sub(r'\n{3,}', '\n\n', text).strip()[:4000]}, result
+
+
+def consolidate_memory_dream(user_id, active_memories, current_core_profile='', style_summary=None,
+                             provider=None):
+    """Dreaming 大整理：跨会话合并碎片、梳理关联、对过时状态做时序替代，并提炼小而稳的 Core 画像。
+
+    只输出建议计划，落库与权限护栏由服务层确定性执行。
+    """
+    provider = _provider(user_id, provider)
+    lines = []
+    for m in (active_memories or [])[:160]:
+        flags = []
+        if m.get('pinned'):
+            flags.append('用户置顶')
+        if m.get('source') == 'manual':
+            flags.append('用户亲记')
+        flag_text = ('【' + '、'.join(flags) + '】') if flags else ''
+        date_hint = str(m.get('created_at') or '')[:10]
+        lines.append(
+            f"ID {m['id']}｜{m.get('category', 'fact')}｜{date_hint}｜{flag_text}"
+            f"重要度{m.get('salience', 5)}｜{m.get('content', '')}"
+        )
+    memory_block = '\n'.join(lines) or '（暂无足够记忆）'
+    core_block = (current_core_profile or '').strip() or '（还没有形成整体画像）'
+    styles = (style_summary or [])[:10]
+    style_block = '\n'.join(f"- {s}" for s in styles) or '（暂无）'
+
+    prompt = f"""你现在处于空闲整理状态（Dreaming），请跨会话整理关于这个用户的长期记忆，并写一份稳定的整体印象画像。
+
+【你能做的事】
+1. core_profile：重写或润色这份“整体印象”（中文叙述，≤500字，硬性上限）。写你作为熟人心里对他/她稳定的认识：大概是什么样的人、在意什么、平时状态与节奏、最近的阶段性重心。
+   - 用自然、连贯的描述，分 2～4 个短自然段即可；绝不写成“1. 当用户…时你要…”的规则清单，也不暴露 ID 或内部字段。
+   - 只写多次出现或高置信的信息；一次性日程、明天几点开会这种短期事件不要写进整体画像；旧核心画像里已经被现实推翻的内容要拿掉。
+2. merges：把内容明显重复或高度重叠的碎片条目合并成一条更完整准确的陈述（最多 8 组）。给出 keep_id（保留哪条）、absorb_ids（吸收后作废的冗余 ID 列表）、content（合并后的 ≤80 字陈述）。
+3. supersedes：如果列表里某条旧状态已经被后来新出现的状态取代（例如旧工作城市/旧岗位/已结束的计划），给出 old_id 和新的完整陈述 content（≤80字）。注意：已经被标记【用户亲记】【用户置顶】的条目不要动；纯历史补充不要抹掉。
+4. links：把指向同一个人、同一事件因果、同一计划或同一话题的相关记忆关联起来（例如“姐姐结婚”↔“婚礼地点”↔“家里为彩礼有分歧”），格式为 [source_id, target_id] 组成的二元组列表（最多 30 对，无方向重复即可）。
+
+【铁律】
+- 只使用上面列表里真实出现的 ID，不要编造新 ID，不要做任何删除事实的臆想。
+- 宁缺毋滥：没有需要合并/替代/关联的，就给空数组。所有 content 里不能出现密码、密钥。
+
+【当前整体印象】
+{core_block}
+
+【当前相处经验（仅作背景参考，本轮不需要修改它们）】
+{style_block}
+
+【待整理的长期记忆列表】
+{memory_block}
+
+只返回 JSON（不要 markdown 代码块）：
+{{"core_profile":"500字以内的整体印象","merges":[{{"keep_id":1,"absorb_ids":[2,3],"content":"合并后陈述","reason":"合并原因"}}],"supersedes":[{{"old_id":4,"content":"新状态陈述","reason":"为何更新"}}],"links":[[1,2],[2,3]]}}
+"""
+    result = provider.generate_text(
+        prompt,
+        system_prompt='你是谨慎、克制的长期记忆整理者（Curator）。只做增量合并与关联，不编造事实，不删减独有细节，只输出 JSON。',
+        temperature=0.2,
+        max_tokens=3000,
+        **_think(provider, 'low'),
+    )
+    data = _json_dict(result.get('text')) or {}
+    allowed_ids = {int(m['id']) for m in (active_memories or []) if m.get('id')}
+
+    raw_core = str(data.get('core_profile') or '').strip()
+    if _SECRET_RE.search(raw_core):
+        raw_core = ''
+    core_profile = raw_core[:600]
+
+    merges = []
+    for item in data.get('merges') or []:
+        if not isinstance(item, dict) or len(merges) >= 8:
+            continue
+        try:
+            keep_id = int(item.get('keep_id') or 0)
+        except (TypeError, ValueError):
+            continue
+        if keep_id not in allowed_ids:
+            continue
+        absorb = []
+        for a in item.get('absorb_ids') or []:
+            try:
+                aid = int(a)
+            except (TypeError, ValueError):
+                continue
+            if aid in allowed_ids and aid != keep_id and aid not in absorb:
+                absorb.append(aid)
+        content = _clean_str(item.get('content'), 200)
+        if absorb and len(content) >= 4 and not _SECRET_RE.search(content):
+            merges.append({
+                'keep_id': keep_id, 'absorb_ids': absorb[:6], 'content': content,
+                'reason': _clean_str(item.get('reason'), 100),
+            })
+
+    supersedes = []
+    for item in data.get('supersedes') or []:
+        if not isinstance(item, dict) or len(supersedes) >= 5:
+            continue
+        try:
+            old_id = int(item.get('old_id') or 0)
+        except (TypeError, ValueError):
+            continue
+        content = _clean_str(item.get('content'), 200)
+        if old_id in allowed_ids and len(content) >= 4 and not _SECRET_RE.search(content):
+            supersedes.append({'old_id': old_id, 'content': content, 'reason': _clean_str(item.get('reason'), 100)})
+
+    links = []
+    for pair in data.get('links') or []:
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2 or len(links) >= 30:
+            continue
+        try:
+            a, b = int(pair[0]), int(pair[1])
+        except (TypeError, ValueError):
+            continue
+        if a in allowed_ids and b in allowed_ids and a != b:
+            links.append((a, b))
+
+    return {
+        'core_profile': core_profile,
+        'merges': merges,
+        'supersedes': supersedes,
+        'links': links,
+    }, result
 
 
 def serialize_tool_result(payload):

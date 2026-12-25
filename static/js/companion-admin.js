@@ -517,7 +517,11 @@
         var form = document.getElementById('agent-memory-form');
         var filterEl = document.getElementById('agent-memory-filter');
         var searchEl = document.getElementById('agent-memory-search');
-        var state = { memories: [], logs: [] };
+        var state = { memories: [], logs: [], superseded: [] };
+        var coreEl = document.getElementById('agent-core-profile');
+        var coreMetaEl = document.getElementById('agent-core-meta');
+        var dreamBtn = document.getElementById('agent-memory-dream-btn');
+        var historyEl = document.getElementById('agent-memory-history');
 
         var catLabels = {
             fact: '关于你', event: '近况与计划', preference: '喜好与雷点',
@@ -525,13 +529,14 @@
         };
         var sourceLabels = {
             chat_auto: '对话自动', agent_tool: '它主动记的', feedback: '反馈学到',
-            manual: '你手动加的', reflection: '后台反思', chat_explicit: '你口头要求'
+            manual: '你手动加的', reflection: '后台反思', chat_explicit: '你口头要求', dream: '深度整理'
         };
         var actionLabels = {
             add: '新记住', update: '修改记忆', forget: '忘掉', archive: '归档',
-            inner_note: '内心手记'
+            inner_note: '内心手记', supersede: '状态更新（留旧版）', reinforce: '再次确认强化',
+            link: '关联记忆', dream_batch: '✨ 深度整理（整批）', rollback: '已撤销'
         };
-        var actorLabels = { user: '你', agent: '它自己', reflector: '反思器', feedback: '反馈' };
+        var actorLabels = { user: '你', agent: '它自己', reflector: '反思器', feedback: '反馈', dream: 'Dreaming 整理器' };
 
         function filteredMemories() {
             var cat = filterEl ? filterEl.value : '';
@@ -668,9 +673,75 @@
                 if (log.reason && !isNote) {
                     row.appendChild(h('small', 'agent-mem-log-reason', '原因：' + log.reason));
                 }
+                if (log.has_snapshot && log.action !== 'rollback' && !isNote) {
+                    var undoBtn = h('button', 'btn btn-sm agent-mem-undo-btn', log.action === 'dream_batch' ? '撤销整批整理' : '撤销这次改动');
+                    undoBtn.type = 'button';
+                    undoBtn.addEventListener('click', async function () {
+                        if (!global.confirm('确定撤销这次记忆改动吗？会恢复改动前的内容、状态和整体印象。')) return;
+                        undoBtn.disabled = true;
+                        try {
+                            await request(listUrl + '/logs/' + log.id + '/rollback', jsonOptions('POST', {}));
+                            global.Companion.toast('已撤销这次记忆改动');
+                            await loadAll();
+                        } catch (error) {
+                            statusEl.textContent = error.message;
+                            undoBtn.disabled = false;
+                        }
+                    });
+                    row.appendChild(undoBtn);
+                }
                 list.appendChild(row);
             });
             logsEl.appendChild(list);
+        }
+
+        function renderCore(data) {
+            if (coreEl) {
+                coreEl.textContent = data.core_profile || '还没有沉淀出整体印象。聊一段时间或点右上角“立即深度整理”，它会跨会话总结一份对你的稳定认识。';
+            }
+            if (coreMetaEl) {
+                coreMetaEl.textContent = data.last_dream_at
+                    ? ('上次深度整理：' + String(data.last_dream_at).slice(0, 19) + '。每次整理都留有快照，可在下方日志撤销。')
+                    : '会自动合并重复碎片、更新过时状态、补充记忆关联。每次整理都有完整快照，误改可一键撤销。';
+            }
+        }
+
+        function renderHistory() {
+            if (!historyEl) return;
+            historyEl.textContent = '';
+            if (!state.superseded.length) {
+                historyEl.appendChild(h('p', 'companion-empty', '暂无被取代的历史记忆。'));
+                return;
+            }
+            state.superseded.forEach(function (m) {
+                var item = h('div', 'agent-mem-history-item');
+                item.appendChild(h('p', 'agent-mem-content', m.content));
+                item.appendChild(h('small', 'agent-mem-source', '记录于 ' + String(m.created_at || '').slice(0, 10) + ' · 已被后续新情况更新（新 ID #' + (m.superseded_by || '?') + '）'));
+                historyEl.appendChild(item);
+            });
+        }
+
+        if (dreamBtn) {
+            dreamBtn.addEventListener('click', async function () {
+                dreamBtn.disabled = true;
+                var original = dreamBtn.textContent;
+                dreamBtn.textContent = '正在深度整理…';
+                if (coreMetaEl) coreMetaEl.textContent = '正在通读现有记忆，合并碎片、梳理关系并更新整体印象（约十几秒）…';
+                try {
+                    var res = await request(listUrl + '/dream', jsonOptions('POST', {}, 120000));
+                    if (res.skipped) {
+                        global.Companion.toast(res.reason || '本次无需整理');
+                    } else {
+                        global.Companion.toast(res.summary || '记忆整理完成');
+                    }
+                    await loadAll();
+                } catch (error) {
+                    global.Companion.toast(error.message || '整理失败，请稍后重试');
+                } finally {
+                    dreamBtn.disabled = false;
+                    dreamBtn.textContent = original;
+                }
+            });
         }
 
         async function loadAll() {
@@ -678,8 +749,11 @@
                 var data = await request(listUrl);
                 state.memories = data.memories || [];
                 state.logs = data.logs || [];
+                state.superseded = data.superseded || [];
+                renderCore(data);
                 renderList();
                 renderLogs();
+                renderHistory();
             } catch (error) {
                 if (listEl) {
                     listEl.textContent = '';

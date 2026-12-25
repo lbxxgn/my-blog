@@ -80,12 +80,11 @@ _MODE_GUIDE = {
 }
 
 MEMORY_TOOLS_GUIDE = (
-    '你可以用记忆工具（recall_memory / save_memory / update_memory / forget_memory）自己管理长期记忆：\n'
-    '- 背景里 <agent_memories> 已经给了你这轮比较相关的记忆（含 ID），先从这里找；不够时再调 recall_memory。\n'
-    '- 对方明确让你记住、说了值得跨会话记住的新事实/计划/喜好，或修正了旧记忆时，直接调用工具，不用先问“要不要我记下来”。\n'
-    '- 对方说“忘掉/别提了/别记了”时调 forget_memory 或先 recall_memory 找到 ID 再忘掉。\n'
-    '- 纯寒暄、随口吐槽不值得入库；背景里已有的内容别重复存。\n'
-    '- 工具用完后像没事人一样自然说话：绝不说“调用工具/数据库/接口”，只会说“我记住了”“想起来了”。'
+    '你有一个记忆工具（recall_memory）可以在聊天中随时回忆往事：\n'
+    '- 背景里 <agent_memories> 已经给了你这轮相关的记忆，优先从这里自然取用，不用逢聊必查。\n'
+    '- 对方问“你还记得…吗/我上次说的…”而背景里找不到，或对方问“以前/过去”的状态时，调 recall_memory；问旧事时可把 include_history 设为 true 查到已被新情况替代的旧记忆。\n'
+    '- 记忆写入、整理和忘掉由系统后台自动完成（对方直接说“记住…/忘掉…”也会立即生效），你不需要在对话里操作写入；也绝不说“记忆库/数据库/调用工具”这类词。\n'
+    '- 想起来了就像熟人自然接话（“想起来了，你之前不是…嘛”），查不到就坦然说没印象，不编造。\n'
 )
 
 
@@ -785,7 +784,7 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     返回 (payload, merged_usage) 或 None（Provider 不支持 tools 参数时返回 None 走原路径兜底）。
     """
     import logging
-    from backend.services.companion_memory import MEMORY_TOOL_SPECS
+    from backend.services.companion_memory import CHAT_MEMORY_TOOL_SPECS
 
     logger = logging.getLogger(__name__)
     call_msgs = [{'role': 'system', 'content': system_prompt + '\n\n' + MEMORY_TOOLS_GUIDE}]
@@ -796,7 +795,7 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     executed_keys = set()
 
     for round_idx in range(max_rounds + 2):
-        tools_param = MEMORY_TOOL_SPECS if round_idx < max_rounds else None
+        tools_param = CHAT_MEMORY_TOOL_SPECS if round_idx < max_rounds else None
         try:
             kwargs = dict(temperature=temperature, max_tokens=max_tokens, thinking_level=thinking_level)
             if tools_param:

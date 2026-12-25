@@ -2655,3 +2655,43 @@ body[data-page="companion_full"] main {
     font-size: 12px;
     color: #8a93a6;
 }
+
+.agent-core-box {
+    border: 1px solid rgba(79, 134, 247, 0.28);
+    background: rgba(79, 134, 247, 0.05);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 12px 0 18px;
+}
+.agent-core-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.agent-core-desc {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--text-muted, #888);
+}
+.agent-core-text {
+    margin: 10px 0 8px;
+    white-space: pre-wrap;
+    line-height: 1.7;
+}
+.agent-core-meta {
+    color: var(--text-muted, #888);
+    font-size: 12px;
+}
+.agent-mem-undo-btn {
+    margin-top: 6px;
+    font-size: 12px;
+}
+.agent-mem-history-item {
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--border-color, rgba(128, 128, 128, 0.2));
+}
+.agent-mem-log-row.is-dream {
+    border-left-color: #3b76e0;
+}
