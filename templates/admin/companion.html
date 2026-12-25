@@ -15,6 +15,7 @@
      data-understanding-status-url="{{ url_for('companion.api_companion_understanding_status') }}"
      data-cancel-url="{{ url_for('companion.api_companion_backfill_cancel') }}"
      data-assertions-url="{{ url_for('companion.api_companion_assertions') }}"
+     data-agent-memories-url="{{ url_for('companion.api_companion_agent_memories') }}"
      data-rules-url="{{ url_for('companion.api_companion_rules') }}"
      data-misreads-url="{{ url_for('companion.api_companion_misreads') }}"
      data-exclusion-url="{{ url_for('companion.api_companion_exclusion_toggle') }}"
@@ -130,6 +131,54 @@
     </div>
 
     <div class="companion-admin-sections">
+        <section class="companion-panel" id="agent-memories-section">
+            <div class="companion-section-header">
+                <div>
+                    <h3>{{ companion_name }}自己管理的长期记忆（跨会话共享）</h3>
+                    <p>这类记忆在首页小窗、全屏伴侣页和文章页之间通用。{{ companion_name }}会在对话里调用记忆工具主动记/改/忘，也会在聊完后后台反思；你可以直接在这里增改、置顶，或让它彻底忘掉。聊天里发“记住：…”或“忘掉…”会立即生效。</p>
+                </div>
+            </div>
+            <form class="companion-assertion-form" id="agent-memory-form">
+                <label class="companion-field">
+                    <span>手动补一条记忆（比如你亲口告诉过它、但不想等反思的事）</span>
+                    <textarea name="content" rows="2" maxlength="300" required placeholder="例如：我下周三要去北京出差三天；或者：跟我说话少用反问句。"></textarea>
+                </label>
+                <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+                    <label>分类
+                        <select name="category">
+                            <option value="fact">关于你（事实档案）</option>
+                            <option value="event">近况与计划</option>
+                            <option value="preference">喜好与雷点</option>
+                            <option value="relationship">共同记忆与约定</option>
+                            <option value="style">相处经验（说话方式）</option>
+                        </select>
+                    </label>
+                    <label><input type="checkbox" name="pinned"> 置顶为长期重要记忆</label>
+                    <button type="submit" class="btn btn-sm btn-primary">让它记住这条</button>
+                </div>
+                <p class="companion-status" id="agent-memory-status" role="status"></p>
+            </form>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">
+                <select id="agent-memory-filter">
+                    <option value="">全部分类</option>
+                    <option value="fact">关于你（事实档案）</option>
+                    <option value="event">近况与计划</option>
+                    <option value="preference">喜好与雷点</option>
+                    <option value="relationship">共同记忆与约定</option>
+                    <option value="style">相处经验（说话方式）</option>
+                </select>
+                <input type="search" id="agent-memory-search" placeholder="搜索记忆内容…" maxlength="100" style="flex:1;min-width:180px">
+            </div>
+            <p class="companion-status" id="agent-memory-count"></p>
+            <div id="agent-memory-list" class="agent-mem-list"><p class="companion-empty">正在读取…</p></div>
+
+            <details class="agent-mem-logs-box" style="margin-top:16px">
+                <summary><strong>它的内心手记与记忆变更日志</strong>（看它是怎么自己打理记忆的）</summary>
+                <p class="companion-empty" style="margin-top:6px">“内心手记”是它给自己写的悄悄话，只给你看，不会当成你的事实塞回对话里；下面的记录是它每次新增、修改、忘掉记忆的操作日志。</p>
+                <div id="agent-memory-logs"></div>
+            </details>
+        </section>
+
         <section class="companion-panel" id="companion-assertions-section">
             <div class="companion-section-header">
                 <div>

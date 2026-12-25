@@ -79,6 +79,15 @@ _MODE_GUIDE = {
     'decision': '对方面临选择。不替对方做决定，把核心取舍、不可逆代价和一个最小验证方向说清楚。',
 }
 
+MEMORY_TOOLS_GUIDE = (
+    '你可以用记忆工具（recall_memory / save_memory / update_memory / forget_memory）自己管理长期记忆：\n'
+    '- 背景里 <agent_memories> 已经给了你这轮比较相关的记忆（含 ID），先从这里找；不够时再调 recall_memory。\n'
+    '- 对方明确让你记住、说了值得跨会话记住的新事实/计划/喜好，或修正了旧记忆时，直接调用工具，不用先问“要不要我记下来”。\n'
+    '- 对方说“忘掉/别提了/别记了”时调 forget_memory 或先 recall_memory 找到 ID 再忘掉。\n'
+    '- 纯寒暄、随口吐槽不值得入库；背景里已有的内容别重复存。\n'
+    '- 工具用完后像没事人一样自然说话：绝不说“调用工具/数据库/接口”，只会说“我记住了”“想起来了”。'
+)
+
 
 def _json_dict(text):
     text = (text or '').strip()
@@ -682,6 +691,15 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
         max_tokens = 2000 if want_long else 1600
 
     use_native = callable(getattr(provider, 'chat_messages', None))
+    tool_executor = sections.get('memory_tool_executor')
+    if (use_native and callable(tool_executor) and getattr(provider, 'SUPPORTS_CHAT_TOOLS', False)):
+        tool_outcome = _run_tool_chat_loop(
+            provider, messages, system_prompt, temperature, max_tokens,
+            thinking_level, tool_executor, sections,
+        )
+        if tool_outcome is not None:
+            return tool_outcome
+
     flat_prompt = (
         f"{system_prompt}\n\n<conversation>\n"
         + '\n'.join(f"{m['role']}: {m['content']}" for m in messages[1:])
@@ -712,46 +730,154 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
                 **_think(provider, thinking_level),
             )
         results.append(result)
-        raw = (result.get('text') or '').strip()
-        if not raw:
-            continue
-
-        data = _json_dict(raw) if raw.startswith('{') or raw.startswith('```') else None
-        if data and isinstance(data.get('reply'), str) and data['reply'].strip():
-            # 兼容仍返回 JSON 的模型或旧测试桩
-            allowed_posts = set(sections.get('allowed_post_ids', []))
-            reply_text = data['reply'].strip()
-            used_posts = _int_ids(data.get('used_post_ids'), allowed_posts, 8)
-            used_hyps = _int_ids(data.get('used_hypothesis_ids'), set(sections.get('allowed_hypothesis_ids', [])), 4)
-            used_asserts = _int_ids(data.get('used_assertion_ids'), set(sections.get('allowed_assertion_ids', [])), 6)
-            blind_comparison = _clean_str(data.get('blind_comparison'), 800) if sections.get('blind_mode') else ''
-        else:
-            text = raw
-            if text.startswith('```'):
-                text = re.sub(r'^```[a-zA-Z]*\s*|\s*```$', '', text).strip()
-            text = re.sub(r'^(?:小伴|伴侣|朋友)[:：]\s*', '', text.strip())
-            if len(text) >= 2 and text.startswith('“') and text.endswith('”') and text.count('”') == 1:
-                text = text[1:-1].strip()
-            reply_text = re.sub(r'\n{3,}', '\n\n', text).strip()[:4000]
-            # 纯文本模式：来源取本轮实际注入的相关原文（上限 4 篇），不要求模型填 ID
-            used_posts = list(sections.get('context_post_ids') or [])[:4]
-            used_hyps = []
-            used_asserts = []
-            blind_comparison = ''
-
-        if reply_text:
-            payload = {
-                'reply': reply_text,
-                'used_post_ids': used_posts,
-                'used_hypothesis_ids': used_hyps,
-                'used_assertion_ids': used_asserts,
-                'uncertainties': [],
-                'blind_comparison': blind_comparison,
-            }
+        payload = _chat_payload_from_raw(result.get('text'), sections)
+        if payload is not None:
             break
 
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
+    return payload, merge_usage(results)
+
+
+def _chat_payload_from_raw(raw, sections):
+    raw = (raw or '').strip()
+    if not raw:
+        return None
+    data = _json_dict(raw) if raw.startswith('{') or raw.startswith('```') else None
+    if data and isinstance(data.get('reply'), str) and data['reply'].strip():
+        # 兼容仍返回 JSON 的模型或旧测试桩
+        allowed_posts = set(sections.get('allowed_post_ids', []))
+        reply_text = data['reply'].strip()
+        used_posts = _int_ids(data.get('used_post_ids'), allowed_posts, 8)
+        used_hyps = _int_ids(data.get('used_hypothesis_ids'), set(sections.get('allowed_hypothesis_ids', [])), 4)
+        used_asserts = _int_ids(data.get('used_assertion_ids'), set(sections.get('allowed_assertion_ids', [])), 6)
+        blind_comparison = _clean_str(data.get('blind_comparison'), 800) if sections.get('blind_mode') else ''
+    else:
+        text = raw
+        if text.startswith('```'):
+            text = re.sub(r'^```[a-zA-Z]*\s*|\s*```$', '', text).strip()
+        text = re.sub(r'^(?:小伴|伴侣|朋友)[:：]\s*', '', text.strip())
+        if len(text) >= 2 and text.startswith('“') and text.endswith('”') and text.count('”') == 1:
+            text = text[1:-1].strip()
+        reply_text = re.sub(r'\n{3,}', '\n\n', text).strip()[:4000]
+        # 纯文本模式：来源取本轮实际注入的相关原文（上限 4 篇），不要求模型填 ID
+        used_posts = list(sections.get('context_post_ids') or [])[:4]
+        used_hyps = []
+        used_asserts = []
+        blind_comparison = ''
+
+    if not reply_text:
+        return None
+    return {
+        'reply': reply_text,
+        'used_post_ids': used_posts,
+        'used_hypothesis_ids': used_hyps,
+        'used_assertion_ids': used_asserts,
+        'uncertainties': [],
+        'blind_comparison': blind_comparison,
+    }
+
+
+def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_tokens,
+                        thinking_level, tool_executor, sections, max_rounds=3):
+    """有界工具调用循环：最多 max_rounds 轮工具决策，最后一轮强制纯文本回答。
+
+    返回 (payload, merged_usage) 或 None（Provider 不支持 tools 参数时返回 None 走原路径兜底）。
+    """
+    import logging
+    from backend.services.companion_memory import MEMORY_TOOL_SPECS
+
+    logger = logging.getLogger(__name__)
+    call_msgs = [{'role': 'system', 'content': system_prompt + '\n\n' + MEMORY_TOOLS_GUIDE}]
+    call_msgs.extend(messages[1:])
+    results = []
+    memory_actions = []
+    recalled_ids = []
+    executed_keys = set()
+
+    for round_idx in range(max_rounds + 2):
+        tools_param = MEMORY_TOOL_SPECS if round_idx < max_rounds else None
+        try:
+            kwargs = dict(temperature=temperature, max_tokens=max_tokens, thinking_level=thinking_level)
+            if tools_param:
+                kwargs['tools'] = tools_param
+            result = provider.chat_messages(call_msgs, **kwargs)
+        except TypeError as exc:
+            # 旧桩或包装器不认识 tools 关键字参数：回退到无工具调用
+            logger.info('chat_messages 不支持 tools 参数，回退普通多轮: %s', exc)
+            return None
+        except Exception as exc:
+            if round_idx == 0:
+                logger.warning('工具模式首轮调用失败，回退普通多轮: %s', exc)
+                return None
+            raise
+
+        results.append(result)
+        tool_calls = result.get('tool_calls') or []
+        if not tool_calls:
+            payload = _chat_payload_from_raw(result.get('text'), sections)
+            if payload is None:
+                break
+            payload['memory_actions'] = memory_actions[:6]
+            payload['recalled_memory_ids'] = recalled_ids[:20]
+            return payload, merge_usage(results)
+
+        if round_idx >= max_rounds:
+            # 超出工具预算还继续请求工具：跳出走一次无工具兜底调用
+            break
+
+        assistant_msg = {
+            'role': 'assistant',
+            'content': result.get('text') or '',
+            'tool_calls': [],
+        }
+        if result.get('reasoning_content'):
+            assistant_msg['reasoning_content'] = result['reasoning_content']
+        tool_messages = []
+        for idx, tc in enumerate(tool_calls[:4]):
+            fn = tc.get('function') or {}
+            name = str(fn.get('name') or '')
+            args_str = fn.get('arguments') if isinstance(fn.get('arguments'), str) else json.dumps(fn.get('arguments') or {}, ensure_ascii=False)
+            tc_id = tc.get('id') or f'call_{round_idx}_{idx}'
+            assistant_msg['tool_calls'].append({
+                'id': tc_id, 'type': 'function',
+                'function': {'name': name, 'arguments': args_str},
+            })
+            dedupe_key = (name, args_str.strip())
+            if dedupe_key in executed_keys:
+                out_str = json.dumps({'ok': True, 'note': '本次对话已执行过相同操作'}, ensure_ascii=False)
+                record = None
+            else:
+                executed_keys.add(dedupe_key)
+                try:
+                    out_str, record = tool_executor(name, args_str)
+                except Exception as exc:
+                    out_str = json.dumps({'ok': False, 'error': str(exc)[:200]}, ensure_ascii=False)
+                    record = None
+            if not isinstance(out_str, str):
+                out_str = json.dumps(out_str, ensure_ascii=False)
+            if record:
+                if record.get('action') == 'recall':
+                    for rid in record.get('ids') or []:
+                        if rid not in recalled_ids:
+                            recalled_ids.append(rid)
+                else:
+                    memory_actions.append(record)
+            tool_messages.append({'role': 'tool', 'tool_call_id': tc_id, 'content': out_str})
+
+        call_msgs.append(assistant_msg)
+        call_msgs.extend(tool_messages)
+
+    # 工具循环未产出文本时做一次无工具兜底调用
+    fallback_result = provider.chat_messages(
+        call_msgs, temperature=temperature, max_tokens=max_tokens,
+        thinking_level=thinking_level)
+    results.append(fallback_result)
+    payload = _chat_payload_from_raw(fallback_result.get('text'), sections)
+    if payload is None:
+        raise ValueError('AI 未返回有效的对话回应')
+    payload['memory_actions'] = memory_actions[:6]
+    payload['recalled_memory_ids'] = recalled_ids[:20]
     return payload, merge_usage(results)
 
 

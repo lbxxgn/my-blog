@@ -161,6 +161,13 @@
                         item.appendChild(buildSourceDetails(message.sources));
                     }
                 }
+                if (message.role === 'assistant' && meta.memory_actions && meta.memory_actions.length) {
+                    item.appendChild(buildMemoryActionsNote(meta.memory_actions));
+                }
+            }
+
+            if (message.role === 'assistant' && kind === 'message') {
+                item.appendChild(buildFeedbackBar(message, item));
             }
 
             if (message.role === 'assistant' && kind === 'message' && !options.compact) {
@@ -215,6 +222,85 @@
             container.appendChild(item);
         });
         container.scrollTop = container.scrollHeight;
+    }
+
+    function buildMemoryActionsNote(actions) {
+        var wrap = element('div', 'companion-memory-action-note');
+        var shown = actions.slice(0, 3);
+        shown.forEach(function (act, idx) {
+            if (act.action === 'recall') return;
+            var prefix = '刚记下';
+            if (act.action === 'update') prefix = '更新了记忆';
+            else if (act.action === 'forget') prefix = '已忘掉';
+            else if (act.created === false) prefix = '记起已有';
+            var piece = (idx ? ' · ' : '') + prefix + (act.content ? '：' + String(act.content).slice(0, 48) : '');
+            wrap.appendChild(document.createTextNode(piece));
+        });
+        return wrap;
+    }
+
+    function buildFeedbackBar(message, item) {
+        var bar = element('div', 'companion-feedback-bar');
+        var feedbackUrl = '/api/companion/messages/' + message.id + '/feedback';
+        var upBtn = element('button', 'companion-feedback-btn' + (message.feedback === 'up' ? ' is-active' : ''));
+        upBtn.type = 'button';
+        var downBtn = element('button', 'companion-feedback-btn' + (message.feedback === 'down' ? ' is-active' : ''));
+        downBtn.type = 'button';
+        var statusNote = element('span', 'companion-feedback-status', '');
+
+        function syncLabels() {
+            upBtn.textContent = message.feedback === 'up' ? '✓ 已点赞' : '👍 这句好';
+            upBtn.classList.toggle('is-active', message.feedback === 'up');
+            downBtn.textContent = (message.meta && message.meta.rewritten_from)
+                ? '再换一种说法' : '太套路了，重说';
+        }
+        syncLabels();
+
+        upBtn.addEventListener('click', async function () {
+            if (upBtn.disabled) return;
+            var nextAction = message.feedback === 'up' ? 'clear' : 'up';
+            upBtn.disabled = true;
+            try {
+                var res = await request(feedbackUrl, jsonOptions('POST', { action: nextAction }));
+                message.feedback = nextAction === 'up' ? 'up' : '';
+                syncLabels();
+                if (nextAction === 'up' && res.toast) toast(res.toast);
+            } catch (error) {
+                toast(error.message, 'error');
+            } finally {
+                upBtn.disabled = false;
+            }
+        });
+
+        downBtn.addEventListener('click', async function () {
+            if (downBtn.disabled || message.role !== 'assistant') return;
+            downBtn.disabled = true;
+            upBtn.disabled = true;
+            statusNote.textContent = '正在换一种说法重写…';
+            try {
+                var res = await request(feedbackUrl, jsonOptions('POST', { action: 'down' }, 0));
+                var updated = res.message || {};
+                message.content = updated.content || res.reply || message.content;
+                message.meta = updated.meta || message.meta || {};
+                message.feedback = 'down';
+                var contentEl = item.querySelector('.companion-message-content');
+                if (contentEl) contentEl.textContent = message.content;
+                statusNote.textContent = '已重写并记下经验';
+                syncLabels();
+                toast(res.toast || '已重写，并把经验记进了相处规则');
+            } catch (error) {
+                statusNote.textContent = '';
+                toast(error.message, 'error');
+            } finally {
+                downBtn.disabled = false;
+                upBtn.disabled = false;
+            }
+        });
+
+        bar.appendChild(upBtn);
+        bar.appendChild(downBtn);
+        bar.appendChild(statusNote);
+        return bar;
     }
 
     function appendMessageNode(container, role, text, extraClass) {

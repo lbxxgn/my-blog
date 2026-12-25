@@ -31,6 +31,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     EXTRA_VALID_MODELS = []            # 定价表之外额外认可的型号（仅用于告警）
     ALLOW_ANY_MODEL = False            # 目录允许自定义模型时不校验模型清单
     SUPPORTS_THINKING_LEVEL = True     # 支持 generate_text/chat_messages 的 thinking_level 参数
+    SUPPORTS_CHAT_TOOLS = True         # chat_messages 支持 OpenAI function calling（tools 参数）
     API_KEY_PREFIX = 'sk-'             # API key 预期前缀，None 表示不检查
     CURRENCY = 'USD'
     CURRENCY_SYMBOL = '$'
@@ -138,8 +139,12 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def chat_messages(self, messages: List[Dict[str, str]],
                       temperature: float = 0.9, max_tokens: int = 2000,
                       thinking_level: str = 'default',
-                      response_format: Optional[Dict] = None) -> Dict[str, any]:
-        """按真实 user/assistant/system 角色序列对话（用于伴侣自然多轮，而非单条 prompt 塞历史）。"""
+                      response_format: Optional[Dict] = None,
+                      tools: Optional[List[Dict]] = None) -> Dict[str, any]:
+        """按真实 user/assistant/system 角色序列对话（用于伴侣自然多轮，而非单条 prompt 塞历史）。
+
+        传入 tools 时走 OpenAI function calling，返回中附带 tool_calls（list[dict]）。
+        """
         if not self.client:
             self._init_client()
 
@@ -156,10 +161,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs['extra_body'] = extra_body
         if response_format:
             kwargs['response_format'] = response_format
+        if tools:
+            kwargs['tools'] = tools
+            kwargs['tool_choice'] = 'auto'
 
         try:
             response = self.client.chat.completions.create(**kwargs)
-            text = (response.choices[0].message.content or '').strip()
+            msg = response.choices[0].message
+            text = (msg.content or '').strip()
             usage = response.usage
             cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens)
             logger.info(f"{self.PROVIDER_NAME} chat_messages ({len(messages)} msgs, "
@@ -174,6 +183,22 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 result['cached_tokens'] = cached_tokens
             if reasoning_tokens is not None:
                 result['reasoning_tokens'] = reasoning_tokens
+            tool_calls = []
+            for tc in (getattr(msg, 'tool_calls', None) or []):
+                fn = getattr(tc, 'function', None)
+                tool_calls.append({
+                    'id': getattr(tc, 'id', '') or '',
+                    'type': 'function',
+                    'function': {
+                        'name': getattr(fn, 'name', '') or '',
+                        'arguments': getattr(fn, 'arguments', '') or '{}',
+                    },
+                })
+            if tool_calls:
+                result['tool_calls'] = tool_calls
+            reasoning_content = getattr(msg, 'reasoning_content', None)
+            if reasoning_content:
+                result['reasoning_content'] = reasoning_content
             return result
         except Exception as e:
             logger.error(f"{self.PROVIDER_NAME} chat_messages error: {str(e)}")

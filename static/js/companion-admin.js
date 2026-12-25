@@ -495,3 +495,224 @@
         }
     });
 })(window);
+
+
+(function (global) {
+    'use strict';
+
+    document.addEventListener('DOMContentLoaded', function () {
+        var section = document.getElementById('agent-memories-section');
+        if (!section || !global.Companion) return;
+        var page = document.getElementById('companion-admin-page');
+        var urls = (page && page.dataset) || {};
+        var listUrl = urls.agentMemoriesUrl || '/api/companion/agent-memories';
+        var h = global.Companion.element;
+        var request = global.Companion.request;
+        var jsonOptions = global.Companion.jsonOptions;
+
+        var listEl = document.getElementById('agent-memory-list');
+        var logsEl = document.getElementById('agent-memory-logs');
+        var countEl = document.getElementById('agent-memory-count');
+        var statusEl = document.getElementById('agent-memory-status');
+        var form = document.getElementById('agent-memory-form');
+        var filterEl = document.getElementById('agent-memory-filter');
+        var searchEl = document.getElementById('agent-memory-search');
+        var state = { memories: [], logs: [] };
+
+        var catLabels = {
+            fact: '关于你', event: '近况与计划', preference: '喜好与雷点',
+            relationship: '共同记忆', style: '相处经验'
+        };
+        var sourceLabels = {
+            chat_auto: '对话自动', agent_tool: '它主动记的', feedback: '反馈学到',
+            manual: '你手动加的', reflection: '后台反思', chat_explicit: '你口头要求'
+        };
+        var actionLabels = {
+            add: '新记住', update: '修改记忆', forget: '忘掉', archive: '归档',
+            inner_note: '内心手记'
+        };
+        var actorLabels = { user: '你', agent: '它自己', reflector: '反思器', feedback: '反馈' };
+
+        function filteredMemories() {
+            var cat = filterEl ? filterEl.value : '';
+            var kw = (searchEl && searchEl.value || '').trim().toLowerCase();
+            return state.memories.filter(function (m) {
+                if (cat && m.category !== cat) return false;
+                if (kw && m.content.toLowerCase().indexOf(kw) === -1) return false;
+                return true;
+            });
+        }
+
+        function renderList() {
+            if (!listEl) return;
+            listEl.textContent = '';
+            var items = filteredMemories();
+            if (countEl) {
+                countEl.textContent = '当前显示 ' + items.length + ' 条（共 ' + state.memories.length + ' 条生效记忆，置顶与近期优先召回）';
+            }
+            if (!items.length) {
+                listEl.appendChild(h('p', 'companion-empty', '还没有这类记忆。聊几轮之后它会自己攒出来，你也可以在上方手动写一条。'));
+                return;
+            }
+            items.forEach(function (m) {
+                var card = h('div', 'agent-mem-card' + (m.pinned ? ' is-pinned' : ''));
+                var metaRow = h('div', 'agent-mem-meta');
+                var badge = h('span', 'agent-mem-badge is-' + m.category, m.category_label || catLabels[m.category] || m.category);
+                metaRow.appendChild(badge);
+                if (m.pinned) metaRow.appendChild(h('span', 'agent-mem-pin-tag', '置顶'));
+                metaRow.appendChild(h('span', 'agent-mem-source', (sourceLabels[m.source] || m.source || '') + ' · 被引用 ' + (m.hit_count || 0) + ' 次 · ' + String(m.updated_at || '').slice(0, 10)));
+
+                var contentP = h('p', 'agent-mem-content', m.content);
+                var editBox = h('div', 'agent-mem-edit-box');
+                editBox.style.display = 'none';
+                var textarea = document.createElement('textarea');
+                textarea.rows = 2;
+                textarea.maxLength = 300;
+                textarea.value = m.content;
+                editBox.appendChild(textarea);
+                var saveEdit = h('button', 'btn btn-sm btn-primary', '保存');
+                saveEdit.type = 'button';
+                saveEdit.type = 'button';
+                var cancelEdit = h('button', 'btn btn-sm', '取消');
+                cancelEdit.type = 'button';
+                cancelEdit.type = 'button';
+                editBox.appendChild(saveEdit);
+                editBox.appendChild(document.createTextNode(' '));
+                editBox.appendChild(cancelEdit);
+
+                var btnRow = h('div', 'agent-mem-actions');
+                var pinBtn = h('button', 'btn btn-sm', m.pinned ? '取消置顶' : '置顶');
+                pinBtn.type = 'button';
+                pinBtn.type = 'button';
+                var editBtn = h('button', 'btn btn-sm', '修改');
+                editBtn.type = 'button';
+                editBtn.type = 'button';
+                var forgetBtn = h('button', 'btn btn-sm agent-mem-forget-btn', '让它忘掉');
+                forgetBtn.type = 'button';
+                forgetBtn.type = 'button';
+
+                pinBtn.addEventListener('click', async function () {
+                    pinBtn.disabled = true;
+                    try {
+                        await request(listUrl + '/' + m.id, jsonOptions('PATCH', { pinned: !m.pinned }));
+                        await loadAll();
+                    } catch (error) {
+                        statusEl.textContent = error.message;
+                    } finally {
+                        pinBtn.disabled = false;
+                    }
+                });
+                editBtn.addEventListener('click', function () {
+                    var opening = editBox.style.display === 'none';
+                    editBox.style.display = opening ? 'block' : 'none';
+                    editBtn.textContent = opening ? '收起编辑' : '修改';
+                    if (opening) textarea.focus();
+                });
+                cancelEdit.addEventListener('click', function () {
+                    editBox.style.display = 'none';
+                    textarea.value = m.content;
+                    editBtn.textContent = '修改';
+                });
+                saveEdit.addEventListener('click', async function () {
+                    saveEdit.disabled = true;
+                    try {
+                        await request(listUrl + '/' + m.id, jsonOptions('PATCH', { content: textarea.value }));
+                        await loadAll();
+                    } catch (error) {
+                        statusEl.textContent = error.message;
+                        saveEdit.disabled = false;
+                    }
+                });
+                forgetBtn.addEventListener('click', async function () {
+                    if (!global.confirm('确定让它忘掉这条吗？忘掉后会记入黑名单，后台反思不会再自动把它记回来。')) return;
+                    forgetBtn.disabled = true;
+                    try {
+                        await request(listUrl + '/' + m.id, jsonOptions('DELETE', {}));
+                        await loadAll();
+                    } catch (error) {
+                        statusEl.textContent = error.message;
+                        forgetBtn.disabled = false;
+                    }
+                });
+
+                btnRow.appendChild(pinBtn);
+                btnRow.appendChild(editBtn);
+                btnRow.appendChild(forgetBtn);
+                card.appendChild(metaRow);
+                card.appendChild(contentP);
+                card.appendChild(editBox);
+                card.appendChild(btnRow);
+                listEl.appendChild(card);
+            });
+        }
+
+        function renderLogs() {
+            if (!logsEl) return;
+            logsEl.textContent = '';
+            if (!state.logs.length) {
+                logsEl.appendChild(h('p', 'companion-empty', '还没有记忆操作日志。'));
+                return;
+            }
+            var list = h('div', 'agent-mem-log-list');
+            state.logs.forEach(function (log) {
+                var isNote = log.action === 'inner_note';
+                var row = h('div', 'agent-mem-log-row' + (isNote ? ' is-inner-note' : ''));
+                var head = h('div', 'agent-mem-log-meta');
+                var label = isNote
+                    ? '💭 内心手记（' + (catLabels[log.category] || '给自己留的话') + '）'
+                    : (actionLabels[log.action] || log.action) + ' · ' + (actorLabels[log.actor] || log.actor);
+                head.appendChild(h('strong', '', label));
+                head.appendChild(h('time', '', ' ' + String(log.created_at || '').slice(0, 19)));
+                row.appendChild(head);
+                row.appendChild(h('p', 'agent-mem-log-content', log.content));
+                if (log.reason && !isNote) {
+                    row.appendChild(h('small', 'agent-mem-log-reason', '原因：' + log.reason));
+                }
+                list.appendChild(row);
+            });
+            logsEl.appendChild(list);
+        }
+
+        async function loadAll() {
+            try {
+                var data = await request(listUrl);
+                state.memories = data.memories || [];
+                state.logs = data.logs || [];
+                renderList();
+                renderLogs();
+            } catch (error) {
+                if (listEl) {
+                    listEl.textContent = '';
+                    listEl.appendChild(h('p', 'companion-empty', '读取失败：' + error.message + '（如果刚部署代码，请先运行 python -m backend.migrations）'));
+                }
+            }
+        }
+
+        if (filterEl) filterEl.addEventListener('change', renderList);
+        if (searchEl) searchEl.addEventListener('input', renderList);
+        if (form) {
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                var btn = form.querySelector('button[type="submit"]');
+                btn.disabled = true;
+                statusEl.textContent = '正在保存…';
+                try {
+                    await request(listUrl, jsonOptions('POST', {
+                        content: form.elements.content.value,
+                        category: form.elements.category.value,
+                        pinned: form.elements.pinned.checked
+                    }));
+                    form.elements.content.value = '';
+                    form.elements.pinned.checked = false;
+                    statusEl.textContent = '已记住，立刻在所有聊天场景生效。';
+                    await loadAll();
+                } catch (error) {
+                    statusEl.textContent = error.message;
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        }
+        loadAll();
+    });
+})(window);
