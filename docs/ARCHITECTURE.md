@@ -1081,7 +1081,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `031_drop_user_ai_providers`（共 32 个）。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段，`023_companion_voice` 增加人设/思考档位/专用模型，`024_companion_agent_memory` 增加 Agentic 记忆与审计表，`025_companion_memory_evolution` 增加效用计数、整理快照回滚与状态表，`026_companion_user_profile` 增加称呼与关于我资料卡，`027_companion_profile_sources` 增加画像材料统计，`028_companion_legacy_cleanup` 清理旧版候选记忆并重建断言表，`029_user_ai_providers` 曾新增用户多供应商密钥表，`030_ai_provider_api_key` 为 `ai_providers` 增加加密 `api_key` 列，`031_drop_user_ai_providers` 移除冗余的 `user_ai_providers` 表使密钥统一挂在供应商上。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `032_remove_custom_provider`（共 33 个）。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段，`023_companion_voice` 增加人设/思考档位/专用模型，`024_companion_agent_memory` 增加 Agentic 记忆与审计表，`025_companion_memory_evolution` 增加效用计数、整理快照回滚与状态表，`026_companion_user_profile` 增加称呼与关于我资料卡，`027_companion_profile_sources` 增加画像材料统计，`028_companion_legacy_cleanup` 清理旧版候选记忆并重建断言表，`029_user_ai_providers` 曾新增用户多供应商密钥表，`030_ai_provider_api_key` 为 `ai_providers` 增加加密 `api_key` 列，`031_drop_user_ai_providers` 移除冗余的 `user_ai_providers` 表使密钥统一挂在供应商上，`032_remove_custom_provider` 移除内置「自定义 (OpenAI 兼容)」供应商种子（内置供应商仅保留阿里百炼与 DeepSeek，其它 OpenAI 兼容服务通过「新增供应商」添加）。
 
 ```bash
 # 应用所有待执行迁移

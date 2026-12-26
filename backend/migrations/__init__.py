@@ -67,6 +67,7 @@ MIGRATIONS = [
     ('029_user_ai_providers', '用户多供应商 AI 配置（每用户可保存多个供应商密钥并切换当前模型）', 'backend.migrations.migrate_user_ai_providers', 'migrate'),
     ('030_ai_provider_api_key', '供应商目录增加加密 API 密钥字段（ai_providers.api_key）', 'backend.migrations.migrate_ai_provider_api_key', 'migrate'),
     ('031_drop_user_ai_providers', '移除冗余的用户多供应商密钥表，密钥统一挂在供应商上', 'backend.migrations.migrate_drop_user_ai_providers', 'migrate'),
+    ('032_remove_custom_provider', '移除内置自定义 (OpenAI 兼容) 供应商种子', 'backend.migrations.migrate_remove_custom_provider', 'migrate'),
 ]
 
 
