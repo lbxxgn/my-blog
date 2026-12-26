@@ -207,7 +207,7 @@ def test_home_studio_admin_and_article_entry_placement(client, test_user):
     assert admin_response.status_code == 200
     admin = admin_response.get_data(as_text=True)
     assert 'companion-settings-form' in admin
-    assert '旧版候选线索' in admin
+    assert '旧版候选线索' not in admin
     assert '你明确告诉它的事实与纠正' in admin
     assert '每月自我理解' in admin
     assert '和一篇记录聊聊' not in admin
@@ -576,3 +576,50 @@ def test_phase3_migration_is_idempotent(tmp_path, monkeypatch):
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         conn.close()
+
+
+def test_profile_synthesis_includes_profile_card_and_agent_memories(test_user):
+    from backend.models.companion_memory import add_agent_memory
+    from backend.services.companion_profile import process_companion_profile
+
+    user_id = test_user['id']
+    _enable(
+        user_id,
+        preferred_name='乐乐',
+        about_user='我在深圳做软件，很在意边界感，不喜欢空洞安慰。',
+    )
+    add_agent_memory(
+        user_id, 'preference', '跟我说话时少用反问句，也别讲大道理。',
+        salience=7, pinned=True, source='manual', actor='user',
+    )
+    provider = Phase3Provider()
+
+    profile = process_companion_profile(user_id, provider=provider)
+
+    assert profile['status'] == 'ready'
+    prompt = provider.calls[-1]['prompt']
+    assert '我在深圳做软件' in prompt
+    assert '乐乐' in prompt
+    assert '跟我说话时少用反问句' in prompt
+    assert '不要按“记忆 1、记忆 2”逐条盘点' in prompt
+
+
+def test_profile_generate_uses_profile_card_without_forcing_backfill(
+        app_with_aliases, client, test_user, monkeypatch):
+    user_id = test_user['id']
+    _enable(user_id, about_user='我在深圳做软件，最近在写 my-blog。')
+    _configure_ai(user_id)
+    provider = Phase3Provider()
+    _use_provider(monkeypatch, provider)
+    _login(client, test_user)
+
+    response = client.post('/api/companion/profile/generate', json={})
+    assert response.status_code == 202
+    payload = response.get_json()
+    assert payload.get('started_backfill') is not True
+
+    run_pending_tasks(app_with_aliases)
+    profile = get_companion_profile(user_id)
+    assert profile['status'] == 'ready'
+    assert profile['content'] == PROFILE_TEXT
+    assert '我在深圳做软件' in provider.calls[-1]['prompt']

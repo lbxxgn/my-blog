@@ -68,7 +68,15 @@ def api_companion_profile_generate():
     counts = get_companion_understanding_counts(user_id, settings)
     processed_any = sum(
         counts['observation_posts'].get(key, 0) for key in ('done', 'noise'))
-    if not processed_any and not counts['assertions']:
+    has_personal_material = bool((settings.get('about_user') or '').strip())
+    if not has_personal_material:
+        from backend.models.companion_memory import list_agent_memories
+        has_personal_material = bool(list_agent_memories(user_id, status='active', limit=1))
+    has_material = (
+        processed_any or counts['assertions'] or any(counts['hypotheses'].values())
+        or has_personal_material
+    )
+    if not has_material:
         try:
             run, _requested = start_backfill_run(user_id, days=90)
         except Exception as exc:

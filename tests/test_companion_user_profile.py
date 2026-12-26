@@ -167,16 +167,31 @@ def test_admin_page_groups_sections_into_tabs_and_exposes_profile_fields(client,
     html = client.get('/admin/companion').get_data(as_text=True)
 
     assert '资料与设置' in html
-    assert '记忆与理解' in html
+    assert '阅读范围' in html
+    assert '画像与记忆' in html
     assert '高级维护' in html
+    assert '我是谁' in html
+    assert '他是谁' in html
     assert 'data-admin-tab="profile"' in html
+    assert 'data-admin-tab="reading"' in html
     assert 'data-admin-tab="memory"' in html
     assert 'data-admin-tab="advanced"' in html
-    assert html.count('data-admin-tab-panel=') == 3
-    assert 'name="preferred_name"' in html
-    assert 'name="about_user"' in html
+    assert html.count('data-admin-tab-panel=') == 4
+    # 阅读范围独立成 tab，不再和“我是谁/他是谁”挤在同一个面板里
+    profile_panel = html.split('data-admin-tab-panel="profile"', 1)[1].split('data-admin-tab-panel="reading"', 1)[0]
+    reading_panel = html.split('data-admin-tab-panel="reading"', 1)[1].split('data-admin-tab-panel="memory"', 1)[0]
+    assert 'name="preferred_name"' in profile_panel
+    assert 'name="about_user"' in profile_panel
+    assert 'name="persona_prompt"' in profile_panel
+    assert 'name="include_private"' not in profile_panel
+    assert 'name="include_private"' in reading_panel
+    assert '不参与长期理解的分类' in reading_panel
+    assert 'name="proactive_enabled"' in reading_panel
+    assert 'name="preferred_name"' not in reading_panel
     assert 'id="agent-memories-section"' in html
     assert 'id="companion-rules-section"' in html
     assert 'id="companion-misreads-section"' in html
     assert '干扰过滤与来源排除' in html
-    assert '旧版候选线索' in html
+    # 完整画像不再逐段展示“这段的依据”；旧版候选线索入口已删除
+    assert '这段的依据' not in html
+    assert '旧版候选线索' not in html

@@ -320,31 +320,6 @@
                 var body = element('div', 'companion-portrait-paragraph-text');
                 body.innerHTML = paragraph.html || '';
                 wrap.appendChild(body);
-                if ((paragraph.sources && paragraph.sources.length)
-                        || (paragraph.counter_sources && paragraph.counter_sources.length)
-                        || (paragraph.notes && paragraph.notes.length)) {
-                    var details = element('details', 'companion-paragraph-evidence');
-                    var summary = '这段的依据';
-                    if (paragraph.sources && paragraph.sources.length) summary += ' · ' + paragraph.sources.length + ' 篇记录';
-                    if (paragraph.counter_sources && paragraph.counter_sources.length) summary += ' · ' + paragraph.counter_sources.length + ' 条反例';
-                    details.appendChild(element('summary', '', summary));
-                    (paragraph.notes || []).forEach(function (note) {
-                        details.appendChild(element('p', 'companion-evidence-note', note));
-                    });
-                    [['sources', '支持依据', false], ['counter_sources', '保留的反例/边界', true]].forEach(function (group) {
-                        var items = paragraph[group[0]] || [];
-                        if (!items.length) return;
-                        var links = element('div', 'companion-evidence-links' + (group[2] ? ' is-counter' : ''));
-                        links.appendChild(element('strong', '', group[1]));
-                        items.forEach(function (source) {
-                            var link = element('a', '', source.title || '未命名记录');
-                            link.href = source.url;
-                            links.appendChild(link);
-                        });
-                        details.appendChild(links);
-                    });
-                    wrap.appendChild(details);
-                }
                 container.appendChild(wrap);
             });
         } else if (profile.content_html) {
@@ -352,7 +327,7 @@
         } else {
             var empty = element('div', 'companion-profile-empty');
             empty.appendChild(element('p', '', '我还在慢慢认识你。'));
-            empty.appendChild(element('p', '', '第一次生成时会先细读近期记录、排除噪声并核验反例。'));
+            empty.appendChild(element('p', '', '点“生成我的完整画像”，我会把“我是谁”、记住的事和近期记录放在一起，写成一篇完整的你。'));
             container.appendChild(empty);
         }
     }
@@ -415,9 +390,9 @@
             }
             if (statusEl) {
                 if (customStatus) statusEl.textContent = customStatus;
-                else if (busy) statusEl.textContent = '正在把你的日常线索、内在拉扯和选择经历放在一起重新理解…';
+                else if (busy) statusEl.textContent = '正在把你的资料、记忆和近期记录放在一起写成完整画像…';
                 else if (profile.status === 'failed') statusEl.textContent = profile.error || '这次归纳没有完成，可以稍后重试。';
-                else if (profile.content && profile.is_stale) statusEl.textContent = '最近有了新的记录或纠正，上面保留的是上一版完整画像。';
+                else if (profile.content && profile.is_stale) statusEl.textContent = '最近有了新的资料、记忆或记录，上面保留的是上一版完整画像，点“更新完整画像”即可并入。';
                 else statusEl.textContent = '';
             }
 

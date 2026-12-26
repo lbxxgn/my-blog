@@ -63,9 +63,15 @@ def generate_monthly_review_content(user_id, period, posts, memories, events, pr
 
 
 def generate_profile_narrative(user_id, memories, decision_history, provider=None,
-                               assertions=None, hypotheses=None, previous_change_summary=None):
+                               assertions=None, hypotheses=None, previous_change_summary=None,
+                               user_profile=None):
     """把零散记忆、纠正状态和决策结果归纳成一篇完整的第二人称画像。"""
     provider = provider or resolve_provider(user_id)
+    if assertions is not None or hypotheses is not None:
+        return _generate_evidence_profile_narrative(
+            user_id, assertions or [], hypotheses or [], decision_history,
+            previous_change_summary=previous_change_summary or [], provider=provider,
+            memories=memories, user_profile=user_profile or {})
     kind_labels = {
         'experience': '重要经历',
         'preference': '偏好与价值',
@@ -97,11 +103,6 @@ def generate_profile_narrative(user_id, memories, decision_history, provider=Non
         else:
             block += '\n  状态：已经做出选择，尚未记录最终结果'
         decisions_text.append(block)
-
-    if assertions is not None or hypotheses is not None:
-        return _generate_evidence_profile_narrative(
-            user_id, assertions or [], hypotheses or [], decision_history,
-            previous_change_summary=previous_change_summary or [], provider=provider)
 
     prompt = f"""请为这个人写一篇完整的自我画像。这不是摘要清单，而是你长期认识一个人之后，对“这个人是怎样活着、怎样感受、怎样选择”的整体叙述。
 
@@ -170,7 +171,8 @@ def generate_profile_narrative(user_id, memories, decision_history, provider=Non
 
 
 def _generate_evidence_profile_narrative(user_id, assertions, hypotheses, decision_history,
-                                         previous_change_summary=None, provider=None):
+                                         previous_change_summary=None, provider=None,
+                                         memories=None, user_profile=None):
     provider = provider or resolve_provider(user_id)
     source_labels = {
         'confirmed_memory': '你曾确认过的伴侣表述',
@@ -230,7 +232,36 @@ def _generate_evidence_profile_narrative(user_id, assertions, hypotheses, decisi
             block += f"｜实际结果：{item['outcome']}｜回看启发：{item.get('outcome_insight') or '未归纳'}"
         decisions_text.append(block)
 
-    prompt = f"""请为这个人写一篇完整的自我画像。现在你的材料不再是碎片标签，而是用户原话/正式纠正、经过反证核验的模式、以及真实选择结果。
+    user_profile = user_profile or {}
+    profile_lines = []
+    if user_profile.get('preferred_name'):
+        profile_lines.append(f"希望被称呼：{user_profile['preferred_name']}")
+    if user_profile.get('about_user'):
+        profile_lines.append(f"关于我：{user_profile['about_user']}")
+    profile_block = '\n'.join(profile_lines) or '（暂无）'
+
+    memory_cat_labels = {
+        'fact': '关于你', 'event': '近况与计划', 'preference': '喜好与雷点',
+        'relationship': '共同记忆与约定', 'style': '相处经验',
+    }
+    memory_lines = []
+    for item in memories or []:
+        label = memory_cat_labels.get(item.get('category'), item.get('category') or '关于你')
+        pin = '｜置顶' if item.get('pinned') else ''
+        memory_lines.append(f"- [{label}{pin}] {item.get('content')}")
+    memory_block = '\n'.join(memory_lines) or '（暂无）'
+
+    prompt = f"""请为这个人写一篇完整的自我画像。你的材料包括：用户亲口写的资料卡、日常记住的零散事实与近况、用户明确说过的话和纠正、经过反证核验的模式、以及真实选择结果。请把它们揉在一起，写成一篇完整的人，而不是逐条介绍每一条记忆或每一项依据。
+
+用户亲口写的资料卡（最高优先级，直接采信）：
+<user_profile>
+{profile_block}
+</user_profile>
+
+TA 平时记住的零散事实、近况、偏好与共同记忆（补充细节用，不要逐条罗列）：
+<remembered_memories>
+{memory_block}
+</remembered_memories>
 
 优先级最高的用户直接表达与正式纠正（evidence ref 形如 a:数字）：
 <user_assertions>
@@ -258,8 +289,9 @@ def _generate_evidence_profile_narrative(user_id, assertions, hypotheses, decisi
 5. 优先写真正有辨识度的细节：价值取舍落在什么具体事情上、什么条件会改变你的反应、决策里哪些担心后来证明偏高或偏低、你最近的变化与过去具体哪里不同。材料不足就只写有依据的几段，不要凑齐维度。
 6. 优先级：用户正式纠正与直接原话 > 具体原文事实 > supported/confirmed 假设 > 其他材料。contested 假设必须用“在某些情况下……但在另一些情况下……”的措辞，并自然带上反例。
 7. 不做心理/医学诊断，不贴固定人格标签，不把别人或引文的话当成你，不为了好听而夸大一次经历。通常 450～850 字，材料少时可更短。
-8. 每段必须给 evidence_refs，只能使用上面提供的 ref（如 "a:3"、"h:7"）；如果某段只是连接语而没有事实，合并进相邻段。change_summary 用 1～4 条短句说明这一版重点或依据，不要写进画像正文。
-9. 只返回 JSON：
+8. 把资料卡、零散记忆、用户原话、验证模式与选择结果综合起来写；不要按“记忆 1、记忆 2”逐条盘点，也不要在正文里写“依据是……”“根据某条记录”或出现来源编号。资料少就写短一点，不要为了完整硬凑。
+9. 每段 evidence_refs 只用于内部追溯，不写进正文；能对应上面的 a:/h: 就填，不能对应就留空。change_summary 用 1～4 条短句说明这一版重点或依据，也不要写进画像正文。
+10. 只返回 JSON：
 {{"paragraphs":[{{"text":"自然段正文","evidence_refs":["a:1","h:2"]}}],"change_summary":["本版依据或变化说明"]}}
 """
     results = []

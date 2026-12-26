@@ -265,7 +265,7 @@ def test_monthly_review_persistent_queue_route_and_safe_rendering(
     assert status.get_json()['review']['status'] == 'done'
     page = client.get('/admin/companion').get_data(as_text=True)
     assert '<h2>本月反复出现的主题</h2>' in page
-    assert '旧版候选线索' in page
+    assert '旧版候选线索' not in page
     assert '你明确告诉它的事实与纠正' in page
     assert '理解变化记录' in page
     assert '<script>alert("xss")</script>' not in page
