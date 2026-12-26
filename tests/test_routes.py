@@ -76,7 +76,7 @@ class TestAuthRoutes:
         html = response.get_data(as_text=True)
         assert '阿里百炼' in html
         assert 'DeepSeek' in html
-        assert '自定义 (OpenAI 兼容)' in html
+        assert '自定义 (OpenAI 兼容)' not in html
 
     def test_passkey_register_begin_requires_login(self, client):
         response = client.post('/passkeys/register/begin', json={})

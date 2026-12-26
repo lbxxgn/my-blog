@@ -58,7 +58,8 @@ class TestCatalogStorage:
         catalog = get_catalog()
         slugs = {provider['slug'] for provider in catalog}
 
-        assert {'dashscope', 'deepseek', 'custom'} <= slugs
+        assert {'dashscope', 'deepseek'} <= slugs
+        assert 'custom' not in slugs
         dashscope = next(p for p in catalog if p['slug'] == 'dashscope')
         assert dashscope['is_builtin'] is True
         assert dashscope['default_model']

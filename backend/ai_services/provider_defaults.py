@@ -8,7 +8,6 @@ Provider 类为唯一来源，避免多处维护。
 
 from typing import Any, Dict, List
 
-from .custom_provider import CustomOpenAIProvider
 from .dashscope_provider import DashscopeProvider
 from .deepseek_provider import DeepSeekProvider
 
@@ -88,20 +87,6 @@ def build_default_catalog() -> List[Dict[str, Any]]:
             'is_builtin': True,
             'sort_order': 20,
             'models': _build_models(DeepSeekProvider),
-        },
-        {
-            'slug': 'custom',
-            'name': '自定义 (OpenAI 兼容)',
-            'description': '任意 OpenAI 兼容接口，需填写 Base URL 与模型 ID',
-            'driver': 'openai_compatible',
-            'base_url': None,
-            'currency': CustomOpenAIProvider.CURRENCY,
-            'allow_custom_model': True,
-            'requires_base_url': True,
-            'enabled': True,
-            'is_builtin': True,
-            'sort_order': 30,
-            'models': [],
         },
     ]
 

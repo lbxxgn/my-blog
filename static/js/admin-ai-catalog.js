@@ -31,7 +31,7 @@
         if (!tbody) return;
 
         if (!catalog.length) {
-            tbody.innerHTML = '<tr><td colspan="8" class="empty-row">暂无供应商，请先新增</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="empty-row">暂无供应商，请先新增</td></tr>';
             return;
         }
 
@@ -49,7 +49,6 @@
                     '<td>' + esc(provider.driver) + '</td>' +
                     '<td><span class="model-id">' + esc(provider.base_url || '—') + '</span></td>' +
                     '<td>' + (provider.has_api_key ? '<span class="badge badge-on">已配置</span>' : '<span class="badge badge-off">未配置</span>') + '</td>' +
-                    '<td>' + esc(provider.currency) + '</td>' +
                     '<td>' + modelCount + '</td>' +
                     '<td>' +
                         '<div class="badge-stack">' +
