@@ -1,7 +1,5 @@
 /**
- * AI 设置页：多供应商配置（保存/编辑/删除/切换当前模型）+ 功能开关 + Embedding 设置。
- *
- * 供应商目录、当前配置与已保存配置通过 <script type="application/json" id="ai-settings-data"> 传入。
+ * AI 设置页：供应商密钥按供应商保存（一份密钥 + Base URL），模型单独选择。
  */
 (function () {
     'use strict';
@@ -10,7 +8,7 @@
     var currentConfig = {};
     var savedConfigs = [];
     var editingId = null;
-    var DEFAULT_KEY_HINT = '密钥加密存储且不在页面回显；编辑已有配置时留空表示保持现有密钥不变。';
+    var DEFAULT_KEY_HINT = '密钥按供应商保存并加密，不在页面回显；编辑已有供应商时留空表示保持现有密钥不变。';
 
     function readData() {
         var el = document.getElementById('ai-settings-data');
@@ -41,94 +39,45 @@
         return savedConfigs.find(function (item) { return Number(item.id) === numericId; });
     }
 
-    function selectedModel() {
-        var custom = document.getElementById('aiModelCustom');
-        if (custom && custom.value.trim()) return custom.value.trim();
-        var select = document.getElementById('aiModel');
-        return select ? select.value : '';
-    }
-
-    function preferredModelForProvider(providerSlug) {
-        if (editingId) {
-            var editing = findSavedConfig(editingId);
-            if (editing && editing.provider === providerSlug) return editing.model || '';
-        }
-        if (currentConfig && currentConfig.ai_provider === providerSlug && currentConfig.ai_model) {
-            return currentConfig.ai_model;
-        }
-        var saved = savedConfigs.find(function (item) { return item.provider === providerSlug; });
-        return saved ? (saved.model || '') : '';
-    }
-
-    function updateModelOptions(preferredModel) {
-        var providerSelect = document.getElementById('aiProvider');
-        var modelSelect = document.getElementById('aiModel');
-        var customModelInput = document.getElementById('aiModelCustom');
-        var baseUrlItem = document.getElementById('baseUrlItem');
-        if (!providerSelect || !modelSelect || !customModelInput || !baseUrlItem) return;
-
-        var provider = providerSelect.value;
-        var providerInfo = findProvider(provider);
-        modelSelect.innerHTML = '';
-        if (!providerInfo) {
-            customModelInput.style.display = 'none';
-            baseUrlItem.style.display = 'none';
+    function populateProviderSelect(selectedSlug) {
+        var select = document.getElementById('aiProvider');
+        if (!select) return;
+        var configured = {};
+        savedConfigs.forEach(function (item) { configured[item.provider] = true; });
+        select.innerHTML = '';
+        var candidates = providerModels.filter(function (provider) {
+            if (editingId) return true;
+            return !configured[provider.id];
+        });
+        if (!candidates.length) {
+            var empty = document.createElement('option');
+            empty.value = '';
+            empty.textContent = '所有供应商都已添加密钥';
+            select.appendChild(empty);
             return;
         }
-
-        var wanted = preferredModel === undefined
-            ? preferredModelForProvider(provider)
-            : preferredModel;
-
-        var details = providerInfo.model_details || [];
-        var visibleModels = details.filter(function (model) {
-            return model.enabled || (wanted && model.model_id === wanted);
-        });
-
-        var selected = wanted;
-        if (!visibleModels.some(function (m) { return m.model_id === selected; })) {
-            selected = providerInfo.default_model || '';
-        }
-        if (!selected || !visibleModels.some(function (m) { return m.model_id === selected; })) {
-            var firstEnabled = visibleModels.find(function (m) { return m.enabled; });
-            selected = firstEnabled ? firstEnabled.model_id : '';
-        }
-
-        visibleModels.forEach(function (model) {
+        candidates.forEach(function (provider) {
             var option = document.createElement('option');
-            option.value = model.model_id;
-            var label = model.display_name && model.display_name !== model.model_id
-                ? model.display_name + ' (' + model.model_id + ')'
-                : model.model_id;
-            option.textContent = label + (model.enabled ? '' : '（已停用）');
-            option.disabled = !model.enabled && model.model_id !== wanted;
-            if (model.model_id === selected) option.selected = true;
-            modelSelect.appendChild(option);
+            option.value = provider.id;
+            option.textContent = provider.name + ' - ' + (provider.description || '')
+                + (provider.enabled ? '' : '（已停用）');
+            if (provider.id === selectedSlug) option.selected = true;
+            select.appendChild(option);
         });
-
-        var wantedIsEnabled = Boolean(wanted) && visibleModels.some(function (m) {
-            return m.enabled && m.model_id === wanted;
-        });
-        var needsCustom = visibleModels.length === 0
-            || Boolean(providerInfo.allow_custom_model)
-            || (Boolean(wanted) && !wantedIsEnabled);
-
-        if (needsCustom) {
-            customModelInput.style.display = 'block';
-            customModelInput.value = (wanted && !wantedIsEnabled) ? wanted : '';
-            customModelInput.placeholder = visibleModels.length === 0
-                ? '必填：填写模型 ID，例如 gpt-4o-mini'
-                : '可选：填写控制台中的实际模型 ID，优先级高于下拉框';
-        } else {
-            customModelInput.style.display = 'none';
-            customModelInput.value = '';
+        if (selectedSlug && candidates.some(function (item) { return item.id === selectedSlug; })) {
+            select.value = selectedSlug;
         }
-        modelSelect.style.display = visibleModels.length === 0 ? 'none' : 'block';
-
-        baseUrlItem.style.display = providerInfo.requires_base_url ? 'block' : 'none';
     }
 
-    function resetForm() {
+    function updateBaseUrlVisibility() {
+        var select = document.getElementById('aiProvider');
+        var item = document.getElementById('baseUrlItem');
+        if (!select || !item) return;
+        var provider = findProvider(select.value);
+        item.classList.toggle('u-hidden', !(provider && provider.requires_base_url));
+    }
+
+    function resetProviderForm() {
         editingId = null;
         var hiddenId = document.getElementById('aiConfigId');
         var providerSelect = document.getElementById('aiProvider');
@@ -144,22 +93,18 @@
 
         if (hiddenId) hiddenId.value = '';
         providerSelect.disabled = false;
-        if (currentConfig && currentConfig.ai_provider && findProvider(currentConfig.ai_provider)) {
-            providerSelect.value = currentConfig.ai_provider;
-        } else if (providerModels.length && !findProvider(providerSelect.value)) {
-            providerSelect.value = providerModels[0].id;
-        }
+        populateProviderSelect(currentConfig && currentConfig.ai_provider);
+        updateBaseUrlVisibility();
 
         baseUrlInput.value = '';
         apiKeyInput.value = '';
         apiKeyInput.placeholder = 'sk-...';
         if (apiKeyHint) apiKeyHint.textContent = DEFAULT_KEY_HINT;
-        if (title) title.textContent = '添加供应商配置';
-        if (saveBtn) saveBtn.textContent = '保存供应商配置';
+        if (title) title.textContent = '添加供应商密钥';
+        if (saveBtn) saveBtn.textContent = '保存供应商密钥';
         if (cancelBtn) cancelBtn.classList.add('u-hidden');
         if (testResult) testResult.style.display = 'none';
         setActivateState(savedConfigs.length === 0, savedConfigs.length === 0);
-        updateModelOptions();
     }
 
     function setActivateState(checked, disabled) {
@@ -186,10 +131,11 @@
 
         if (hiddenId) hiddenId.value = String(config.id);
         if (providerSelect) {
+            populateProviderSelect(config.provider);
             providerSelect.value = config.provider;
             providerSelect.disabled = true;
         }
-        updateModelOptions(config.model || '');
+        updateBaseUrlVisibility();
         if (baseUrlInput) baseUrlInput.value = config.base_url || '';
         if (apiKeyInput) {
             apiKeyInput.value = '';
@@ -200,15 +146,122 @@
         if (apiKeyHint) {
             apiKeyHint.textContent = config.api_key_masked
                 ? '已保存 ' + config.api_key_masked + '；留空保持现有密钥不变，填写则替换为新密钥。'
-                : '该配置还没有保存密钥，请填写 API 密钥。';
+                : '该供应商还没有保存密钥，请填写 API 密钥。';
         }
-        if (title) title.textContent = '编辑供应商配置';
-        if (saveBtn) saveBtn.textContent = '保存修改';
+        if (title) title.textContent = '编辑供应商密钥（' + config.provider_name + '）';
+        if (saveBtn) saveBtn.textContent = '保存密钥修改';
         if (cancelBtn) cancelBtn.classList.remove('u-hidden');
         if (testResult) testResult.style.display = 'none';
         setActivateState(config.is_active, config.is_active);
         if (title && title.scrollIntoView) {
             title.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }
+
+    function populateModelConfigSelect(preferredId) {
+        var select = document.getElementById('modelConfigSelect');
+        var empty = document.getElementById('modelConfigEmpty');
+        var form = document.getElementById('modelConfigForm');
+        if (!select || !empty || !form) return;
+        if (!savedConfigs.length) {
+            select.innerHTML = '';
+            form.classList.add('u-hidden');
+            empty.classList.remove('u-hidden');
+            return;
+        }
+        empty.classList.add('u-hidden');
+        form.classList.remove('u-hidden');
+        select.innerHTML = '';
+        savedConfigs.forEach(function (config) {
+            var option = document.createElement('option');
+            option.value = String(config.id);
+            option.textContent = config.provider_name + (config.is_active ? '（当前使用）' : '');
+            select.appendChild(option);
+        });
+        var target = preferredId;
+        if (target && !findSavedConfig(target)) target = null;
+        if (!target) {
+            var active = savedConfigs.find(function (item) { return item.is_active; });
+            target = active ? active.id : savedConfigs[0].id;
+        }
+        select.value = String(target);
+        updateModelFieldsForSelectedConfig();
+    }
+
+    function selectedModelValue() {
+        var custom = document.getElementById('aiModelCustom');
+        var select = document.getElementById('aiModel');
+        if (custom && custom.style.display !== 'none' && custom.value.trim()) {
+            return custom.value.trim();
+        }
+        return select ? select.value : '';
+    }
+
+    function updateModelFieldsForSelectedConfig() {
+        var configSelect = document.getElementById('modelConfigSelect');
+        var modelSelect = document.getElementById('aiModel');
+        var customModelInput = document.getElementById('aiModelCustom');
+        var hint = document.getElementById('modelHint');
+        var activate = document.getElementById('modelActivate');
+        if (!configSelect || !modelSelect || !customModelInput) return;
+
+        var config = findSavedConfig(configSelect.value);
+        var provider = config ? findProvider(config.provider) : null;
+        modelSelect.innerHTML = '';
+        if (!config || !provider) {
+            modelSelect.style.display = 'none';
+            customModelInput.style.display = 'none';
+            return;
+        }
+
+        var currentModel = config.model || '';
+        var details = provider.model_details || [];
+        var visibleModels = details.filter(function (model) {
+            return model.enabled || (currentModel && model.model_id === currentModel);
+        });
+        var selected = currentModel;
+        if (!visibleModels.some(function (model) { return model.model_id === selected; })) {
+            selected = provider.default_model || '';
+        }
+        if (!selected || !visibleModels.some(function (model) { return model.model_id === selected; })) {
+            var firstEnabled = visibleModels.find(function (model) { return model.enabled; });
+            selected = firstEnabled ? firstEnabled.model_id : '';
+        }
+        visibleModels.forEach(function (model) {
+            var option = document.createElement('option');
+            option.value = model.model_id;
+            var label = model.display_name && model.display_name !== model.model_id
+                ? model.display_name + ' (' + model.model_id + ')'
+                : model.model_id;
+            option.textContent = label + (model.enabled ? '' : '（已停用）');
+            option.disabled = !model.enabled && model.model_id !== currentModel;
+            if (model.model_id === selected) option.selected = true;
+            modelSelect.appendChild(option);
+        });
+
+        var needsCustom = Boolean(provider.allow_custom_model) || visibleModels.length === 0;
+        if (needsCustom) {
+            customModelInput.style.display = 'block';
+            var currentInList = visibleModels.some(function (model) {
+                return model.model_id === currentModel;
+            });
+            customModelInput.value = currentModel && !currentInList ? currentModel : '';
+            customModelInput.placeholder = visibleModels.length === 0
+                ? '必填：填写模型 ID，例如 gpt-4o-mini'
+                : '可选：填写控制台中的实际模型 ID，优先级高于下拉框';
+        } else {
+            customModelInput.style.display = 'none';
+            customModelInput.value = '';
+        }
+        modelSelect.style.display = visibleModels.length === 0 ? 'none' : 'block';
+        if (hint) {
+            hint.textContent = provider.allow_custom_model
+                ? '该供应商允许自定义模型：可直接填写模型 ID；同一供应商下换模型不会改动已保存密钥。'
+                : '从该供应商已启用的模型中选择；切换模型不会改动已保存密钥。';
+        }
+        if (activate) {
+            activate.disabled = Boolean(config.is_active);
+            activate.checked = true;
         }
     }
 
@@ -240,7 +293,6 @@
         setResult(resultDiv, '正在测试连接...', '');
         var payload = {
             ai_provider: document.getElementById('aiProvider').value,
-            ai_model: selectedModel(),
             ai_api_key: document.getElementById('apiKey').value,
             ai_base_url: document.getElementById('aiBaseUrl').value.trim()
         };
@@ -260,10 +312,14 @@
 
     async function saveProviderConfig() {
         var resultDiv = document.getElementById('testResult');
-        setResult(resultDiv, '正在保存配置...', '');
+        var providerValue = document.getElementById('aiProvider').value;
+        if (!providerValue) {
+            showError(resultDiv, null, '请选择要添加的供应商');
+            return;
+        }
+        setResult(resultDiv, '正在保存供应商密钥...', '');
         var payload = {
-            provider: document.getElementById('aiProvider').value,
-            model: selectedModel(),
+            provider: providerValue,
             api_key: document.getElementById('apiKey').value.trim(),
             base_url: document.getElementById('aiBaseUrl').value.trim(),
             activate: document.getElementById('aiConfigActivate').checked
@@ -276,13 +332,42 @@
                 silent: true
             });
             if (data && data.success) {
-                setResult(resultDiv, '✅ ' + (data.message || '配置已保存') + '，正在刷新...', 'success');
+                setResult(resultDiv, '✅ ' + (data.message || '供应商密钥已保存') + '，正在刷新...', 'success');
                 setTimeout(function () { window.location.reload(); }, 500);
             } else {
                 showError(resultDiv, data, '保存失败');
             }
         } catch (error) {
             setResult(resultDiv, '❌ 保存失败: ' + AppHttp.describe(error), 'error');
+        }
+    }
+
+    async function saveProviderModel() {
+        var resultDiv = document.getElementById('modelResult');
+        var configId = document.getElementById('modelConfigSelect').value;
+        if (!configId) {
+            showError(resultDiv, null, '请先选择已配置的供应商');
+            return;
+        }
+        var model = selectedModelValue();
+        if (!model) {
+            showError(resultDiv, null, '请选择或填写模型');
+            return;
+        }
+        setResult(resultDiv, '正在保存模型选择...', '');
+        try {
+            var data = await AppHttp.postJSON('/admin/ai/providers/' + configId + '/model', {
+                model: model,
+                activate: document.getElementById('modelActivate').checked
+            }, { acceptErrors: true, silent: true });
+            if (data && data.success) {
+                setResult(resultDiv, '✅ ' + (data.message || '模型选择已保存') + '，正在刷新...', 'success');
+                setTimeout(function () { window.location.reload(); }, 500);
+            } else {
+                showError(resultDiv, data, '保存模型失败');
+            }
+        } catch (error) {
+            setResult(resultDiv, '❌ 保存模型失败: ' + AppHttp.describe(error), 'error');
         }
     }
 
@@ -307,11 +392,11 @@
 
     async function deleteConfig(id) {
         var config = findSavedConfig(id);
-        var message = '确定删除这条供应商配置吗？';
+        var message = '确定删除这个供应商密钥配置吗？';
         if (config && config.is_active) {
             message = savedConfigs.length > 1
-                ? '这是当前使用的配置，删除后会自动切换到其他已保存配置，确定删除吗？'
-                : '这是最后一条配置，删除后将清空当前 AI 配置，确定删除吗？';
+                ? '这是当前使用的供应商，删除后会自动切换到其他已保存配置，确定删除吗？'
+                : '这是最后一条供应商配置，删除后将清空当前 AI 配置，确定删除吗？';
         }
         if (!window.confirm(message)) return;
         var resultDiv = document.getElementById('savedConfigResult');
@@ -341,7 +426,7 @@
                 silent: true
             });
             if (data && data.success) {
-                setResult(resultDiv, '✅ ' + data.message, 'success');
+                setResult(resultDiv, '✅ ' + (data.message || '连接成功'), 'success');
             } else {
                 showError(resultDiv, data, '测试失败');
             }
@@ -411,13 +496,24 @@
 
     function init() {
         readData();
-        updateModelOptions();
-        resetForm();
+        resetProviderForm();
+        populateModelConfigSelect();
 
         var providerSelect = document.getElementById('aiProvider');
         if (providerSelect) {
             providerSelect.addEventListener('change', function () {
-                if (!editingId) updateModelOptions();
+                if (editingId) return;
+                var baseUrlInput = document.getElementById('aiBaseUrl');
+                if (baseUrlInput) baseUrlInput.value = '';
+                updateBaseUrlVisibility();
+            });
+        }
+        var modelConfigSelect = document.getElementById('modelConfigSelect');
+        if (modelConfigSelect) {
+            modelConfigSelect.addEventListener('change', function () {
+                updateModelFieldsForSelectedConfig();
+                var result = document.getElementById('modelResult');
+                if (result) result.style.display = 'none';
             });
         }
 
@@ -429,7 +525,8 @@
             else if (action === 'save-embedding') saveEmbedding();
             else if (action === 'test-config') testConfig();
             else if (action === 'save-provider-config') saveProviderConfig();
-            else if (action === 'cancel-edit') resetForm();
+            else if (action === 'save-provider-model') saveProviderModel();
+            else if (action === 'cancel-edit') resetProviderForm();
             else if (action === 'activate-config') activateConfig(btn.dataset.id);
             else if (action === 'test-saved-config') testSavedConfig(btn.dataset.id);
             else if (action === 'edit-config') openEditConfig(btn.dataset.id);

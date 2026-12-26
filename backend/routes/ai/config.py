@@ -38,8 +38,8 @@ def _saved_ai_config_views(user_id, supported_providers):
         provider = providers_by_slug.get(item['provider'])
         provider_name = provider['name'] if provider else f"{item['provider']}（已删除）"
         provider_enabled = bool(provider and provider['enabled'])
-        model_display = item['model']
-        if provider:
+        model_display = item['model'] or '未选择模型'
+        if provider and item['model']:
             for model in provider.get('model_details') or []:
                 if model.get('model_id') == item['model']:
                     display = model.get('display_name')
@@ -52,6 +52,7 @@ def _saved_ai_config_views(user_id, supported_providers):
             'provider_name': provider_name,
             'provider_enabled': provider_enabled,
             'model': item['model'],
+            'has_model': bool(item['model']),
             'model_display': model_display,
             'base_url': item['base_url'] or '',
             'api_key_masked': item['api_key_masked'],
@@ -267,6 +268,8 @@ def test_ai_config():
                 'ai_model': form_config.get('ai_model') or saved.get('model'),
                 'ai_base_url': form_base_url or None,
             }
+            if not ai_config['ai_model']:
+                return jsonify({'success': False, 'message': '请先为该供应商选择模型'}), 400
         elif form_config.get('ai_api_key'):
             # SSRF 防护：测试接口允许携带任意 base_url，必须先校验
             form_base_url = (form_config.get('ai_base_url') or '').strip()

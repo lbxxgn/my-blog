@@ -571,7 +571,7 @@ CREATE TABLE user_ai_providers (
 CREATE INDEX idx_user_ai_providers_user ON user_ai_providers(user_id, updated_at DESC);
 CREATE UNIQUE INDEX idx_user_ai_providers_active ON user_ai_providers(user_id) WHERE is_active = 1;
 ```
-> 每用户每个供应商保留一条配置，可保存多个供应商的 Key/Base URL/模型并切换当前使用；`get_user_ai_config` 优先读取当前生效配置，无配置行时回退到 `users` 旧列。目录删除保护会同时统计 `users` 快照与 `user_ai_providers` 中仍被引用的供应商和模型。
+> 每用户每个供应商保留一条密钥配置（一份 Key + Base URL），`model` 记录该供应商当前选用的模型，可先保存密钥再单独选择模型；`get_user_ai_config` 优先读取当前生效配置，无配置行时回退到 `users` 旧列。目录删除保护会同时统计 `users` 快照与 `user_ai_providers` 中仍被引用的供应商和模型。
 
 #### AI 使用记录表 (ai_tag_history)
 ```sql
@@ -667,7 +667,7 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `blog_bp` | 无 | 公开内容 | `/`, `/post/<id>`, `/search`, `/archive`, `/category/<id>`, `/author/<id>` |
 | `admin_bp` | `/admin` | 管理后台 | `/admin`, `/admin/new`, `/admin/edit/<id>`, `/admin/users/*`, `/admin/import/*`, `/admin/export/*` |
 | `api_bp` | `/api` | REST API | `/api/posts`, `/api/share/qrcode`, `/api/image/original-url` |
-| `ai_bp` | `/admin/ai` | AI 功能 | `/admin/ai/generate-tags`, `/admin/ai/generate-summary`, `/admin/ai/recommend-posts`, `/admin/ai/continue-writing`, `/admin/ai/organize-content`, `/admin/ai/configure`, `/admin/ai/providers`, `/admin/ai/providers/<id>/activate|delete|test`, `/admin/ai/test`, `/admin/ai/history` |
+| `ai_bp` | `/admin/ai` | AI 功能 | `/admin/ai/generate-tags`, `/admin/ai/generate-summary`, `/admin/ai/recommend-posts`, `/admin/ai/continue-writing`, `/admin/ai/organize-content`, `/admin/ai/configure`, `/admin/ai/providers`, `/admin/ai/providers/<id>/model|activate|delete|test`, `/admin/ai/test`, `/admin/ai/history` |
 | `knowledge_base_bp` | `/knowledge_base` | 插件 API（旧） | `/knowledge_base/api/plugin/submit`, `/knowledge_base/api/plugin/sync-annotations`, `/knowledge_base/api/plugin/annotations`, `/knowledge_base/api/cards/*` |
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
@@ -873,6 +873,7 @@ class AIProvider(ABC):
 | 内容整理 | `/admin/ai/organize-content` | 智能整理建议 |
 | AI 配置 | `/admin/ai/configure` | AI 设置页：已保存配置列表、保存/编辑配置、启用与 Embedding；兼容旧配置保存 |
 | 供应商配置 | `/admin/ai/providers` | 新增/编辑当前用户的一条供应商配置 |
+| 选择供应商模型 | `/admin/ai/providers/<id>/model` | 只更新某供应商选用的模型并保留密钥 |
 | 切换当前模型 | `/admin/ai/providers/<id>/activate` | 把已保存配置设为当前使用 |
 | 删除供应商配置 | `/admin/ai/providers/<id>/delete` | 删除配置，删除当前配置自动切换剩余项 |
 | 测试已保存配置 | `/admin/ai/providers/<id>/test` | 使用已保存密钥测试连通性 |

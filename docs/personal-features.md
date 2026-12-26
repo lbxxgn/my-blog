@@ -107,7 +107,7 @@
 - **后台任务**：使用 `background_tasks`，任务类型为 `companion_observe`（单篇证据观察）、`companion_consolidate`（提案、反证、规则定级并触发画像）、`companion_backfill_batch`（5 篇一批游标推进）、`companion_profile`（完整画像）、`companion_monthly`（月度回顾）、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`。测试可调用 `run_pending_tasks(app)` 执行当前到期任务。
 - **存储与清理**：月度回顾综合资料卡与当前长期记忆生成并存 `companion_reviews`，决策卡存 `companion_decisions`，均不写入知识库。AI Markdown 在服务端经安全渲染器清理；对话和用户输入在前端以 `textContent` 渲染。
 
-使用前需在 `/admin/ai/configure` 保存模型配置并设为当前使用（可保存多个供应商配置后随时切换）；Embedding 是可选增强。
+使用前需在 `/admin/ai/configure` 为供应商保存密钥并选择要用的模型（可保存多个供应商后随时切换）；Embedding 是可选增强。
 
 ---
 

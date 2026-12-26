@@ -75,6 +75,7 @@ def _row_to_config(row, include_secret=False):
         'provider': row['provider'],
         'base_url': row['base_url'],
         'model': row['model'] or '',
+        'has_model': bool((row['model'] or '').strip()),
         'is_active': bool(row['is_active']),
         'has_api_key': bool(raw_key),
         'api_key_masked': mask_secret(raw_key) if raw_key else '',
@@ -183,7 +184,7 @@ def save_user_ai_provider(user_id, provider, model, api_key=None, base_url=None,
                 (raw_key, base_url, model, existing['id'], user_id),
             )
             saved_id = existing['id']
-            should_activate = bool(existing['is_active'] or activate)
+            should_activate = bool(existing['is_active'] or (activate and model))
         else:
             if not api_key:
                 raise ValueError('请填写 API 密钥')
@@ -206,7 +207,7 @@ def save_user_ai_provider(user_id, provider, model, api_key=None, base_url=None,
                 (user_id, provider, encrypt_secret(api_key), base_url, model),
             )
             saved_id = cursor.lastrowid
-            should_activate = bool(activate or count == 0)
+            should_activate = bool((activate or count == 0) and model)
 
         if should_activate:
             _activate_row(conn, user_id, saved_id)
@@ -229,6 +230,8 @@ def set_active_user_ai_provider(user_id, config_id):
             return None
         if not row['api_key']:
             raise ValueError('该配置还没有 API 密钥')
+        if not (row['model'] or '').strip():
+            raise ValueError('请先为该供应商选择模型')
         _activate_row(conn, user_id, row['id'])
         row = _select_row(conn, user_id, row['id'])
         _sync_user_ai_columns(

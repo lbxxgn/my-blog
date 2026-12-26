@@ -1444,21 +1444,18 @@ POST /admin/ai/providers
 
 **需要认证**: 是
 
-同一用户同一供应商只保留一条配置；新增时需提供 API 密钥，编辑时密钥留空表示保留原密钥。供应商不可修改，需要更换时请删除后重新添加。`base_url` 会经过 SSRF 校验，`model` 需在站点目录中启用（允许自定义模型的供应商可填任意模型 ID）。
+同一用户同一供应商只保留一条密钥配置；新增时需提供 API 密钥，编辑时密钥留空表示保留原密钥。供应商不可修改，需要更换时请删除后重新添加。`base_url` 会经过 SSRF 校验。这个接口负责保存**供应商密钥**，`model` 为可选字段：新增时不传会自动采用供应商默认模型（自定义供应商可先留空，再通过下方“为供应商选择模型”接口指定）；传了 `model` 时按站点目录校验（允许自定义模型的供应商可填任意模型 ID）。
 
 **请求参数：**
 ```json
 {
-  "id": 12,
   "provider": "deepseek",
-  "model": "deepseek-flash",
   "api_key": "sk-...",
   "base_url": "",
-  "activate": false
+  "activate": true
 }
 ```
-
-`id` 仅在编辑时传；新增时若未指定 `activate`，第一条配置自动成为当前使用。重复供应商返回 `409`。
+编辑时额外传 `id`；`model` 仍可由旧调用传入，但后台页面已拆到独立模型选择接口。重复供应商返回 `409`。
 
 **响应示例：**
 ```json
@@ -1467,6 +1464,37 @@ POST /admin/ai/providers
   "id": 12,
   "active": true,
   "message": "AI 供应商配置已保存"
+}
+```
+
+> 新增配置未确定模型（例如自定义供应商首次只保存密钥）时 `active` 为 `false`，待选择模型后再设为当前使用。
+
+### 为供应商选择模型
+
+```http
+POST /admin/ai/providers/<id>/model
+```
+
+**需要认证**: 是
+
+只更新该供应商配置选用的模型，不会改动已保存的 API 密钥与 Base URL。若该用户当前没有任何生效配置，选择模型后会自动设为当前使用；供应商已停用或模型无效返回 `400`，配置不存在或不属于当前用户返回 `404`。
+
+**请求参数：**
+```json
+{
+  "model": "deepseek-flash",
+  "activate": true
+}
+```
+
+**响应示例：**
+```json
+{
+  "success": true,
+  "id": 12,
+  "model": "deepseek-flash",
+  "active": true,
+  "message": "模型选择已保存"
 }
 ```
 
@@ -1909,7 +1937,7 @@ GET /api/image/original-url?hash={abc123}
 
 **更新日志：**
 - v2.5 (2026-12-25): 新增个人伴侣 API 分组，补齐 018～025 迁移引入的对话、Agentic 记忆、画像、深度理解、决策卡与月度回顾端点
-- v2.6 (2026-12-26): AI 配置升级为多供应商保存与切换，新增 `/admin/ai/providers` 系列端点，`/admin/ai/test` 支持 `ai_config_id`
+- v2.6 (2026-12-26): AI 配置升级为多供应商保存与切换，新增 `/admin/ai/providers` 系列端点与模型选择接口 `/admin/ai/providers/<id>/model`，`/admin/ai/test` 支持 `ai_config_id`
 - v2.4 (2026-09-25): 新增统一搜索/语义搜索/相关推荐端点，新增回顾API（那年今日/热力图/每周回顾）；配套功能见 [个人效率功能说明](personal-features.md)
 - v2.2 (2026-03-19): 更新所有 API 端点，补充 Passkey、知识库、AI 功能、移动端等遗漏端点
 - v2.2 (2026-03-16): 初始版本
