@@ -17,6 +17,7 @@
 | `test_admin_taxonomy.py` | 分类与标签管理 |
 | `test_ai_catalog.py` | AI 提供商与模型目录 |
 | `test_ai_config_routes.py` | AI 配置页/连通性测试/重建向量 |
+| `test_ai_provider_configs.py` | 用户多供应商 AI 配置：多配置保存/切换/编辑/删除/测试、越权保护、目录删除保护与迁移 029 |
 | `test_ai_generation_routes.py` | AI 生成端点（标签/摘要/标题/续写） |
 | `test_ai_mentor_restructure.py` | AI 导师重构 |
 | `test_ai_merger.py` | AI 卡片合并 |

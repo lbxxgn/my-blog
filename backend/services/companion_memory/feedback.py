@@ -26,7 +26,7 @@ def _provider_for_user(user_id, provider=None):
     if provider is not None:
         return provider
     from backend.ai_services.companion import create_companion_provider
-    return create_companion_provider(user_id)
+    return create_companion_provider(user_id, use_chat_model=True)
 
 
 def _apply_chat_model_override(provider, model_name):

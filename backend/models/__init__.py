@@ -4,6 +4,7 @@
 
 - db.py            连接 / 上下文 / 建表初始化 / FTS 索引
 - users.py         用户、Passkey、AI 配置与历史、API Key
+- user_ai_providers.py 用户多供应商 AI 配置（多密钥保存与当前模型切换）
 - posts.py         文章 CRUD / 搜索 / 访问控制
 - categories.py    博客分类
 - knowledge.py     知识库分类树与文档
@@ -45,13 +46,14 @@ from . import (
     site_settings,
     tags,
     users,
+    user_ai_providers,
     utils,
 )
 
 # 聚合顺序即文档顺序；同一名称不应出现在两个模块的 __all__ 中
 _MODULES = (
     db, utils, tags, categories, users, cards, posts, comments, companion,
-    companion_understanding, companion_living, companion_memory, knowledge, revisions, site_settings, ai_catalog,
+    user_ai_providers, companion_understanding, companion_living, companion_memory, knowledge, revisions, site_settings, ai_catalog,
 )
 
 for _module in _MODULES:

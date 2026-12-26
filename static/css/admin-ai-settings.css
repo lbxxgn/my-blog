@@ -224,3 +224,144 @@
 .ai-model-custom {
     margin-top: 0.75rem;
 }
+
+/* 多供应商配置列表 */
+.ai-active-summary {
+    margin: 0.75rem 0 0 0;
+    font-size: 0.95rem;
+    color: var(--text-color, #1f2937);
+}
+
+.ai-saved-configs {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+}
+
+.ai-config-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: 10px;
+    background: var(--code-bg, #f9fafb);
+}
+
+.ai-config-card.is-active {
+    border-color: var(--primary-color, #10b981);
+    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.18);
+}
+
+.ai-config-main {
+    min-width: 0;
+    flex: 1;
+}
+
+.ai-config-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+}
+
+.ai-config-model {
+    font-size: 0.9rem;
+    color: var(--text-color, #1f2937);
+}
+
+.ai-config-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary, #6b7280);
+    word-break: break-all;
+}
+
+.ai-config-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    flex-shrink: 0;
+}
+
+.ai-badge {
+    display: inline-block;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.ai-badge-active {
+    color: #065f46;
+    background: #d1fae5;
+}
+
+.ai-badge-warn {
+    color: #92400e;
+    background: #fef3c7;
+}
+
+.ai-btn-danger {
+    color: var(--danger-color, #dc3545);
+    border-color: rgba(220, 53, 69, 0.35);
+}
+
+.ai-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.ai-checkbox-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+}
+
+.ai-empty-state {
+    margin: 0 0 0.5rem 0;
+    padding: 1rem;
+    border: 1px dashed var(--border-color, #e5e7eb);
+    border-radius: 10px;
+    color: var(--text-secondary, #6b7280);
+    font-size: 0.9rem;
+}
+
+.dark-theme .ai-config-card {
+    background: #374151;
+    border-color: #4b5563;
+}
+
+.dark-theme .ai-config-card.is-active {
+    border-color: var(--primary-color, #10b981);
+}
+
+.dark-theme .ai-badge-active {
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+}
+
+.dark-theme .ai-badge-warn {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+}
+
+@media (max-width: 720px) {
+    .ai-config-card {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .ai-config-actions {
+        justify-content: flex-start;
+    }
+}

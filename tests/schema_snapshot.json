@@ -415,6 +415,18 @@
   },
   {
     "type": "index",
+    "name": "idx_user_ai_providers_active",
+    "table": "user_ai_providers",
+    "sql": "CREATE UNIQUE INDEX idx_user_ai_providers_active ON user_ai_providers(user_id) WHERE is_active = 1"
+  },
+  {
+    "type": "index",
+    "name": "idx_user_ai_providers_user",
+    "table": "user_ai_providers",
+    "sql": "CREATE INDEX idx_user_ai_providers_user ON user_ai_providers(user_id, updated_at DESC)"
+  },
+  {
+    "type": "index",
     "name": "idx_users_username",
     "table": "users",
     "sql": "CREATE INDEX idx_users_username ON users(username)"
@@ -682,6 +694,12 @@
     "name": "tags",
     "table": "tags",
     "sql": "CREATE TABLE tags (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            name TEXT NOT NULL UNIQUE,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n        )"
+  },
+  {
+    "type": "table",
+    "name": "user_ai_providers",
+    "table": "user_ai_providers",
+    "sql": "CREATE TABLE user_ai_providers (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        provider TEXT NOT NULL,\n        api_key TEXT,\n        base_url TEXT,\n        model TEXT NOT NULL DEFAULT '',\n        is_active BOOLEAN NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(user_id, provider),\n        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",

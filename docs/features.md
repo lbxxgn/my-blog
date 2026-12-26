@@ -35,7 +35,7 @@
 
 在后台 **AI 设置**（`/admin/ai/configure`）配置提供商与 Key 后可用。
 
-- **提供商**：阿里百炼（通义千问）/ DeepSeek / 自定义 OpenAI 兼容接口
+- **提供商**：阿里百炼（通义千问）/ DeepSeek / 自定义 OpenAI 兼容接口；每个用户可保存多个供应商配置（各自的 Key、Base URL 与模型），随时在已保存配置里切换当前使用的那一条
 - ⭐ **标签生成**：自动为文章生成相关标签
 - ⭐ **摘要生成**：一键生成文章摘要
 - ⭐ **标题建议**
@@ -178,7 +178,7 @@
 
 | 能力 | 前置 | 入口 |
 |---|---|---|
-| AI 标签/摘要/续写/推荐/点评/合并 | 配置 chat 提供商 + API Key | 后台 AI 设置 `/admin/ai/configure` |
+| AI 标签/摘要/续写/推荐/点评/合并 | 配置 chat 提供商 + API Key，并设为当前使用 | 后台 AI 设置 `/admin/ai/configure` |
 | 个人伴侣 | 配置对话模型，并在后台设置阅读范围 | `/admin/companion`（配置）、首页右侧 / 文章内 / `/companion`（使用） |
 | 语义搜索 / 编辑器「相关」 | 配置 Embedding + 重建向量索引 | AI 设置「Embedding 服务」区块 |
 | Passkey / PWA | 站点运行在 **HTTPS** | 见 `docs/DEPLOYMENT.md` HTTPS 章节 |

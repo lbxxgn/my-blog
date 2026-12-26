@@ -6,6 +6,7 @@ from .common import (
     _clean_text as _clean_text,
     _json_object as _json_object,
     create_companion_provider as create_companion_provider,
+    resolve_provider_for_model as resolve_provider_for_model,
     text_call_options as text_call_options,
 )
 from .prompts import (
@@ -31,6 +32,7 @@ __all__ = [
     'COMPANION_SYSTEM_PROMPT',
     'CompanionAINotConfigured',
     'create_companion_provider',
+    'resolve_provider_for_model',
     'generate_blind_decision_analysis',
     'generate_decision_analysis',
     'generate_decision_review_content',
