@@ -1408,7 +1408,7 @@ POST /admin/ai/organize-content
 }
 ```
 
-### AI 配置（多供应商）
+### AI 配置（选择供应商与模型）
 
 ```http
 GET /admin/ai/configure
@@ -1416,7 +1416,7 @@ GET /admin/ai/configure
 
 **需要认证**: 是
 
-获取 AI 设置页面与当前配置。页面会展示当前用户的全部已保存配置（供应商、模型、掩码密钥、Base URL、是否当前使用、是否缺少密钥），密钥明文不会回显。
+获取 AI 设置页面。页面只提供「选择供应商 + 选择模型（+ 可选个人覆盖密钥）」与 Embedding 配置；API 密钥默认读取供应商目录中的密钥，页面不会输出任何明文密钥。
 
 ```http
 POST /admin/ai/configure
@@ -1424,129 +1424,37 @@ POST /admin/ai/configure
 
 **需要认证**: 是
 
-兼容旧版单配置保存入口。只传 `ai_tag_generation_enabled` 时仅更新功能开关；传入供应商/模型/密钥时，会更新或切换到对应供应商的配置行，并同步 `users` 表的当前生效快照。
+保存当前用户选用的供应商与模型、功能开关、Embedding 或可选个人覆盖密钥。
 
 **请求参数：**
 ```json
 {
-  "ai_tag_generation_enabled": true,
   "ai_provider": "deepseek",
-  "ai_api_key": "sk-...",
-  "ai_model": "deepseek-flash"
+  "ai_model": "deepseek-chat",
+  "ai_base_url": "",
+  "ai_api_key": "",
+  "ai_tag_generation_enabled": true
 }
 ```
 
-### 新增或编辑供应商配置
+- `ai_api_key`（可选）：个人覆盖密钥。非空时加密保存在 `users.ai_api_key`，优先于供应商密钥使用；留空不修改；切换供应商时若不传新个人密钥会自动清空旧供应商的个人密钥。
+- `clear_ai_api_key: true`：清除个人覆盖密钥，恢复使用供应商目录密钥。
+- 若所选供应商声明 `requires_base_url` 且未填 `ai_base_url`，返回 `400`；`ai_base_url` 经过 SSRF 校验。
 
-```http
-POST /admin/ai/providers
-```
+### AI 供应商目录管理（仅管理员）
 
-**需要认证**: 是
+供应商密钥统一在供应商上维护（每个供应商一份密钥，所有模型共用）：
 
-同一用户同一供应商只保留一条密钥配置；新增时需提供 API 密钥，编辑时密钥留空表示保留原密钥。供应商不可修改，需要更换时请删除后重新添加。`base_url` 会经过 SSRF 校验。这个接口负责保存**供应商密钥**，`model` 为可选字段：新增时不传会自动采用供应商默认模型（自定义供应商可先留空，再通过下方“为供应商选择模型”接口指定）；传了 `model` 时按站点目录校验（允许自定义模型的供应商可填任意模型 ID）。
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/admin/ai/catalog` | 供应商列表页（含「新增供应商」弹窗，字段含 API 密钥） |
+| GET | `/admin/ai/catalog/data` | 目录 JSON（仅含 `has_api_key` 与 `api_key_masked`，不含明文密钥） |
+| POST | `/admin/ai/catalog/providers` | 新增供应商；`api_key` 可选，非空加密写入 `ai_providers.api_key` |
+| PUT / POST | `/admin/ai/catalog/providers/<id>` | 编辑供应商；传非空 `api_key` 更新密钥，留空保持不变，传 `clear_api_key: true` 清除密钥 |
+| DELETE | `/admin/ai/catalog/providers/<id>` | 删除自定义供应商（被用户引用时拒绝） |
+| POST / PUT / DELETE | `/admin/ai/catalog/models...` | 供应商下模型的新增、编辑与删除 |
 
-**请求参数：**
-```json
-{
-  "provider": "deepseek",
-  "api_key": "sk-...",
-  "base_url": "",
-  "activate": true
-}
-```
-编辑时额外传 `id`；`model` 仍可由旧调用传入，但后台页面已拆到独立模型选择接口。重复供应商返回 `409`。
-
-**响应示例：**
-```json
-{
-  "success": true,
-  "id": 12,
-  "active": true,
-  "message": "AI 供应商配置已保存"
-}
-```
-
-> 新增配置未确定模型（例如自定义供应商首次只保存密钥）时 `active` 为 `false`，待选择模型后再设为当前使用。
-
-### 为供应商选择模型
-
-```http
-POST /admin/ai/providers/<id>/model
-```
-
-**需要认证**: 是
-
-只更新该供应商配置选用的模型，不会改动已保存的 API 密钥与 Base URL。若该用户当前没有任何生效配置，选择模型后会自动设为当前使用；供应商已停用或模型无效返回 `400`，配置不存在或不属于当前用户返回 `404`。
-
-**请求参数：**
-```json
-{
-  "model": "deepseek-flash",
-  "activate": true
-}
-```
-
-**响应示例：**
-```json
-{
-  "success": true,
-  "id": 12,
-  "model": "deepseek-flash",
-  "active": true,
-  "message": "模型选择已保存"
-}
-```
-
-### 切换当前使用模型
-
-```http
-POST /admin/ai/providers/<id>/activate
-```
-
-**需要认证**: 是
-
-把一条已保存配置设为当前使用，并同步 `users` 兼容快照。供应商已停用或缺少密钥时返回 `400`，配置不存在或不属于当前用户时返回 `404`。
-
-**响应示例：**
-```json
-{
-  "success": true,
-  "active_id": 12,
-  "message": "已切换当前使用的模型"
-}
-```
-
-### 删除供应商配置
-
-```http
-POST /admin/ai/providers/<id>/delete
-```
-
-也可使用 `DELETE /admin/ai/providers/<id>`。
-
-**需要认证**: 是
-
-删除指定配置。删除当前配置后自动切换到剩余最新一条配置；全部删除后清空 `users` 兼容密钥。
-
-**响应示例：**
-```json
-{
-  "success": true,
-  "message": "配置已删除",
-  "active_id": 13
-}
-```
-
-### 测试已保存配置
-
-```http
-POST /admin/ai/providers/<id>/test
-```
-
-**需要认证**: 是
-
-使用已保存的供应商、模型、Base URL 与密钥测试连通性；不存在或不属于当前用户时返回 `404`。
+非管理员调用以上写接口会被拒绝（302/401/403）。
 
 ### 测试 AI 配置
 
@@ -1556,23 +1464,15 @@ POST /admin/ai/test
 
 **需要认证**: 是
 
-测试表单中的配置；传入 `ai_config_id` 且密钥留空时，回退使用该条已保存配置的密钥。
+测试表单中选择的供应商/模型，或测试当前已保存配置。密钥留空时自动回退使用该供应商在目录中配置的密钥（或当前用户的生效密钥）。
 
 **请求参数：**
 ```json
 {
-  "ai_config_id": 12,
   "ai_provider": "deepseek",
   "ai_api_key": "",
-  "ai_model": "deepseek-flash"
-}
-```
-
-**响应示例：**
-```json
-{
-  "success": true,
-  "message": "配置测试成功"
+  "ai_model": "deepseek-chat",
+  "ai_base_url": ""
 }
 ```
 
@@ -1937,7 +1837,8 @@ GET /api/image/original-url?hash={abc123}
 
 **更新日志：**
 - v2.5 (2026-12-25): 新增个人伴侣 API 分组，补齐 018～025 迁移引入的对话、Agentic 记忆、画像、深度理解、决策卡与月度回顾端点
-- v2.6 (2026-12-26): AI 配置升级为多供应商保存与切换，新增 `/admin/ai/providers` 系列端点与模型选择接口 `/admin/ai/providers/<id>/model`，`/admin/ai/test` 支持 `ai_config_id`
+- v2.6 (2026-12-26): AI 配置升级为多供应商保存与切换（该交互随后于 v2.7 调整）
+- v2.7 (2026-12-26): API 密钥统一收敛到「AI 供应商」新增/编辑供应商弹窗（`ai_providers.api_key`），移除用户侧 `/admin/ai/providers*` 接口与 `user_ai_providers` 表，AI 设置页精简为选择供应商与模型
 - v2.4 (2026-09-25): 新增统一搜索/语义搜索/相关推荐端点，新增回顾API（那年今日/热力图/每周回顾）；配套功能见 [个人效率功能说明](personal-features.md)
 - v2.2 (2026-03-19): 更新所有 API 端点，补充 Passkey、知识库、AI 功能、移动端等遗漏端点
 - v2.2 (2026-03-16): 初始版本

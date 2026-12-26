@@ -1,26 +1,31 @@
-"""用户多供应商 AI 配置测试：保存多个供应商、切换当前模型、编辑、删除、测试与迁移。"""
+"""供应商级 API 密钥与模型选择测试。
 
-import sqlite3
+设计约定：
+- API 密钥统一配置在「AI 供应商」的新增/编辑供应商入口（ai_providers.api_key），加密存储。
+- 一个供应商一份密钥，该供应商下的模型共用；个人仍可在 AI 设置页填写覆盖密钥（可选）。
+- AI 设置页只负责选择当前供应商与模型，不再单独提供「添加供应商」流程。
+"""
 
 import pytest
 
+from backend.ai_services import TagGenerator
+from backend.ai_services.companion import common as companion_common
 from backend.models import (
-    CatalogError,
     create_model,
     create_provider,
-    create_user,
-    delete_model,
-    delete_provider,
+    get_catalog,
+    get_provider_api_key,
     get_user_ai_config,
-    get_user_ai_provider,
-    get_user_by_id,
-    list_user_ai_providers,
-    save_user_ai_provider,
+    update_user_ai_config,
 )
+from backend.utils.secret_box import is_encrypted
+from backend.models.db import get_db_context
 
 pytestmark = pytest.mark.integration
 
 PUBLIC_BASE_URL = 'https://8.8.8.8/v1'
+CATALOG_KEY = 'sk-catalog-secret-123456'
+PERSONAL_KEY = 'sk-personal-override-999999'
 
 
 def _login(client, user):
@@ -30,640 +35,338 @@ def _login(client, user):
     })
 
 
-def _create_custom_provider(slug='moonshot', **overrides):
+def _create_catalog_provider(slug='moonshot', name='Moonshot', **overrides):
     payload = {
         'slug': slug,
-        'name': slug.title(),
+        'name': name,
         'driver': 'openai_compatible',
         'base_url': PUBLIC_BASE_URL,
         'currency': 'CNY',
         'enabled': True,
         'allow_custom_model': False,
         'requires_base_url': False,
-        'sort_order': 90,
+        'sort_order': 50,
     }
     payload.update(overrides)
-    return create_provider(payload)
-
-
-def _create_custom_model(provider_id, model_id='moonshot-v1-8k', **overrides):
-    payload = {
-        'provider_id': provider_id,
-        'model_id': model_id,
-        'display_name': model_id,
+    provider_pk = create_provider(payload)
+    create_model({
+        'provider_id': provider_pk,
+        'model_id': f'{slug}-model-1',
+        'display_name': f'{slug} 模型1',
+        'enabled': True,
+        'is_default': True,
+    })
+    create_model({
+        'provider_id': provider_pk,
+        'model_id': f'{slug}-model-2',
+        'display_name': f'{slug} 模型2',
         'enabled': True,
         'is_default': False,
-    }
-    payload.update(overrides)
-    return create_model(payload)
-
-
-def _add_config(client, provider, model, api_key, activate=False, base_url=''):
-    return client.post('/admin/ai/providers', json={
-        'provider': provider,
-        'model': model,
-        'api_key': api_key,
-        'base_url': base_url,
-        'activate': activate,
     })
+    return provider_pk
 
 
-def _assert_keys_encrypted(user_id):
-    from backend.models import get_db_context
-    with get_db_context() as conn:
-        rows = conn.execute(
-            'SELECT api_key FROM user_ai_providers WHERE user_id = ?', (user_id,)
-        ).fetchall()
-        user_row = conn.execute(
-            'SELECT ai_api_key FROM users WHERE id = ?', (user_id,)
-        ).fetchone()
-    for row in rows:
-        assert row['api_key'].startswith('enc:v1:')
-    if user_row['ai_api_key']:
-        assert user_row['ai_api_key'].startswith('enc:v1:')
-    return [row['api_key'] for row in rows]
+def _select_model(user_id, provider, model, **extra):
+    payload = {'ai_provider': provider, 'ai_model': model}
+    payload.update(extra)
+    return update_user_ai_config(user_id, payload)
 
 
-class TestMultipleProviderSettings:
+class TestProviderDialogApiKeyField:
+    def test_list_page_has_key_column_and_dialog_key_input(self, client, test_admin_user, temp_db):
+        _login(client, test_admin_user)
+        html = client.get('/admin/ai/catalog').get_data(as_text=True)
 
-    def test_save_multiple_then_activate_switch(self, client, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, is_default=True)
-        _login(client, test_user)
+        assert 'API 密钥' in html
+        assert 'id="providerApiKey"' in html
+        assert 'providerClearApiKey' in html
+        assert '新增模型' not in html
 
-        first = _add_config(client, 'deepseek', 'deepseek-flash', 'sk-deep-secret')
-        assert first.status_code == 200
-        assert first.get_json()['active'] is True
-        first_id = first.get_json()['id']
+    def test_detail_page_edit_dialog_has_key_input_and_never_leaks_key(
+            self, client, test_admin_user, temp_db):
+        pk = _create_catalog_provider(api_key=CATALOG_KEY)
+        _login(client, test_admin_user)
 
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'deepseek'
-        assert config['ai_model'] == 'deepseek-flash'
-        assert config['ai_api_key'] == 'sk-deep-secret'
+        resp = client.get(f'/admin/ai/catalog/providers/{pk}')
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert 'id="providerApiKey"' in html
+        assert '已配置' in html
+        assert CATALOG_KEY not in html
 
-        second = _add_config(client, 'moonshot', 'moonshot-v1-8k', 'sk-moon-secret')
-        assert second.status_code == 200
-        assert second.get_json()['active'] is False
-        second_id = second.get_json()['id']
+    def test_ai_settings_page_is_simple_selector_without_add_provider_flow(
+            self, client, test_admin_user, temp_db):
+        _login(client, test_admin_user)
+        html = client.get('/admin/ai/configure').get_data(as_text=True)
 
-        # 新增第二条配置默认不切换当前模型
-        assert get_user_ai_config(test_user['id'])['ai_provider'] == 'deepseek'
-        saved = list_user_ai_providers(test_user['id'])
-        assert len(saved) == 2
-        assert {item['provider'] for item in saved} == {'deepseek', 'moonshot'}
-        assert [item['provider'] for item in saved if item['is_active']] == ['deepseek']
+        assert '管理提供商与模型' in html
+        assert '/admin/ai/catalog' in html
+        assert 'id="aiProvider"' in html
+        assert 'id="aiModel"' in html
+        # 已移除用户误加的卡片管理、添加供应商按钮和独立弹窗
+        assert 'id="providerDialog"' not in html
+        assert 'open-provider-dialog' not in html
+        assert 'id="savedConfigs"' not in html
+        assert '+ 添加供应商' not in html
+        assert CATALOG_KEY not in html
 
-        response = client.post(f'/admin/ai/providers/{second_id}/activate')
-        assert response.status_code == 200
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'moonshot'
-        assert config['ai_model'] == 'moonshot-v1-8k'
-        assert config['ai_api_key'] == 'sk-moon-secret'
-        assert config['ai_config_id'] == second_id
-
-        stored_keys = _assert_keys_encrypted(test_user['id'])
-        assert all('sk-deep-secret' not in key and 'sk-moon-secret' not in key for key in stored_keys)
-
-        page = client.get('/admin/ai/configure').get_data(as_text=True)
-        assert 'Moonshot' in page
-        assert 'DeepSeek' in page
-        assert '当前使用' in page
-        assert 'sk-deep-secret' not in page
-        assert 'sk-moon-secret' not in page
-        assert '****cret' in page
-        assert f'data-id="{first_id}"' in page
-        assert f'data-id="{second_id}"' in page
-
-    def test_edit_saved_config_keeps_key_when_blank_and_keeps_active(self, client, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, 'model-a', is_default=True)
-        _create_custom_model(provider_id, 'model-b')
-        _login(client, test_user)
-
-        config_id = _add_config(
-            client, 'moonshot', 'model-a', 'sk-keep-secret', activate=True
-        ).get_json()['id']
-
-        response = client.post('/admin/ai/providers', json={
-            'id': config_id,
-            'provider': 'moonshot',
-            'model': 'model-b',
-            'api_key': '',
-            'base_url': '',
-            'activate': False,
-        })
-        assert response.status_code == 200
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'moonshot'
-        assert config['ai_model'] == 'model-b'
-        assert config['ai_api_key'] == 'sk-keep-secret'
-        assert len(list_user_ai_providers(test_user['id'])) == 1
-
-        # 修改密钥并保留为当前配置
-        response = client.post('/admin/ai/providers', json={
-            'id': config_id,
-            'provider': 'moonshot',
-            'model': 'model-b',
-            'api_key': 'sk-new-secret',
-            'base_url': '',
-            'activate': True,
-        })
-        assert response.status_code == 200
-        assert get_user_ai_config(test_user['id'])['ai_api_key'] == 'sk-new-secret'
-
-    def test_duplicate_provider_and_provider_change_rejected(self, client, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, is_default=True)
-        _login(client, test_user)
-
-        config_id = _add_config(
-            client, 'moonshot', 'moonshot-v1-8k', 'sk-first'
-        ).get_json()['id']
-
-        duplicate = _add_config(client, 'moonshot', 'moonshot-v1-8k', 'sk-second')
-        assert duplicate.status_code == 409
-        assert '已有配置' in duplicate.get_json()['error']
-
-        change_provider = client.post('/admin/ai/providers', json={
-            'id': config_id,
-            'provider': 'deepseek',
-            'model': 'deepseek-flash',
-            'api_key': '',
-            'base_url': '',
-        })
-        assert change_provider.status_code == 400
-        assert '供应商不可修改' in change_provider.get_json()['error']
-
-    def test_validation_for_new_and_legacy_urls(self, client, test_user, temp_db):
-        _login(client, test_user)
-
-        missing_key = _add_config(client, 'deepseek', 'deepseek-flash', '')
-        assert missing_key.status_code == 400
-        assert 'API 密钥' in missing_key.get_json()['error']
-
-        invalid_model = _add_config(client, 'deepseek', 'not-a-model', 'sk-test')
-        assert invalid_model.status_code == 400
-        assert '模型' in invalid_model.get_json()['error']
-
-        missing_url = _add_config(client, 'custom', 'some-model', 'sk-test', base_url='')
-        assert missing_url.status_code == 400
-        assert 'Base URL' in missing_url.get_json()['error']
-
-        private_url = _add_config(
-            client, 'custom', 'some-model', 'sk-test',
-            base_url='http://127.0.0.1:8080/v1')
-        assert private_url.status_code == 400
-
-        _create_custom_provider('frozen', enabled=False)
-        disabled = _add_config(client, 'frozen', 'model-x', 'sk-test')
-        assert disabled.status_code == 400
-        assert '已停用' in disabled.get_json()['error']
-
-    def test_disabled_provider_saved_config_can_be_edited_but_not_activated(
+    def test_settings_page_html_does_not_contain_catalog_key(
             self, client, test_user, temp_db):
-        provider_id = _create_custom_provider('frozen', enabled=False)
-        _create_custom_model(provider_id, 'frozen-model')
-        user_id = test_user['id']
-        from backend.models import save_user_ai_provider as save_cfg
-        config_id = save_cfg(
-            user_id, 'frozen', 'frozen-model', api_key='sk-frozen', activate=False
-        )['id']
-        save_user_ai_provider(user_id, 'deepseek', 'deepseek-flash',
-                              api_key='sk-deep', activate=True)
+        _create_catalog_provider(slug='moonkey', api_key=CATALOG_KEY)
+        update_user_ai_config(test_user['id'], {'ai_provider': 'moonkey'})
+        _login(client, test_user)
+        html = client.get('/admin/ai/configure').get_data(as_text=True)
+        assert CATALOG_KEY not in html
+        assert '已配置密钥' in html
+
+
+class TestCatalogProviderApiKeyStorage:
+    def test_create_and_update_provider_encrypts_key(self, client, test_admin_user, temp_db):
+        _login(client, test_admin_user)
+        resp = client.post('/admin/ai/catalog/providers', json={
+            'slug': 'openrouter-like',
+            'name': 'OpenRouter Like',
+            'driver': 'openai_compatible',
+            'base_url': PUBLIC_BASE_URL,
+            'api_key': CATALOG_KEY,
+        })
+        assert resp.status_code == 200, resp.get_json()
+        pk = resp.get_json()['id']
+
+        with get_db_context() as conn:
+            row = conn.execute(
+                'SELECT api_key FROM ai_providers WHERE id = ?', (pk,)
+            ).fetchone()
+        assert row['api_key'] and is_encrypted(row['api_key'])
+        assert CATALOG_KEY not in row['api_key']
+        assert get_provider_api_key('openrouter-like') == CATALOG_KEY
+
+        # 列表数据接口只暴露脱敏信息
+        data = client.get('/admin/ai/catalog/data').get_json()['data']
+        item = next(p for p in data if p['slug'] == 'openrouter-like')
+        assert item['has_api_key'] is True
+        assert item['api_key_masked'].endswith('3456')
+        assert CATALOG_KEY not in str(data)
+
+        # 留空更新不改原密钥
+        resp2 = client.put(f'/admin/ai/catalog/providers/{pk}', json={
+            'name': '新名字', 'api_key': '',
+        })
+        assert resp2.status_code == 200
+        assert get_provider_api_key('openrouter-like') == CATALOG_KEY
+
+        # 仅传新密钥即可覆盖（不需要其它字段）
+        resp3 = client.put(f'/admin/ai/catalog/providers/{pk}', json={
+            'api_key': 'sk-new-key-7777',
+        })
+        assert resp3.status_code == 200
+        assert get_provider_api_key('openrouter-like') == 'sk-new-key-7777'
+
+        # 显式清除
+        resp4 = client.put(f'/admin/ai/catalog/providers/{pk}', json={
+            'api_key': '', 'clear_api_key': True,
+        })
+        assert resp4.status_code == 200
+        assert get_provider_api_key('openrouter-like') is None
+
+    def test_create_provider_without_key_still_allowed(self, client, test_admin_user, temp_db):
+        _login(client, test_admin_user)
+        resp = client.post('/admin/ai/catalog/providers', json={
+            'slug': 'no-key-yet',
+            'name': 'No Key Yet',
+            'driver': 'openai_compatible',
+            'base_url': PUBLIC_BASE_URL,
+        })
+        assert resp.status_code == 200
+        item = next(p for p in get_catalog() if p['slug'] == 'no-key-yet')
+        assert item['has_api_key'] is False
+
+    def test_non_admin_cannot_set_provider_key_via_catalog_routes(
+            self, client, test_user, temp_db):
+        pk = _create_catalog_provider(slug='protected')
         _login(client, test_user)
 
-        activate = client.post(f'/admin/ai/providers/{config_id}/activate')
-        assert activate.status_code == 400
-        assert '已停用' in activate.get_json()['error']
-
-        edit = client.post('/admin/ai/providers', json={
-            'id': config_id,
-            'provider': 'frozen',
-            'model': 'frozen-model',
-            'api_key': '',
-            'base_url': '',
-            'activate': False,
+        r1 = client.post('/admin/ai/catalog/providers', json={
+            'slug': 'hacker-prov', 'name': 'Hack', 'driver': 'openai_compatible',
+            'base_url': PUBLIC_BASE_URL, 'api_key': CATALOG_KEY,
         })
-        assert edit.status_code == 200
-        assert get_user_ai_config(user_id)['ai_provider'] == 'deepseek'
+        assert r1.status_code in (302, 401, 403)
+        assert r1.status_code != 200
 
-    def test_delete_active_promotes_remaining_and_last_clears(self, client, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, is_default=True)
+        r2 = client.put(f'/admin/ai/catalog/providers/{pk}', json={'api_key': CATALOG_KEY})
+        assert r2.status_code in (302, 401, 403)
+        assert r2.status_code != 200
+        assert get_provider_api_key('protected') is None
+
+
+class TestRuntimeResolutionWithCatalogKey:
+    def test_select_model_without_personal_key_uses_provider_catalog_key(
+            self, client, test_user, temp_db):
+        _create_catalog_provider(slug='kimi', name='Kimi', api_key=CATALOG_KEY)
         _login(client, test_user)
 
-        first_id = _add_config(
-            client, 'deepseek', 'deepseek-flash', 'sk-deep'
-        ).get_json()['id']
-        second_id = _add_config(
-            client, 'moonshot', 'moonshot-v1-8k', 'sk-moon'
-        ).get_json()['id']
-        assert client.post(f'/admin/ai/providers/{second_id}/activate').status_code == 200
-
-        response = client.post(f'/admin/ai/providers/{second_id}/delete')
-        assert response.status_code == 200
-        assert response.get_json()['active_id'] == first_id
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'deepseek'
-        assert config['ai_api_key'] == 'sk-deep'
-
-        response = client.post(f'/admin/ai/providers/{first_id}/delete')
-        assert response.status_code == 200
-        assert response.get_json()['active_id'] is None
-        assert list_user_ai_providers(test_user['id']) == []
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_api_key'] is None
-
-    def test_cross_user_cannot_manage_other_config(self, client, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, is_default=True)
-        owner_id = test_user['id']
-        config_id = save_user_ai_provider(
-            owner_id, 'moonshot', 'moonshot-v1-8k', api_key='sk-owner', activate=True
-        )['id']
-
-        from werkzeug.security import generate_password_hash
-        other_id = create_user('other_owner', generate_password_hash('OtherPass123!'))
-        other_row = get_user_by_id(other_id)
-        _login(client, {
-            'username': other_row['username'],
-            'password': 'OtherPass123!',
+        resp = client.post('/admin/ai/configure', json={
+            'ai_provider': 'kimi',
+            'ai_model': 'kimi-model-2',
         })
+        assert resp.status_code == 200, resp.get_json()
 
-        assert client.post(f'/admin/ai/providers/{config_id}/activate').status_code == 404
-        assert client.post(f'/admin/ai/providers/{config_id}/delete').status_code == 404
-        assert client.post(f'/admin/ai/providers/{config_id}/test').status_code == 404
-        assert client.post('/admin/ai/providers', json={
-            'id': config_id,
-            'provider': 'moonshot',
-            'model': 'moonshot-v1-8k',
-            'api_key': 'sk-stolen',
-        }).status_code == 404
-        assert get_user_ai_provider(owner_id, config_id)['is_active'] is True
+        cfg = get_user_ai_config(test_user['id'])
+        assert cfg['ai_provider'] == 'kimi'
+        assert cfg['ai_model'] == 'kimi-model-2'
+        assert cfg['ai_api_key'] == CATALOG_KEY
 
-        page = client.get('/admin/ai/configure').get_data(as_text=True)
-        assert '****wner' not in page
-        assert 'sk-owner' not in page
+        provider = TagGenerator.create_provider(
+            cfg['ai_provider'], cfg['ai_api_key'], cfg['ai_model'], base_url=cfg['ai_base_url']
+        )
+        assert provider.model == 'kimi-model-2'
+        assert getattr(provider.client, 'api_key', None) == CATALOG_KEY
 
-    def test_test_saved_config_and_form_test_with_config_id(
+    def test_personal_override_key_takes_precedence_and_can_be_cleared(
+            self, client, test_user, temp_db):
+        _create_catalog_provider(slug='glm', api_key=CATALOG_KEY)
+        _login(client, test_user)
+
+        r1 = client.post('/admin/ai/configure', json={
+            'ai_provider': 'glm', 'ai_model': 'glm-model-1', 'ai_api_key': PERSONAL_KEY,
+        })
+        assert r1.status_code == 200
+        assert get_user_ai_config(test_user['id'])['ai_api_key'] == PERSONAL_KEY
+
+        # 再次保存模型留空个人密钥，不覆盖个人已存密钥
+        r2 = client.post('/admin/ai/configure', json={
+            'ai_provider': 'glm', 'ai_model': 'glm-model-2', 'ai_api_key': '',
+        })
+        assert r2.status_code == 200
+        cfg2 = get_user_ai_config(test_user['id'])
+        assert cfg2['ai_model'] == 'glm-model-2'
+        assert cfg2['ai_api_key'] == PERSONAL_KEY
+
+        # 清除个人覆盖密钥后回退目录密钥
+        r3 = client.post('/admin/ai/configure', json={
+            'clear_ai_api_key': True,
+        })
+        assert r3.status_code == 200
+        assert get_user_ai_config(test_user['id'])['ai_api_key'] == CATALOG_KEY
+
+    def test_switching_provider_clears_old_personal_key_and_uses_new_catalog_key(
+            self, client, test_user, temp_db):
+        _create_catalog_provider(slug='prov-a', api_key='sk-key-a-1111')
+        _create_catalog_provider(slug='prov-b', api_key='sk-key-b-2222')
+        _login(client, test_user)
+
+        client.post('/admin/ai/configure', json={
+            'ai_provider': 'prov-a', 'ai_model': 'prov-a-model-1', 'ai_api_key': PERSONAL_KEY,
+        })
+        assert get_user_ai_config(test_user['id'])['ai_api_key'] == PERSONAL_KEY
+
+        r = client.post('/admin/ai/configure', json={
+            'ai_provider': 'prov-b', 'ai_model': 'prov-b-model-1',
+        })
+        assert r.status_code == 200
+        cfg = get_user_ai_config(test_user['id'])
+        assert cfg['ai_provider'] == 'prov-b'
+        assert cfg['ai_api_key'] == 'sk-key-b-2222'
+
+    def test_legacy_user_with_only_users_snapshot_still_works(self, temp_db, test_user):
+        _create_catalog_provider(slug='legacy-prov', api_key=CATALOG_KEY)
+        update_user_ai_config(test_user['id'], {
+            'ai_provider': 'legacy-prov', 'ai_model': 'legacy-prov-model-1',
+        })
+        cfg = get_user_ai_config(test_user['id'])
+        assert cfg['ai_api_key'] == CATALOG_KEY
+
+    def test_requires_base_url_provider_uses_catalog_base_url_and_key(self, temp_db, test_user):
+        pk = create_provider({
+            'slug': 'self-hosted',
+            'name': 'Self Hosted',
+            'driver': 'openai_compatible',
+            'base_url': PUBLIC_BASE_URL,
+            'requires_base_url': True,
+            'api_key': CATALOG_KEY,
+        })
+        create_model({'provider_id': pk, 'model_id': 'local-model', 'enabled': True, 'is_default': True})
+        # 目录模型 base_url 由目录管理；用户只需选模型（表单会带出目录地址）
+        provider = TagGenerator.create_provider('self-hosted', CATALOG_KEY, 'local-model')
+        assert str(provider.client.base_url).rstrip('/') == PUBLIC_BASE_URL
+
+    def test_test_connection_route_uses_catalog_key_when_form_key_blank(
             self, client, test_user, temp_db, monkeypatch):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, is_default=True)
-        _login(client, test_user)
-        config_id = _add_config(
-            client, 'moonshot', 'moonshot-v1-8k', 'sk-saved-secret'
-        ).get_json()['id']
-
-        from backend.routes.ai import config as config_module
-        from backend.routes.ai import providers as providers_module
-        captured = []
-
-        def fake_test(cls, config):
-            captured.append(dict(config))
-            return {'success': True, 'message': '连接成功'}
-
-        monkeypatch.setattr(config_module.TagGenerator, 'test_user_config', classmethod(fake_test))
-        monkeypatch.setattr(providers_module.TagGenerator, 'test_user_config', classmethod(fake_test))
-
-        saved_test = client.post(f'/admin/ai/providers/{config_id}/test').get_json()
-        assert saved_test['success'] is True
-        assert captured[-1]['ai_api_key'] == 'sk-saved-secret'
-        assert captured[-1]['ai_provider'] == 'moonshot'
-
-        form_test = client.post('/admin/ai/test', json={
-            'ai_config_id': config_id,
-            'ai_provider': 'moonshot',
-            'ai_model': 'moonshot-v1-8k',
-            'ai_api_key': '',
-            'ai_base_url': '',
-        }).get_json()
-        assert form_test['success'] is True
-        assert captured[-1]['ai_api_key'] == 'sk-saved-secret'
-        assert captured[-1]['ai_tag_generation_enabled'] is True
-
-    def test_legacy_configure_route_reuses_saved_provider_row(
-            self, client, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        _create_custom_model(provider_id, is_default=True)
-        _login(client, test_user)
-        _add_config(client, 'moonshot', 'moonshot-v1-8k', 'sk-moon')
-
-        response = client.post('/admin/ai/configure', json={
-            'ai_provider': 'dashscope',
-            'ai_model': 'qwen-turbo',
-            'ai_api_key': 'sk-dash-first',
-        })
-        assert response.status_code == 200
-        saved = list_user_ai_providers(test_user['id'])
-        assert len(saved) == 2
-        assert {item['provider'] for item in saved} == {'moonshot', 'dashscope'}
-        assert get_user_ai_config(test_user['id'])['ai_api_key'] == 'sk-dash-first'
-
-        response = client.post('/admin/ai/configure', json={
-            'ai_api_key': 'sk-dash-second',
-        })
-        assert response.status_code == 200
-        assert len(list_user_ai_providers(test_user['id'])) == 2
-        assert get_user_ai_config(test_user['id'])['ai_api_key'] == 'sk-dash-second'
-
-        # 切回已保存的 moonshot 时保留它原来的密钥
-        response = client.post('/admin/ai/configure', json={
-            'ai_provider': 'moonshot', 'ai_model': 'moonshot-v1-8k',
-        })
-        assert response.status_code == 200
-        assert get_user_ai_config(test_user['id'])['ai_api_key'] == 'sk-moon'
-
-    def test_inactive_saved_config_blocks_catalog_delete(self, test_user, temp_db):
-        provider_id = _create_custom_provider()
-        model_pk = _create_custom_model(provider_id, is_default=True)
-        user_id = test_user['id']
-        save_user_ai_provider(
-            user_id, 'dashscope', 'qwen-turbo', api_key='sk-dash', activate=True
+        _create_catalog_provider(slug='testprov', api_key=CATALOG_KEY)
+        captured = {}
+        monkeypatch.setattr(
+            TagGenerator, 'test_user_config',
+            classmethod(lambda cls, cfg: captured.update(cfg) or {'success': True, 'message': 'ok'}),
         )
-        save_user_ai_provider(
-            user_id, 'moonshot', 'moonshot-v1-8k', api_key='sk-moon', activate=False
-        )
-
-        with pytest.raises(CatalogError):
-            delete_model(model_pk)
-        with pytest.raises(CatalogError):
-            delete_provider(provider_id)
-
-    def test_migration_copies_legacy_config_once(self, tmp_path, monkeypatch):
-        import backend.config as config
-        from backend.migrations.migrate_user_ai_providers import migrate
-        from backend.utils.sqlite_schema import table_exists
-
-        db_path = tmp_path / 'legacy_ai.db'
-        conn = sqlite3.connect(db_path)
-        conn.executescript('''
-            CREATE TABLE users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ai_provider TEXT DEFAULT 'dashscope',
-                ai_api_key TEXT,
-                ai_model TEXT DEFAULT 'qwen-turbo',
-                ai_base_url TEXT
-            );
-            INSERT INTO users (id, ai_provider, ai_api_key, ai_model, ai_base_url)
-            VALUES
-                (1, 'dashscope', 'sk-legacy-key', 'qwen-turbo', NULL),
-                (2, 'dashscope', NULL, 'qwen-turbo', NULL),
-                (3, 'deepseek', NULL, 'deepseek-flash', NULL),
-                (4, 'custom', NULL, 'custom-model', 'https://api.example.com/v1');
-        ''')
-        conn.commit()
-        conn.close()
-        monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-        migrate()
-        migrate()
-
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            assert table_exists(conn, 'user_ai_providers')
-            rows = conn.execute(
-                'SELECT user_id, provider, api_key, model, base_url, is_active '
-                'FROM user_ai_providers ORDER BY user_id'
-            ).fetchall()
-            assert [(r['user_id'], r['provider'], r['model'], r['is_active']) for r in rows] == [
-                (1, 'dashscope', 'qwen-turbo', 1),
-                (3, 'deepseek', 'deepseek-flash', 1),
-                (4, 'custom', 'custom-model', 1),
-            ]
-            assert rows[0]['api_key'] == 'sk-legacy-key'
-            assert rows[2]['base_url'] == 'https://api.example.com/v1'
-            indexes = {
-                row[1] for row in conn.execute(
-                    'PRAGMA index_list(user_ai_providers)'
-                ).fetchall()
-            }
-            assert 'idx_user_ai_providers_user' in indexes
-            assert 'idx_user_ai_providers_active' in indexes
-        finally:
-            conn.close()
-
-def test_companion_chat_model_resolves_saved_provider(test_user, temp_db, monkeypatch):
-    from types import SimpleNamespace
-    provider_id = _create_custom_provider('moonshot')
-    _create_custom_model(provider_id, 'moon-model', is_default=True)
-    user_id = test_user['id']
-    save_user_ai_provider(
-        user_id, 'deepseek', 'deepseek-flash', api_key='sk-deep', activate=True
-    )
-    save_user_ai_provider(
-        user_id, 'moonshot', 'moon-model', api_key='sk-moon',
-        base_url='https://9.9.9.9/v1', activate=False
-    )
-    from backend.models import update_companion_settings
-    update_companion_settings(user_id, enabled=True, chat_model='moon-model')
-
-    captured = []
-
-    def fake_create_provider(cls, provider_name, api_key, model, base_url=None, **kwargs):
-        captured.append((provider_name, api_key, model, base_url))
-        return SimpleNamespace(provider=provider_name, model=model, base_url=base_url)
-
-    from backend.ai_services.companion import common as companion_common
-    monkeypatch.setattr(
-        companion_common.TagGenerator, 'create_provider',
-        classmethod(fake_create_provider),
-    )
-
-    provider = companion_common.create_companion_provider(user_id, use_chat_model=True)
-    assert provider.provider == 'moonshot'
-    assert provider.model == 'moon-model'
-    assert captured[-1] == ('moonshot', 'sk-moon', 'moon-model', 'https://9.9.9.9/v1')
-
-    resolved = companion_common.resolve_provider_for_model(user_id, 'moon-model')
-    assert resolved.provider == 'moonshot'
-    assert captured[-1] == ('moonshot', 'sk-moon', 'moon-model', 'https://9.9.9.9/v1')
-
-    # 未匹配到已保存配置时沿用当前生效供应商，只覆盖模型名
-    fallback = companion_common.resolve_provider_for_model(user_id, 'unknown-model')
-    assert fallback.provider == 'deepseek'
-    assert fallback.model == 'unknown-model'
-    assert captured[-1] == ('deepseek', 'sk-deep', 'deepseek-flash', None)
-
-
-class TestProviderKeyAndModelSelection:
-    """密钥按供应商保存，模型单独选择；切换模型不重复配置密钥。"""
-
-    def test_add_provider_with_key_only_uses_default_model(self, client, test_user, temp_db):
-        from backend.models import get_provider
         _login(client, test_user)
-        response = client.post('/admin/ai/providers', json={
-            'provider': 'deepseek',
-            'api_key': 'sk-deep-only',
-            'activate': True,
+        resp = client.post('/admin/ai/test', json={
+            'ai_provider': 'testprov', 'ai_model': 'testprov-model-1',
         })
-        assert response.status_code == 200
-        body = response.get_json()
-        assert body['success'] is True
-        assert body['active'] is True
+        assert resp.status_code == 200
+        assert captured['ai_api_key'] == CATALOG_KEY
+        assert captured['ai_model'] == 'testprov-model-1'
 
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'deepseek'
-        assert config['ai_model'] == get_provider('deepseek')['default_model']
-        assert config['ai_api_key'] == 'sk-deep-only'
-        saved = list_user_ai_providers(test_user['id'])
-        assert len(saved) == 1
-        assert saved[0]['has_api_key'] is True
-        assert saved[0]['has_model'] is True
+    def test_companion_provider_works_with_catalog_key_without_personal_key(
+            self, temp_db, test_user):
+        _create_catalog_provider(slug='compprov', api_key=CATALOG_KEY)
+        update_user_ai_config(test_user['id'], {
+            'ai_tag_generation_enabled': True,
+            'ai_provider': 'compprov',
+            'ai_model': 'compprov-model-1',
+        })
+        provider = companion_common.create_companion_provider(test_user['id'])
+        assert provider is not None
+        assert provider.model == 'compprov-model-1'
 
-    def test_custom_provider_saves_key_first_then_selects_model(
-            self, client, test_user, temp_db):
+    def test_companion_resolves_model_from_other_catalog_provider_with_catalog_key(
+            self, temp_db, test_user, monkeypatch):
+        _create_catalog_provider(slug='mainprov', api_key='sk-main-1234')
+        _create_catalog_provider(slug='otherprov', api_key='sk-other-5678')
+        update_user_ai_config(test_user['id'], {
+            'ai_tag_generation_enabled': True,
+            'ai_provider': 'mainprov',
+            'ai_model': 'mainprov-model-1',
+        })
+        created = []
+        orig = companion_common.TagGenerator.create_provider
+
+        def spy(provider_name, api_key, model=None, base_url=None):
+            p = orig(provider_name, api_key, model, base_url)
+            created.append((provider_name, api_key, model))
+            return p
+
+        monkeypatch.setattr(companion_common.TagGenerator, 'create_provider', staticmethod(spy))
+        resolved = companion_common.resolve_provider_for_model(
+            test_user['id'], 'otherprov-model-2')
+
+        assert resolved.model == 'otherprov-model-2'
+        assert created and created[-1][0] == 'otherprov'
+        assert created[-1][1] == 'sk-other-5678'
+
+
+class TestCleanupAndMigrations:
+    def test_old_user_provider_crud_routes_removed(self, client, test_user, temp_db):
         _login(client, test_user)
-        response = client.post('/admin/ai/providers', json={
-            'provider': 'custom',
-            'api_key': 'sk-custom-key',
-            'base_url': PUBLIC_BASE_URL,
-            'activate': True,
-        })
-        assert response.status_code == 200
-        body = response.get_json()
-        assert body['active'] is False
-        config_id = body['id']
-        saved = get_user_ai_provider(test_user['id'], config_id)
-        assert saved['model'] == ''
-        assert saved['has_model'] is False
-        assert saved['has_api_key'] is True
+        assert client.post('/admin/ai/providers', json={}).status_code == 404
+        assert client.post('/admin/ai/providers/1/activate', json={}).status_code == 404
 
-        # 未选模型时不激活、不测试
-        assert client.post(f'/admin/ai/providers/{config_id}/activate').status_code == 400
-        test_resp = client.post(f'/admin/ai/providers/{config_id}/test')
-        assert test_resp.status_code == 400
-        assert '选择模型' in test_resp.get_json()['message']
+    def test_migrations_030_and_031_apply_and_are_idempotent(self, temp_db):
+        from backend.migrations.migrate_ai_provider_api_key import migrate as m030
+        from backend.migrations.migrate_drop_user_ai_providers import migrate as m031
 
-        page = client.get('/admin/ai/configure').get_data(as_text=True)
-        assert '未选择模型' in page
+        m030()
+        m030()
+        m031()
+        m031()
 
-        response = client.post(f'/admin/ai/providers/{config_id}/model', json={
-            'model': 'my-custom-model',
-            'activate': True,
-        })
-        assert response.status_code == 200
-        body = response.get_json()
-        assert body['success'] is True
-        assert body['model'] == 'my-custom-model'
-        assert body['active'] is True
+        with get_db_context() as conn:
+            cols = {r['name'] for r in conn.execute('PRAGMA table_info(ai_providers)').fetchall()}
+            tables = {r['name'] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()}
+        assert 'api_key' in cols
+        assert 'user_ai_providers' not in tables
 
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'custom'
-        assert config['ai_model'] == 'my-custom-model'
-        assert config['ai_api_key'] == 'sk-custom-key'
-        assert config['ai_base_url'] == PUBLIC_BASE_URL
-
-    def test_switch_model_keeps_key_and_base_url(self, client, test_user, temp_db):
-        _login(client, test_user)
-        # 先添加另一个当前生效的供应商
-        first = client.post('/admin/ai/providers', json={
-            'provider': 'deepseek', 'api_key': 'sk-deep-active',
-        }).get_json()['id']
-        custom = client.post('/admin/ai/providers', json={
-            'provider': 'custom',
-            'api_key': 'sk-custom-keep',
-            'base_url': PUBLIC_BASE_URL,
-        }).get_json()['id']
-        assert get_user_ai_config(test_user['id'])['ai_provider'] == 'deepseek'
-
-        # 保存模型但不切换当前使用
-        response = client.post(f'/admin/ai/providers/{custom}/model', json={
-            'model': 'model-a', 'activate': False,
-        })
-        assert response.status_code == 200
-        assert response.get_json()['active'] is False
-        saved = get_user_ai_provider(test_user['id'], custom)
-        assert saved['model'] == 'model-a'
-        assert saved['is_active'] is False
-        assert get_user_ai_config(test_user['id'])['ai_provider'] == 'deepseek'
-
-        # 同一供应商换模型并切换为当前使用，密钥和 Base URL 原样保留
-        response = client.post(f'/admin/ai/providers/{custom}/model', json={
-            'model': 'model-b', 'activate': True,
-        })
-        assert response.status_code == 200
-        assert response.get_json()['active'] is True
-        config = get_user_ai_config(test_user['id'])
-        assert config['ai_provider'] == 'custom'
-        assert config['ai_model'] == 'model-b'
-        assert config['ai_api_key'] == 'sk-custom-keep'
-        assert config['ai_base_url'] == PUBLIC_BASE_URL
-        assert get_user_ai_provider(test_user['id'], first)['is_active'] is False
-        stored_keys = _assert_keys_encrypted(test_user['id'])
-        assert if_any_secret_in(stored_keys, 'sk-custom-keep') is False
-
-    def test_model_update_validation_and_cross_user(self, client, test_user, temp_db):
-        _login(client, test_user)
-        config_id = client.post('/admin/ai/providers', json={
-            'provider': 'deepseek', 'api_key': 'sk-deep',
-        }).get_json()['id']
-
-        bad_model = client.post(f'/admin/ai/providers/{config_id}/model', json={
-            'model': 'does-not-exist',
-        })
-        assert bad_model.status_code == 400
-        assert '模型' in bad_model.get_json()['error']
-        assert get_user_ai_provider(test_user['id'], config_id)['has_model'] is True
-
-        from backend.models import get_provider
-        empty_model = client.post(f'/admin/ai/providers/{config_id}/model', json={
-            'model': '',
-        })
-        assert empty_model.status_code == 200
-        assert empty_model.get_json()['model'] == get_provider('deepseek')['default_model']
-
-        # 停用供应商不允许切换模型
-        frozen_id = _create_custom_provider('frozen-model-provider', enabled=False)
-        _create_custom_model(frozen_id, 'frozen-model')
-        from backend.models import save_user_ai_provider as save_cfg
-        frozen_cfg = save_cfg(
-            test_user['id'], 'frozen-model-provider', 'frozen-model',
-            api_key='sk-frozen', activate=False,
-        )['id']
-        disabled = client.post(f'/admin/ai/providers/{frozen_cfg}/model', json={
-            'model': 'frozen-model',
-            'activate': False,
-        })
-        assert disabled.status_code == 400
-        assert '已停用' in disabled.get_json()['error']
-
-        # 跨用户越权
-        from werkzeug.security import generate_password_hash
-        other_id = create_user('model_other', generate_password_hash('OtherPass123!'))
-        assert get_user_by_id(other_id)
-        client.post('/logout')
-        _login(client, {'username': 'model_other', 'password': 'OtherPass123!'})
-        assert client.post(f'/admin/ai/providers/{config_id}/model', json={
-            'model': 'deepseek-flash',
-        }).status_code == 404
-
-    def test_page_has_separate_provider_key_and_model_sections(
-            self, client, test_user, temp_db):
-        _login(client, test_user)
-        client.post('/admin/ai/providers', json={
-            'provider': 'deepseek', 'api_key': 'sk-deep-page',
-        })
-        page = client.get('/admin/ai/configure').get_data(as_text=True)
-        assert '添加供应商密钥' not in page
-        assert '+ 添加供应商' in page
-        assert 'data-action="open-provider-dialog"' in page
-        assert 'id="providerDialog"' in page
-        assert 'id="providerDialogTitle"' in page
-        assert 'data-action="edit-config"' in page
-        assert '选择模型' in page
-        assert 'id="modelConfigSelect"' in page
-        assert 'id="aiModel"' in page
-        assert 'id="aiModelCustom"' in page
-        assert 'data-action="save-provider-model"' in page
-        # 供应商编辑弹窗中只配置密钥/Base URL，不包含模型字段
-        provider_form = page.split('<dialog id="providerDialog"', 1)[1].split('</dialog>', 1)[0]
-        assert 'id="baseUrlItem"' in provider_form
-        assert 'id="apiKey"' in provider_form
-        assert 'id="aiModel"' not in provider_form
-        assert 'id="aiModelCustom"' not in provider_form
-        assert 'sk-deep-page' not in page
-
-
-def if_any_secret_in(values, secret):
-    return any(secret in (value or '') for value in values)
+    def test_provider_api_key_helper_exported(self):
+        from backend import models
+        assert callable(models.get_provider_api_key)

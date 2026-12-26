@@ -109,6 +109,16 @@
         document.getElementById('providerAllowCustom').checked = !!provider.allow_custom_model;
         document.getElementById('providerRequiresBaseUrl').checked = !!provider.requires_base_url;
         document.getElementById('providerDriver').value = provider.driver;
+        var keyInput = document.getElementById('providerApiKey');
+        if (keyInput) keyInput.value = '';
+        var clearBox = document.getElementById('providerClearApiKey');
+        if (clearBox) clearBox.checked = false;
+        var keyHint = document.getElementById('providerApiKeyHint');
+        if (keyHint) {
+            keyHint.textContent = provider.has_api_key
+                ? '当前已保存密钥：' + (provider.api_key_masked || '已配置') + '。留空则不修改，输入新密钥则覆盖。'
+                : '尚未配置密钥。填入后该供应商下的所有模型共用此密钥，密钥会加密存储。';
+        }
 
         document.getElementById('providerDialog').showModal();
     }
@@ -127,6 +137,14 @@
             allow_custom_model: document.getElementById('providerAllowCustom').checked,
             requires_base_url: document.getElementById('providerRequiresBaseUrl').checked
         };
+        var apiKeyInput = document.getElementById('providerApiKey');
+        if (apiKeyInput && apiKeyInput.value.trim()) {
+            payload.api_key = apiKeyInput.value.trim();
+        }
+        var clearKeyBox = document.getElementById('providerClearApiKey');
+        if (clearKeyBox && clearKeyBox.checked) {
+            payload.clear_api_key = true;
+        }
 
         button.disabled = true;
         try {

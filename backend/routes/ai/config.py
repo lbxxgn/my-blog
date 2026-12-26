@@ -13,9 +13,8 @@ from backend.ai_services.embeddings import (
 from backend.models import (
     get_db_context,
     get_provider,
+    get_provider_api_key,
     get_user_ai_config, update_user_ai_config,
-    get_user_ai_provider,
-    list_user_ai_providers,
     get_ai_tag_history,
     get_ai_usage_stats,
     resolve_model_selection,
@@ -31,37 +30,6 @@ from backend.logger import log_operation, log_error
 from . import ai_bp, logger, _heuristic_title, _heuristic_summary, _heuristic_type, _heuristic_tags, _pick_category, _run_structured_prompt, _parse_json_block  # noqa: F401
 
 
-def _saved_ai_config_views(user_id, supported_providers):
-    providers_by_slug = {provider['id']: provider for provider in supported_providers}
-    views = []
-    for item in list_user_ai_providers(user_id):
-        provider = providers_by_slug.get(item['provider'])
-        provider_name = provider['name'] if provider else f"{item['provider']}（已删除）"
-        provider_enabled = bool(provider and provider['enabled'])
-        model_display = item['model'] or '未选择模型'
-        if provider and item['model']:
-            for model in provider.get('model_details') or []:
-                if model.get('model_id') == item['model']:
-                    display = model.get('display_name')
-                    if display and display != item['model']:
-                        model_display = f"{display} ({item['model']})"
-                    break
-        views.append({
-            'id': item['id'],
-            'provider': item['provider'],
-            'provider_name': provider_name,
-            'provider_enabled': provider_enabled,
-            'model': item['model'],
-            'has_model': bool(item['model']),
-            'model_display': model_display,
-            'base_url': item['base_url'] or '',
-            'api_key_masked': item['api_key_masked'],
-            'has_api_key': item['has_api_key'],
-            'is_active': item['is_active'],
-        })
-    return views
-
-
 @ai_bp.route('/configure', methods=['GET', 'POST'])
 @login_required
 def ai_settings():
@@ -73,27 +41,35 @@ def ai_settings():
     user_id = session.get('user_id')
 
     if request.method == 'GET':
-        # 获取用户当前AI配置
-        ai_config = get_user_ai_config(user_id)
+        # 运行期配置含解密后的有效密钥，仅提取必要公开字段传给模板，禁止明文密钥进入页面
+        runtime_config = get_user_ai_config(user_id) or {}
+        with get_db_context() as conn:
+            personal_row = conn.execute(
+                'SELECT ai_api_key FROM users WHERE id = ?', (user_id,)
+            ).fetchone()
+        personal_raw = personal_row['ai_api_key'] if personal_row else None
+        from backend.utils.secret_box import decrypt_secret
+        personal_key_masked = mask_secret(decrypt_secret(personal_raw)) if personal_raw else ''
+
+        ai_config_public = {
+            'ai_tag_generation_enabled': bool(runtime_config.get('ai_tag_generation_enabled', True)),
+            'ai_provider': runtime_config.get('ai_provider') or 'dashscope',
+            'ai_model': runtime_config.get('ai_model') or '',
+            'ai_base_url': runtime_config.get('ai_base_url') or '',
+        }
+        current_provider = get_provider(ai_config_public['ai_provider']) or {}
         embedding_config = get_embedding_config(user_id)
         supported_providers = TagGenerator.get_supported_providers()
-
-        # 获取使用统计
         stats = get_ai_usage_stats(user_id)
 
-        ai_config_public = dict(ai_config or {})
-        ai_config_public.pop('ai_api_key', None)
-        saved_ai_configs = _saved_ai_config_views(user_id, supported_providers)
-        active_ai_config = next(
-            (item for item in saved_ai_configs if item['is_active']), None)
-
         return render_template('admin/ai_settings.html',
-                             ai_config=ai_config,
+                             ai_config=ai_config_public,
                              ai_config_public=ai_config_public,
-                             saved_ai_configs=saved_ai_configs,
-                             active_ai_config=active_ai_config,
+                             current_provider=current_provider,
+                             personal_api_key_masked=personal_key_masked,
+                             has_personal_api_key=bool(personal_raw),
                              embedding_config=embedding_config,
-                             ai_api_key_masked=mask_secret((ai_config or {}).get('ai_api_key')),
+                             ai_api_key_masked='',
                              embedding_api_key_masked=mask_secret((embedding_config or {}).get('api_key')),
                              embedding_default_base_url=EMBEDDING_DEFAULT_BASE_URL,
                              embedding_default_model=EMBEDDING_DEFAULT_MODEL,
@@ -135,6 +111,11 @@ def ai_settings():
                 api_key = (data['ai_api_key'] or '').strip()
                 if api_key:
                     ai_config['ai_api_key'] = api_key
+            elif provider_changed:
+                # 切换供应商时未填个人覆盖密钥，清空旧供应商的个人密钥，改用新供应商配置的密钥
+                ai_config['clear_ai_api_key'] = True
+            if data.get('clear_ai_api_key'):
+                ai_config['clear_ai_api_key'] = True
 
             # 供应商或模型发生变化时，校验组合并按需回填默认模型
             if 'ai_provider' in data or 'ai_model' in data:
@@ -234,72 +215,58 @@ def test_ai_config():
     测试AI配置API
 
     支持两种模式：
-    1. 测试表单中的配置（POST请求体中提供）
+    1. 测试表单中的配置（POST请求体中提供 provider / model / 可选个人 key）
     2. 测试数据库中保存的配置
+    密钥留空时优先回退到该供应商在目录中配置的 API 密钥。
     """
     try:
         user_id = session.get('user_id')
-
-        # 尝试从请求体获取配置（表单中的值）
         form_config = request.get_json(silent=True) or {}
-        config_id = form_config.get('ai_config_id')
+        form_base_url = (form_config.get('ai_base_url') or '').strip()
 
-        if config_id not in (None, ''):
+        if form_base_url:
             try:
-                saved = get_user_ai_provider(user_id, int(config_id), include_secret=True)
-            except (TypeError, ValueError):
-                saved = None
-            if not saved:
-                return jsonify({'success': False, 'message': '配置不存在'}), 404
-            form_base_url = (
-                (form_config.get('ai_base_url') or '').strip()
-                if 'ai_base_url' in form_config
-                else (saved.get('base_url') or '')
-            ).strip()
-            if form_base_url:
-                try:
-                    validate_ai_base_url(form_base_url)
-                except UnsafeBaseUrlError as e:
-                    return jsonify({'success': False, 'message': str(e)}), 400
+                validate_ai_base_url(form_base_url)
+            except UnsafeBaseUrlError as e:
+                return jsonify({'success': False, 'message': str(e)}), 400
+
+        saved_config = get_user_ai_config(user_id) or {}
+
+        if form_config.get('ai_api_key') or form_config.get('ai_provider'):
+            provider_slug = form_config.get('ai_provider') or saved_config.get('ai_provider') or 'dashscope'
+            api_key = (form_config.get('ai_api_key') or '').strip()
+            if not api_key:
+                if provider_slug == saved_config.get('ai_provider'):
+                    # 同一供应商下用户可能有个人覆盖密钥（非空即已保存在 users）
+                    with get_db_context() as conn:
+                        prow = conn.execute(
+                            'SELECT ai_api_key FROM users WHERE id = ?', (user_id,)
+                        ).fetchone()
+                    from backend.utils.secret_box import decrypt_secret
+                    if prow and prow['ai_api_key']:
+                        api_key = decrypt_secret(prow['ai_api_key'])
+                if not api_key:
+                    api_key = get_provider_api_key(provider_slug) or ''
             ai_config = {
                 'ai_tag_generation_enabled': True,
-                'ai_provider': form_config.get('ai_provider') or saved['provider'],
-                'ai_api_key': (form_config.get('ai_api_key') or '').strip() or saved.get('api_key'),
-                'ai_model': form_config.get('ai_model') or saved.get('model'),
+                'ai_provider': provider_slug,
+                'ai_api_key': api_key,
+                'ai_model': form_config.get('ai_model') or (
+                    saved_config.get('ai_model') if provider_slug == saved_config.get('ai_provider') else None
+                ),
                 'ai_base_url': form_base_url or None,
             }
-            if not ai_config['ai_model']:
-                return jsonify({'success': False, 'message': '请先为该供应商选择模型'}), 400
-        elif form_config.get('ai_api_key'):
-            # SSRF 防护：测试接口允许携带任意 base_url，必须先校验
-            form_base_url = (form_config.get('ai_base_url') or '').strip()
-            if form_base_url:
-                try:
-                    validate_ai_base_url(form_base_url)
-                except UnsafeBaseUrlError as e:
-                    return jsonify({'success': False, 'message': str(e)}), 400
-            # 使用表单中的配置进行测试
-            ai_config = {
-                'ai_tag_generation_enabled': True,
-                'ai_provider': form_config.get('ai_provider', 'dashscope'),
-                'ai_api_key': form_config.get('ai_api_key'),
-                'ai_model': form_config.get('ai_model'),
-                'ai_base_url': form_base_url or None
-            }
         else:
-            # 使用数据库中保存的配置
-            ai_config = get_user_ai_config(user_id)
-
-            if not ai_config:
-                return jsonify({
-                    'success': False,
-                    'message': '未配置API密钥，请先在下方输入密钥'
-                })
+            ai_config = saved_config
             ai_config['ai_tag_generation_enabled'] = True
 
-        # 测试配置
-        result = TagGenerator.test_user_config(ai_config)
+        if not ai_config.get('ai_api_key'):
+            return jsonify({
+                'success': False,
+                'message': '未配置API密钥，请先在「AI 供应商」中填写密钥，或在此页填写个人密钥'
+            })
 
+        result = TagGenerator.test_user_config(ai_config)
         return jsonify(result)
 
     except Exception as e:
@@ -307,6 +274,7 @@ def test_ai_config():
             'success': False,
             'message': f'测试失败: {str(e)}'
         })
+
 
 @ai_bp.route('/embedding/test', methods=['POST'])
 @login_required

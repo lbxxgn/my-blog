@@ -17,6 +17,8 @@ import sqlite3
 from typing import Any, Dict, List, Optional
 
 from .db import get_db_context
+from backend.utils.secret_box import decrypt_secret, encrypt_secret, mask_secret
+from backend.utils.sqlite_schema import add_columns_if_missing
 from backend.ai_services.provider_defaults import (
     DEFAULT_CATALOG,
     currency_symbol,
@@ -27,6 +29,7 @@ __all__ = [
     'CatalogError',
     'ensure_ai_catalog_tables',
     'get_catalog',
+    'get_provider_api_key',
     'get_provider',
     'get_model',
     'resolve_provider',
@@ -156,6 +159,7 @@ def ensure_ai_catalog_tables(seed: bool = True) -> None:
                     description TEXT,
                     driver TEXT NOT NULL,
                     base_url TEXT,
+                    api_key TEXT,
                     currency TEXT NOT NULL DEFAULT 'CNY',
                     allow_custom_model BOOLEAN DEFAULT 0,
                     requires_base_url BOOLEAN DEFAULT 0,
@@ -188,6 +192,7 @@ def ensure_ai_catalog_tables(seed: bool = True) -> None:
                 'CREATE INDEX IF NOT EXISTS idx_ai_models_provider '
                 'ON ai_models(provider_id, sort_order, id)'
             )
+            add_columns_if_missing(conn, 'ai_providers', [('api_key', 'TEXT')])
             conn.commit()
 
             if seed:
@@ -271,6 +276,8 @@ def _row_to_provider(row) -> Dict[str, Any]:
         'description': row['description'] or '',
         'driver': row['driver'],
         'base_url': row['base_url'],
+        'has_api_key': bool(row['api_key']) if 'api_key' in row.keys() else False,
+        'api_key_masked': mask_secret(row['api_key']) if ('api_key' in row.keys() and row['api_key']) else '',
         'currency': row['currency'] or 'CNY',
         'currency_symbol': currency_symbol(row['currency'] or 'CNY'),
         'allow_custom_model': bool(row['allow_custom_model']),
@@ -315,14 +322,6 @@ def _usage_counts(conn):
             _add(row['id'], row['ai_provider'], row['ai_model'] or '')
     except sqlite3.OperationalError:
         pass
-    try:
-        rows = conn.execute(
-            'SELECT user_id, provider, model FROM user_ai_providers'
-        ).fetchall()
-        for row in rows:
-            _add(row['user_id'], row['provider'], row['model'] or '')
-    except sqlite3.OperationalError:
-        pass
     return (
         {key: len(value) for key, value in provider_users.items()},
         {key: len(value) for key, value in model_users.items()},
@@ -350,6 +349,8 @@ def _catalog_from_defaults() -> List[Dict[str, Any]]:
         default_model = _resolve_default_model(models)
         catalog.append({
             **{k: v for k, v in provider.items() if k != 'models'},
+            'has_api_key': False,
+            'api_key_masked': '',
             'id': provider['slug'],
             'provider_pk': None,
             'currency_symbol': currency_symbol(provider.get('currency') or 'CNY'),
@@ -365,6 +366,20 @@ def _catalog_from_defaults() -> List[Dict[str, Any]]:
             ],
         })
     return catalog
+
+
+def get_provider_api_key(slug: str) -> Optional[str]:
+    """读取供应商配置的 API 密钥（解密后的明文，仅供后端运行期使用，不外传）。"""
+    if not slug:
+        return None
+    ensure_ai_catalog_tables()
+    with get_db_context() as conn:
+        row = conn.execute(
+            'SELECT api_key FROM ai_providers WHERE slug = ?', (slug,)
+        ).fetchone()
+    if not row or 'api_key' not in row.keys() or not row['api_key']:
+        return None
+    return decrypt_secret(row['api_key'])
 
 
 def get_catalog(include_disabled: bool = True) -> List[Dict[str, Any]]:
@@ -533,13 +548,6 @@ def _provider_usage(conn, slug: str) -> int:
         user_ids.update(row['id'] for row in rows)
     except sqlite3.OperationalError:
         pass
-    try:
-        rows = conn.execute(
-            'SELECT user_id FROM user_ai_providers WHERE provider = ?', (slug,)
-        ).fetchall()
-        user_ids.update(row['user_id'] for row in rows)
-    except sqlite3.OperationalError:
-        pass
     return len(user_ids)
 
 
@@ -551,14 +559,6 @@ def _model_usage(conn, slug: str, model_id: str) -> int:
             (slug, model_id)
         ).fetchall()
         user_ids.update(row['id'] for row in rows)
-    except sqlite3.OperationalError:
-        pass
-    try:
-        rows = conn.execute(
-            'SELECT user_id FROM user_ai_providers WHERE provider = ? AND model = ?',
-            (slug, model_id)
-        ).fetchall()
-        user_ids.update(row['user_id'] for row in rows)
     except sqlite3.OperationalError:
         pass
     return len(user_ids)
@@ -616,16 +616,20 @@ def create_provider(data: Dict[str, Any]) -> int:
         data.get('base_url'),
         required=not requires_base_url,
     )
+    api_key_raw = str(data.get('api_key') or '').strip()
+    if len(api_key_raw) > 512 or '\n' in api_key_raw or '\r' in api_key_raw:
+        raise CatalogError('API 密钥格式不正确')
+    api_key_enc = encrypt_secret(api_key_raw) if api_key_raw else None
 
     with get_db_context() as conn:
         try:
             cursor = conn.execute('''
                 INSERT INTO ai_providers
-                    (slug, name, description, driver, base_url, currency,
+                    (slug, name, description, driver, base_url, api_key, currency,
                      allow_custom_model, requires_base_url, enabled, is_builtin, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             ''', (
-                slug, name, description, driver, base_url, currency,
+                slug, name, description, driver, base_url, api_key_enc, currency,
                 1 if allow_custom_model else 0,
                 1 if requires_base_url else 0,
                 1 if enabled else 0,
@@ -684,6 +688,16 @@ def update_provider(provider_id: int, data: Dict[str, Any]) -> None:
             )
             updates.append('base_url = ?')
             params.append(base_url)
+
+        if 'api_key' in data:
+            api_key_raw = str(data.get('api_key') or '').strip()
+            if len(api_key_raw) > 512 or '\n' in api_key_raw or '\r' in api_key_raw:
+                raise CatalogError('API 密钥格式不正确')
+            if api_key_raw:
+                updates.append('api_key = ?')
+                params.append(encrypt_secret(api_key_raw))
+            elif data.get('clear_api_key'):
+                updates.append('api_key = NULL')
 
         if not updates:
             raise CatalogError('没有需要更新的字段')

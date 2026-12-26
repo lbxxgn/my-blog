@@ -65,6 +65,8 @@ MIGRATIONS = [
     ('027_companion_profile_sources', '完整画像来源统计：资料卡与记忆数量', 'backend.migrations.migrate_companion_profile_sources', 'migrate'),
     ('028_companion_legacy_cleanup', '清理旧版候选记忆表、旧断言列与旧队列任务', 'backend.migrations.migrate_companion_legacy_cleanup', 'migrate'),
     ('029_user_ai_providers', '用户多供应商 AI 配置（每用户可保存多个供应商密钥并切换当前模型）', 'backend.migrations.migrate_user_ai_providers', 'migrate'),
+    ('030_ai_provider_api_key', '供应商目录增加加密 API 密钥字段（ai_providers.api_key）', 'backend.migrations.migrate_ai_provider_api_key', 'migrate'),
+    ('031_drop_user_ai_providers', '移除冗余的用户多供应商密钥表，密钥统一挂在供应商上', 'backend.migrations.migrate_drop_user_ai_providers', 'migrate'),
 ]
 
 

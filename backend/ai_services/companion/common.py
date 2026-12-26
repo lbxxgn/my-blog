@@ -11,26 +11,30 @@ class CompanionAINotConfigured(Exception):
 
 
 def _provider_from_saved_model(user_id, model_name):
-    """优先按模型名反查用户已保存的多供应商配置，命中则直接使用对应供应商的密钥与 Base URL。"""
+    """按模型名匹配目录中启用该模型的供应商，并使用该供应商配置的密钥创建实例。"""
     model_name = (model_name or '').strip()
     if not model_name:
         return None
     try:
-        from backend.models import get_provider, list_user_ai_providers
+        from backend.models import get_catalog, get_provider_api_key, get_user_ai_config
         config = get_user_ai_config(user_id)
-        if not config or not config.get('ai_tag_generation_enabled') or not config.get('ai_api_key'):
+        if not config or not config.get('ai_tag_generation_enabled'):
             return None
-        for item in list_user_ai_providers(user_id, include_secret=True):
-            if item.get('model') != model_name or not item.get('api_key'):
+        for provider_info in get_catalog(include_disabled=False):
+            enabled_models = provider_info.get('models') or []
+            if model_name not in enabled_models:
                 continue
-            provider_info = get_provider(item['provider'])
-            if not provider_info or not provider_info.get('enabled'):
+            if provider_info['id'] == config.get('ai_provider') and config.get('ai_api_key'):
+                # 当前所选供应商直接复用运行期配置（含个人覆盖密钥与 Base URL）
+                return None
+            api_key = get_provider_api_key(provider_info['id'])
+            if not api_key:
                 continue
             return TagGenerator.create_provider(
-                item['provider'],
-                item['api_key'],
+                provider_info['id'],
+                api_key,
                 model_name,
-                base_url=item.get('base_url'),
+                base_url=provider_info.get('base_url') if provider_info.get('requires_base_url') else None,
             )
     except Exception:
         return None

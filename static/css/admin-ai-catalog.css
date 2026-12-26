@@ -445,3 +445,16 @@ button:disabled {
     }
 
 }
+
+.catalog-inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    font-weight: 400;
+    font-size: 13px;
+    color: var(--text-muted, #666);
+}
+.catalog-inline-check[hidden] {
+    display: none;
+}

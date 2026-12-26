@@ -106,8 +106,8 @@ class TagGenerator:
                 }
 
             if catalog_provider.get('requires_base_url'):
-                # 由用户填写 Base URL，保留旧 custom 行为
-                resolved_base_url = base_url or None
+                # 优先使用用户指定地址，其次回退到供应商目录中的 Base URL
+                resolved_base_url = base_url or catalog_provider.get('base_url') or None
             else:
                 resolved_base_url = catalog_provider.get('base_url') or None
 

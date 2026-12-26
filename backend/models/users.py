@@ -9,11 +9,6 @@ import logging
 import json
 
 from .db import get_db_context
-from .user_ai_providers import (
-    apply_legacy_user_ai_config_update,
-    delete_user_ai_configs_conn,
-    ensure_user_ai_providers_table,
-)
 from backend.utils.secret_box import decrypt_secret, encrypt_secret, is_encrypted
 
 # Setup logger
@@ -254,7 +249,6 @@ def delete_user(user_id):
             cursor = conn.cursor()
             # 先将该用户的文章设为无作者
             cursor.execute('UPDATE posts SET author_id = NULL WHERE author_id = ?', (user_id,))
-            delete_user_ai_configs_conn(conn, user_id)
             # 删除用户
             cursor.execute('DELETE FROM users WHERE id = ?', (user_id,))
             # 检查是否删除了行
@@ -270,14 +264,14 @@ def delete_user(user_id):
 
 def get_user_ai_config(user_id):
     """
-    获取当前生效的 AI 配置。
+    获取用户当前生效的 AI 配置。
 
-    优先读取多供应商配置表中 ``is_active=1`` 的配置；没有配置时回退到
-    ``users`` 表的兼容列（尚未迁移或刚创建的用户）。
+    模型与 Base URL 来自 ``users`` 表的选择；API 密钥优先使用个人覆盖密钥，
+    个人未配置时自动使用供应商目录（``ai_providers.api_key``）上的密钥。
+    返回的 ``ai_api_key`` 为解密后的运行期密钥，禁止直接渲染到页面。
     """
-    ensure_user_ai_providers_table()
     with get_db_context() as conn:
-        user_row = conn.execute(
+        row = conn.execute(
             '''
             SELECT ai_tag_generation_enabled, ai_provider, ai_model,
                    ai_api_key, ai_base_url
@@ -285,49 +279,11 @@ def get_user_ai_config(user_id):
             ''',
             (user_id,),
         ).fetchone()
-        if not user_row:
+        if not row:
             return None
 
-        active_row = conn.execute(
-            '''
-            SELECT * FROM user_ai_providers
-            WHERE user_id = ? AND TRIM(COALESCE(model, '')) != ''
-            ORDER BY is_active DESC, updated_at DESC, id DESC
-            LIMIT 1
-            ''',
-            (user_id,),
-        ).fetchone()
-
-        enabled = (
-            bool(user_row['ai_tag_generation_enabled'])
-            if user_row['ai_tag_generation_enabled'] is not None else True
-        )
-
-        if active_row:
-            raw_key = active_row['api_key']
-            if raw_key and not is_encrypted(raw_key):
-                encrypted = encrypt_secret(raw_key)
-                conn.execute(
-                    'UPDATE user_ai_providers SET api_key = ? WHERE id = ?',
-                    (encrypted, active_row['id']),
-                )
-                if active_row['is_active']:
-                    conn.execute(
-                        'UPDATE users SET ai_api_key = ? WHERE id = ?',
-                        (encrypted, user_id),
-                    )
-                raw_key = encrypted
-            return {
-                'ai_tag_generation_enabled': enabled,
-                'ai_provider': active_row['provider'] or 'dashscope',
-                'ai_api_key': decrypt_secret(raw_key),
-                'ai_model': active_row['model'] or 'qwen-turbo',
-                'ai_base_url': active_row['base_url'],
-                'ai_config_id': active_row['id'],
-            }
-
-        raw_key = user_row['ai_api_key']
-        # 历史明文密钥在首次读取时自动升级为密文
+        raw_key = row['ai_api_key']
+        # 历史明文个人密钥在首次读取时自动升级为密文
         if raw_key and not is_encrypted(raw_key):
             encrypted = encrypt_secret(raw_key)
             conn.execute(
@@ -335,22 +291,65 @@ def get_user_ai_config(user_id):
                 (encrypted, user_id),
             )
             raw_key = encrypted
-        return {
-            'ai_tag_generation_enabled': enabled,
-            'ai_provider': user_row['ai_provider'] or 'dashscope',
-            'ai_api_key': decrypt_secret(raw_key),
-            'ai_model': user_row['ai_model'] or 'qwen-turbo',
-            'ai_base_url': user_row['ai_base_url'],
-        }
+
+    personal_key = decrypt_secret(raw_key) if raw_key else None
+    provider_slug = row['ai_provider'] or 'dashscope'
+    effective_key = personal_key
+    if not effective_key:
+        from .ai_catalog import get_provider_api_key
+        effective_key = get_provider_api_key(provider_slug)
+
+    return {
+        'ai_tag_generation_enabled': (
+            bool(row['ai_tag_generation_enabled'])
+            if row['ai_tag_generation_enabled'] is not None else True
+        ),
+        'ai_provider': provider_slug,
+        'ai_api_key': effective_key,
+        'ai_model': row['ai_model'] or 'qwen-turbo',
+        'ai_base_url': row['ai_base_url'],
+    }
 
 
 def update_user_ai_config(user_id, ai_config):
     """
-    更新用户的 AI 配置（兼容旧的单配置写入接口）。
+    更新用户的 AI 配置。
 
-    写入/切换多供应商配置表中的当前供应商，并同步 ``users`` 表的兼容列。
+    ``ai_api_key`` 仅在非空时作为个人覆盖密钥保存；传 ``clear_ai_api_key=True``
+    可清空个人覆盖密钥，恢复使用供应商目录上的密钥。
     """
-    return apply_legacy_user_ai_config_update(user_id, ai_config)
+    with get_db_context() as conn:
+        updates = []
+        params = []
+
+        if 'ai_tag_generation_enabled' in ai_config:
+            updates.append('ai_tag_generation_enabled = ?')
+            params.append(1 if ai_config['ai_tag_generation_enabled'] else 0)
+        if 'ai_provider' in ai_config:
+            updates.append('ai_provider = ?')
+            params.append(ai_config['ai_provider'])
+        if 'ai_model' in ai_config:
+            updates.append('ai_model = ?')
+            params.append(ai_config['ai_model'])
+        if ai_config.get('ai_api_key'):
+            updates.append('ai_api_key = ?')
+            params.append(encrypt_secret(str(ai_config['ai_api_key']).strip()))
+        elif ai_config.get('clear_ai_api_key'):
+            updates.append('ai_api_key = NULL')
+        if 'ai_base_url' in ai_config:
+            updates.append('ai_base_url = ?')
+            params.append(ai_config['ai_base_url'])
+
+        if not updates:
+            return False
+
+        updates.append('updated_at = CURRENT_TIMESTAMP')
+        params.append(user_id)
+        cursor = conn.execute(
+            f"UPDATE users SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
+        return cursor.rowcount > 0
 
 
 def save_ai_tag_history(post_id=None, user_id=None, prompt=None, generated_tags=None,
