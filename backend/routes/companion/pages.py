@@ -108,7 +108,7 @@ def api_companion_settings():
     for key in ('excluded_category_ids', 'excluded_tag_ids'):
         if key in data and not isinstance(data[key], list):
             return jsonify({'success': False, 'error': f'{key} 应为 ID 数组'}), 400
-    for key in ('persona_prompt', 'chat_thinking_level', 'chat_model'):
+    for key in ('persona_prompt', 'chat_thinking_level', 'chat_model', 'preferred_name', 'about_user'):
         if key in data and not isinstance(data[key], str):
             return jsonify({'success': False, 'error': f'{key} 应为字符串'}), 400
     try:
@@ -123,6 +123,8 @@ def api_companion_settings():
             persona_prompt=data.get('persona_prompt', current.get('persona_prompt', '')),
             chat_thinking_level=data.get('chat_thinking_level', current.get('chat_thinking_level', 'auto')),
             chat_model=data.get('chat_model', current.get('chat_model', '')),
+            preferred_name=data.get('preferred_name', current.get('preferred_name', '')),
+            about_user=data.get('about_user', current.get('about_user', '')),
         )
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400

@@ -92,6 +92,9 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
 
     persona = (sections.get('persona_prompt') or '').strip()
     system_parts = [persona or DEFAULT_COMPANION_PERSONA, _COMPANION_STYLE_GUIDE]
+    about_user = (sections.get('about_user') or '').strip()
+    if about_user:
+        system_parts.append(about_user)
     system_prompt = '\n\n'.join(system_parts)
 
     history_turns = _merge_chat_turns(sections.get('history_turns') or [])
