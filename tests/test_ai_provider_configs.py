@@ -645,15 +645,21 @@ class TestProviderKeyAndModelSelection:
             'provider': 'deepseek', 'api_key': 'sk-deep-page',
         })
         page = client.get('/admin/ai/configure').get_data(as_text=True)
-        assert '添加供应商密钥' in page
-        assert '保存供应商密钥' in page
+        assert '添加供应商密钥' not in page
+        assert '+ 添加供应商' in page
+        assert 'data-action="open-provider-dialog"' in page
+        assert 'id="providerDialog"' in page
+        assert 'id="providerDialogTitle"' in page
+        assert 'data-action="edit-config"' in page
         assert '选择模型' in page
         assert 'id="modelConfigSelect"' in page
         assert 'id="aiModel"' in page
         assert 'id="aiModelCustom"' in page
         assert 'data-action="save-provider-model"' in page
-        # 供应商密钥表单本身不再包含模型字段
-        provider_form = page.split('id="providerFormTitle"', 1)[1].split('id="modelSection"', 1)[0]
+        # 供应商编辑弹窗中只配置密钥/Base URL，不包含模型字段
+        provider_form = page.split('<dialog id="providerDialog"', 1)[1].split('</dialog>', 1)[0]
+        assert 'id="baseUrlItem"' in provider_form
+        assert 'id="apiKey"' in provider_form
         assert 'id="aiModel"' not in provider_form
         assert 'id="aiModelCustom"' not in provider_form
         assert 'sk-deep-page' not in page

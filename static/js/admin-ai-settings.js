@@ -77,6 +77,26 @@
         item.classList.toggle('u-hidden', !(provider && provider.requires_base_url));
     }
 
+    function showProviderDialog() {
+        var dialog = document.getElementById('providerDialog');
+        if (!dialog) return;
+        if (typeof dialog.showModal === 'function') {
+            if (!dialog.open) dialog.showModal();
+        } else {
+            dialog.setAttribute('open', 'open');
+        }
+    }
+
+    function hideProviderDialog() {
+        var dialog = document.getElementById('providerDialog');
+        if (!dialog) return;
+        if (typeof dialog.close === 'function') {
+            if (dialog.open) dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
+    }
+
     function resetProviderForm() {
         editingId = null;
         var hiddenId = document.getElementById('aiConfigId');
@@ -84,27 +104,36 @@
         var baseUrlInput = document.getElementById('aiBaseUrl');
         var apiKeyInput = document.getElementById('apiKey');
         var apiKeyHint = document.getElementById('apiKeyHint');
-        var title = document.getElementById('providerFormTitle');
+        var title = document.getElementById('providerDialogTitle');
         var activate = document.getElementById('aiConfigActivate');
         var saveBtn = document.querySelector('[data-action="save-provider-config"]');
-        var cancelBtn = document.querySelector('[data-action="cancel-edit"]');
         var testResult = document.getElementById('testResult');
         if (!providerSelect || !baseUrlInput || !apiKeyInput || !activate) return;
 
         if (hiddenId) hiddenId.value = '';
         providerSelect.disabled = false;
-        populateProviderSelect(currentConfig && currentConfig.ai_provider);
+        populateProviderSelect();
         updateBaseUrlVisibility();
 
         baseUrlInput.value = '';
         apiKeyInput.value = '';
         apiKeyInput.placeholder = 'sk-...';
         if (apiKeyHint) apiKeyHint.textContent = DEFAULT_KEY_HINT;
-        if (title) title.textContent = '添加供应商密钥';
-        if (saveBtn) saveBtn.textContent = '保存供应商密钥';
-        if (cancelBtn) cancelBtn.classList.add('u-hidden');
+        if (title) title.textContent = '添加供应商';
+        if (saveBtn) saveBtn.textContent = '保存供应商';
         if (testResult) testResult.style.display = 'none';
         setActivateState(savedConfigs.length === 0, savedConfigs.length === 0);
+    }
+
+    function openAddProviderDialog() {
+        resetProviderForm();
+        var providerSelect = document.getElementById('aiProvider');
+        if (providerSelect && !providerSelect.value) {
+            var resultDiv = document.getElementById('savedConfigResult');
+            showError(resultDiv, null, '所有供应商都已添加密钥，可直接编辑已有供应商');
+            return;
+        }
+        showProviderDialog();
     }
 
     function setActivateState(checked, disabled) {
@@ -118,15 +147,15 @@
     function openEditConfig(id) {
         var config = findSavedConfig(id);
         if (!config) return;
+        resetProviderForm();
         editingId = config.id;
         var hiddenId = document.getElementById('aiConfigId');
         var providerSelect = document.getElementById('aiProvider');
         var baseUrlInput = document.getElementById('aiBaseUrl');
         var apiKeyInput = document.getElementById('apiKey');
         var apiKeyHint = document.getElementById('apiKeyHint');
-        var title = document.getElementById('providerFormTitle');
+        var title = document.getElementById('providerDialogTitle');
         var saveBtn = document.querySelector('[data-action="save-provider-config"]');
-        var cancelBtn = document.querySelector('[data-action="cancel-edit"]');
         var testResult = document.getElementById('testResult');
 
         if (hiddenId) hiddenId.value = String(config.id);
@@ -148,14 +177,11 @@
                 ? '已保存 ' + config.api_key_masked + '；留空保持现有密钥不变，填写则替换为新密钥。'
                 : '该供应商还没有保存密钥，请填写 API 密钥。';
         }
-        if (title) title.textContent = '编辑供应商密钥（' + config.provider_name + '）';
+        if (title) title.textContent = '编辑供应商：' + config.provider_name;
         if (saveBtn) saveBtn.textContent = '保存密钥修改';
-        if (cancelBtn) cancelBtn.classList.remove('u-hidden');
         if (testResult) testResult.style.display = 'none';
         setActivateState(config.is_active, config.is_active);
-        if (title && title.scrollIntoView) {
-            title.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        showProviderDialog();
     }
 
     function populateModelConfigSelect(preferredId) {
@@ -508,6 +534,15 @@
                 updateBaseUrlVisibility();
             });
         }
+        var providerDialog = document.getElementById('providerDialog');
+        if (providerDialog) {
+            providerDialog.addEventListener('click', function (event) {
+                if (event.target === providerDialog) hideProviderDialog();
+            });
+            providerDialog.addEventListener('close', function () {
+                resetProviderForm();
+            });
+        }
         var modelConfigSelect = document.getElementById('modelConfigSelect');
         if (modelConfigSelect) {
             modelConfigSelect.addEventListener('change', function () {
@@ -526,7 +561,8 @@
             else if (action === 'test-config') testConfig();
             else if (action === 'save-provider-config') saveProviderConfig();
             else if (action === 'save-provider-model') saveProviderModel();
-            else if (action === 'cancel-edit') resetProviderForm();
+            else if (action === 'open-provider-dialog') openAddProviderDialog();
+            else if (action === 'close-provider-dialog') hideProviderDialog();
             else if (action === 'activate-config') activateConfig(btn.dataset.id);
             else if (action === 'test-saved-config') testSavedConfig(btn.dataset.id);
             else if (action === 'edit-config') openEditConfig(btn.dataset.id);
