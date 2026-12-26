@@ -184,11 +184,6 @@ class TestPurgeRelationCleanup:
                 (user_id, post_id),
             )
             conn.execute(
-                "INSERT INTO companion_post_analysis (user_id, post_id, content_hash) "
-                "VALUES (?, ?, 'h')",
-                (user_id, post_id),
-            )
-            conn.execute(
                 "INSERT INTO embeddings (source_type, source_id, vector) VALUES ('post', ?, ?)",
                 (post_id, b'1234'),
             )
@@ -220,7 +215,6 @@ class TestPurgeRelationCleanup:
                 ('post_revisions', 'post_id'),
                 ('ai_tag_history', 'post_id'),
                 ('drafts', 'post_id'),
-                ('companion_post_analysis', 'post_id'),
                 ('note_links', 'source_post_id'),
                 ('note_links', 'target_post_id'),
                 ('posts', 'id'),

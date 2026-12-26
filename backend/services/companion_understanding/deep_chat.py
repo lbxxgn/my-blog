@@ -8,7 +8,6 @@ from backend.models import (
     add_companion_user_assertion,
     list_companion_user_assertions,
     list_companion_assertions_for_ai,
-    ensure_confirmed_memory_assertions,
     list_companion_hypotheses,
     get_active_companion_understanding_run,
     update_companion_conversation_summary,
@@ -91,7 +90,6 @@ def _source_from_evidence(ev):
 
 
 def build_assertion_and_hypothesis_context(user_id, query, settings, max_assertions=12, max_hyps=5, concise=False):
-    ensure_confirmed_memory_assertions(user_id)
     assertions = list_companion_assertions_for_ai(user_id, settings, limit=120)
     query_terms = _terms(query)
     generic_self = bool(re.search(r'我|自己|性格|模式|为什么|最近|价值观|选择', query or ''))
@@ -114,7 +112,6 @@ def build_assertion_and_hypothesis_context(user_id, query, settings, max_asserti
     allowed_assertions = []
     for item in chosen_assertions:
         source_label = {
-            'confirmed_memory': '你曾确认过的理解（非你的逐字原话）',
             'chat': '你在对话里明确说的原话',
             'post_chat': '你在某条记录对话中明确说的原话',
             'manual': '你主动写下的事实',

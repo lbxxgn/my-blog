@@ -1,4 +1,4 @@
-"""个人伴侣：设置、长期线索、完整画像、连续对话、决策卡片与月度回顾。 - settings"""
+"""个人伴侣：设置、完整画像、连续对话、决策卡片与月度回顾。 - settings"""
 
 import json
 import re
@@ -191,26 +191,3 @@ def build_companion_scope(user_id, settings, longterm=False, prefix=''):
             )
             params.extend(tag_ids)
     return conditions, params
-
-
-def get_companion_analysis_hash(user_id, post_id):
-    with get_db_context() as conn:
-        row = conn.execute(
-            'SELECT content_hash FROM companion_post_analysis WHERE user_id = ? AND post_id = ?',
-            (user_id, post_id),
-        ).fetchone()
-    return row['content_hash'] if row else None
-
-
-def mark_companion_post_analyzed(user_id, post_id, content_hash):
-    with get_db_context() as conn:
-        conn.execute(
-            '''
-            INSERT INTO companion_post_analysis (user_id, post_id, content_hash)
-            VALUES (?, ?, ?)
-            ON CONFLICT(user_id, post_id) DO UPDATE SET
-                content_hash = excluded.content_hash,
-                analyzed_at = CURRENT_TIMESTAMP
-            ''',
-            (user_id, post_id, content_hash),
-        )

@@ -1,16 +1,11 @@
 """个人成长伴侣：只处理当前用户的博客文章与笔记，不读取知识库。"""
 
-import hashlib
 import logging
 
 from backend.models import (
     get_db_context,
     get_companion_settings,
     get_user_ai_config,
-    get_memory_context,
-    save_memory_candidate,
-    get_companion_analysis_hash,
-    mark_companion_post_analyzed,
     get_general_conversation,
     get_conversation_for_post,
     get_companion_conversation,
@@ -20,11 +15,9 @@ from backend.models import (
     build_companion_scope,
 )
 from backend.utils.text import strip_html_tags, truncate_text
-from backend.ai_services.companion import extract_memory_candidates
 
 logger = logging.getLogger(__name__)
 
-MEMORY_KINDS = {'experience', 'preference', 'theme', 'pattern', 'change'}
 CHAT_MODES = {'chat', 'understand', 'clarify', 'perspective', 'decision'}
 
 
@@ -61,6 +54,23 @@ def get_companion_post(user_id, post_id, settings=None, longterm=False):
     return _prepare_post(row)
 
 
+def _record_usage(user_id, post_id, action, result):
+    ai_config = get_user_ai_config(user_id) or {}
+    save_ai_tag_history(
+        user_id=user_id,
+        post_id=post_id,
+        action=action,
+        provider=ai_config.get('ai_provider'),
+        model_used=result.get('model'),
+        tokens_used=result.get('tokens_used', 0),
+        input_tokens=result.get('input_tokens', 0),
+        output_tokens=result.get('output_tokens', 0),
+        cost=result.get('cost'),
+        currency=result.get('currency', 'USD'),
+        result_preview='',
+    )
+
+
 def list_companion_posts(user_id, limit=50):
     settings = get_companion_settings(user_id)
     if not settings.get('enabled'):
@@ -79,87 +89,6 @@ def list_companion_posts(user_id, limit=50):
             params,
         ).fetchall()
     return [_prepare_post(row) for row in rows]
-
-
-def _content_hash(post):
-    return hashlib.sha256(
-        f"{post.get('title') or ''}\n{post['text']}".encode('utf-8')
-    ).hexdigest()
-
-
-def _record_usage(user_id, post_id, action, result):
-    ai_config = get_user_ai_config(user_id) or {}
-    save_ai_tag_history(
-        user_id=user_id,
-        post_id=post_id,
-        action=action,
-        provider=ai_config.get('ai_provider'),
-        model_used=result.get('model'),
-        tokens_used=result.get('tokens_used', 0),
-        input_tokens=result.get('input_tokens', 0),
-        output_tokens=result.get('output_tokens', 0),
-        cost=result.get('cost'),
-        currency=result.get('currency', 'USD'),
-        result_preview='',
-    )
-
-
-def analyze_post(user_id, post_id, provider=None):
-    settings = get_companion_settings(user_id)
-    post = get_companion_post(user_id, post_id, settings=settings)
-    content_hash = _content_hash(post)
-    if get_companion_analysis_hash(user_id, post_id) == content_hash:
-        return {'success': True, 'skipped': True, 'created': 0, 'memories': []}
-
-    candidates = []
-    result = None
-    if len(post['text']) >= 20:
-        candidates, result = extract_memory_candidates(
-            post,
-            get_memory_context(user_id, settings=settings),
-            provider=provider,
-        )
-
-    saved = []
-    source_text = ' '.join(post['text'].split())
-    for candidate in candidates:
-        if not isinstance(candidate, dict):
-            continue
-        kind = candidate.get('kind')
-        content = ' '.join(str(candidate.get('content') or '').split()).strip()
-        quote = ' '.join(str(candidate.get('quote') or '').split()).strip()
-        if kind not in MEMORY_KINDS or not content or len(content) > 300:
-            continue
-        if not quote or len(quote) > 500 or quote not in source_text:
-            logger.warning('伴侣记忆因原文引用不匹配被丢弃: user=%s post=%s', user_id, post_id)
-            continue
-        memory_id = save_memory_candidate(user_id, kind, content, post_id, quote)
-        saved.append(memory_id)
-
-    mark_companion_post_analyzed(user_id, post_id, content_hash)
-    if result:
-        _record_usage(user_id, post_id, 'companion_extract', result)
-    return {'success': True, 'skipped': False, 'created': len(saved), 'memories': saved}
-
-
-def enqueue_recent_analysis(user_id, limit=10):
-    posts = list_companion_posts(user_id, limit=limit)
-    from backend.services.task_queue import enqueue
-    queued = 0
-    for post in posts:
-        content_hash = hashlib.sha256(
-            f"{post.get('title') or ''}\n{post['text']}".encode('utf-8')
-        ).hexdigest()
-        if get_companion_analysis_hash(user_id, post['id']) == content_hash:
-            continue
-        task_id = enqueue(
-            'companion_extract',
-            {'user_id': user_id, 'post_id': post['id']},
-            dedupe_key=f"companion:{user_id}:{post['id']}:{content_hash[:12]}",
-        )
-        if task_id:
-            queued += 1
-    return {'queued': queued, 'eligible': len(posts)}
 
 
 def conversation_payload(user_id, post_id, limit=100):

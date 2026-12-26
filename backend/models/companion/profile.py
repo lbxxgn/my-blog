@@ -1,4 +1,4 @@
-"""个人伴侣：设置、长期线索、完整画像、连续对话、决策卡片与月度回顾。 - profile"""
+"""个人伴侣：设置、完整画像、连续对话、决策卡片与月度回顾。 - profile"""
 
 import json
 import sqlite3
@@ -31,6 +31,8 @@ def _profile_dict(row, user_id=None):
             'sources': [],
             'source_count': 0,
             'decision_count': 0,
+            'memory_count': 0,
+            'profile_card_count': 0,
             'is_stale': True,
             'paragraphs': [],
             'change_summary': [],
@@ -104,7 +106,8 @@ def mark_companion_profile_running(user_id):
 
 def complete_companion_profile(user_id, content, sources, source_count, decision_count,
                                source_signature, model=None, tokens_used=0, is_stale=False,
-                               paragraphs=None, change_summary=None, trigger_summary=''):
+                               paragraphs=None, change_summary=None, trigger_summary='',
+                               memory_count=0, profile_card_count=0):
     paragraphs = paragraphs or []
     change_summary = change_summary or []
     with get_db_context() as conn:
@@ -112,15 +115,18 @@ def complete_companion_profile(user_id, content, sources, source_count, decision
             '''
             INSERT INTO companion_profile (
                 user_id, status, content, sources_json, source_count, decision_count,
+                memory_count, profile_card_count,
                 source_signature, is_stale, model, tokens_used,
                 paragraphs_json, change_summary_json
-            ) VALUES (?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 status = 'ready',
                 content = excluded.content,
                 sources_json = excluded.sources_json,
                 source_count = excluded.source_count,
                 decision_count = excluded.decision_count,
+                memory_count = excluded.memory_count,
+                profile_card_count = excluded.profile_card_count,
                 source_signature = excluded.source_signature,
                 is_stale = excluded.is_stale,
                 model = excluded.model,
@@ -136,6 +142,8 @@ def complete_companion_profile(user_id, content, sources, source_count, decision
                 json.dumps(sources, ensure_ascii=False),
                 source_count,
                 decision_count,
+                memory_count,
+                profile_card_count,
                 source_signature,
                 int(is_stale),
                 model,

@@ -8,15 +8,13 @@ import pytest
 from werkzeug.security import generate_password_hash
 
 from backend.models import (
+    add_agent_memory,
     create_post,
     create_user,
     get_companion_review,
     get_db_context,
     get_general_conversation,
-    list_companion_memory_events,
     list_companion_messages,
-    save_memory_candidate,
-    update_companion_memory,
     update_companion_settings,
     update_user_ai_config,
 )
@@ -188,25 +186,6 @@ def test_related_records_semantic_and_fallback_respect_scope(test_user, monkeypa
     assert fallback_ids == {allowed, newer_allowed}
 
 
-def test_memory_events_capture_confirmation_change_and_reappearance(test_user):
-    user_id = test_user['id']
-    post_id = _post(user_id, '变化依据')
-    _enable(user_id)
-    memory_id = save_memory_candidate(
-        user_id, 'preference', '作者重视自主安排', post_id, '变化依据的具体日常记录内容。')
-
-    update_companion_memory(user_id, memory_id, status='confirmed')
-    update_companion_memory(user_id, memory_id, status='outdated')
-    save_memory_candidate(user_id, 'preference', '作者重视自主安排', post_id, '变化依据的具体日常记录内容。')
-    update_companion_memory(user_id, memory_id, status='rejected')
-
-    events = list_companion_memory_events(user_id)
-    assert [event['event_type'] for event in events] == [
-        'rejected', 'reactivated', 'outdated', 'confirmed', 'created',
-    ]
-    assert all(event['content'] == '作者重视自主安排' for event in events)
-
-
 def test_monthly_scope_uses_local_month_and_current_permissions(test_user):
     user_id = test_user['id']
     period = '2026-12'
@@ -265,9 +244,9 @@ def test_monthly_review_persistent_queue_route_and_safe_rendering(
     assert status.get_json()['review']['status'] == 'done'
     page = client.get('/admin/companion').get_data(as_text=True)
     assert '<h2>本月反复出现的主题</h2>' in page
-    assert '旧版候选线索' in page
-    assert '你明确告诉它的事实与纠正' in page
-    assert '理解变化记录' in page
+    assert '旧版候选线索' not in page
+    assert '它记住的正式事实与纠正' in page
+    assert '理解变化记录' not in page
     assert '<script>alert("xss")</script>' not in page
 
     studio = client.get('/companion').get_data(as_text=True)
@@ -280,6 +259,32 @@ def test_monthly_review_persistent_queue_route_and_safe_rendering(
     run_pending_tasks(app_with_aliases)
     assert get_companion_review(user_id, period)['status'] == 'done'
     assert len(provider.calls) == 2
+
+
+def test_monthly_review_uses_profile_card_and_current_agent_memories(
+        app_with_aliases, test_user, monkeypatch):
+    user_id = test_user['id']
+    _post(user_id, '本月的一篇日常记录')
+    _enable(
+        user_id,
+        preferred_name='乐乐',
+        about_user='我在深圳做后端开发',
+    )
+    add_agent_memory(user_id, 'preference', '喜欢先厘清边界再行动', source='manual')
+    add_agent_memory(user_id, 'style', '少用反问句', source='manual')
+    provider = FakeProvider()
+    monkeypatch.setattr(
+        'backend.ai_services.companion.create_companion_provider', lambda _user_id: provider)
+
+    request_monthly_review(user_id, current_companion_period())
+    run_pending_tasks(app_with_aliases)
+
+    prompt = provider.calls[-1]['prompt']
+    assert '希望被称呼：乐乐' in prompt
+    assert '关于我：我在深圳做后端开发' in prompt
+    assert '喜欢先厘清边界再行动' in prompt
+    assert '少用反问句' not in prompt
+    assert '<memory_events>' not in prompt
 
 
 def test_monthly_review_without_records_uses_persistent_fallback(

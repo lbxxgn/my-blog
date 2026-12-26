@@ -167,16 +167,62 @@ def test_admin_page_groups_sections_into_tabs_and_exposes_profile_fields(client,
     html = client.get('/admin/companion').get_data(as_text=True)
 
     assert '资料与设置' in html
-    assert '记忆与理解' in html
+    assert '阅读范围' in html
+    assert '画像与记忆' in html
     assert '高级维护' in html
+    assert '我是谁' in html
+    assert '他是谁' in html
     assert 'data-admin-tab="profile"' in html
+    assert 'data-admin-tab="reading"' in html
     assert 'data-admin-tab="memory"' in html
     assert 'data-admin-tab="advanced"' in html
-    assert html.count('data-admin-tab-panel=') == 3
-    assert 'name="preferred_name"' in html
-    assert 'name="about_user"' in html
+    assert html.count('data-admin-tab-panel=') == 4
+    # 阅读范围独立成 tab，不再和“我是谁/他是谁”挤在同一个面板里
+    profile_panel = html.split('data-admin-tab-panel="profile"', 1)[1].split('data-admin-tab-panel="reading"', 1)[0]
+    reading_panel = html.split('data-admin-tab-panel="reading"', 1)[1].split('data-admin-tab-panel="memory"', 1)[0]
+    assert 'name="preferred_name"' in profile_panel
+    assert 'name="about_user"' in profile_panel
+    assert 'name="persona_prompt"' in profile_panel
+    assert 'name="include_private"' not in profile_panel
+    assert 'name="include_private"' in reading_panel
+    assert '不参与长期理解的分类' in reading_panel
+    assert 'name="proactive_enabled"' in reading_panel
+    assert 'name="preferred_name"' not in reading_panel
     assert 'id="agent-memories-section"' in html
     assert 'id="companion-rules-section"' in html
     assert 'id="companion-misreads-section"' in html
     assert '干扰过滤与来源排除' in html
-    assert '旧版候选线索' in html
+    assert '它记住的正式事实与纠正' in html
+    # 完整画像不再逐段展示“这段的依据”；旧版候选线索、旧变化事件、重复入口都已删除
+    assert '这段的依据' not in html
+    assert '旧版候选线索' not in html
+    assert '理解变化记录' not in html
+    assert 'id="agent-memory-form"' not in html
+    assert 'id="companion-assertion-form"' not in html
+    assert '在“我是谁”或记忆里写就够了' not in html
+
+
+
+def test_migration_027_profile_source_counts_idempotent(tmp_path, monkeypatch):
+    import backend.config as config
+    from backend.migrations.migrate_companion_profile_sources import migrate
+
+    db_path = tmp_path / 'm027.db'
+    conn = sqlite3.connect(db_path)
+    conn.execute('CREATE TABLE companion_profile (user_id INTEGER PRIMARY KEY)')
+    conn.execute('INSERT INTO companion_profile VALUES (1)')
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
+
+    assert migrate() is True
+    assert migrate() is True
+
+    conn = sqlite3.connect(db_path)
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(companion_profile)').fetchall()}
+    row = conn.execute(
+        'SELECT memory_count, profile_card_count FROM companion_profile WHERE user_id = 1'
+    ).fetchone()
+    conn.close()
+    assert {'memory_count', 'profile_card_count'} <= columns
+    assert row == (0, 0)

@@ -6,7 +6,6 @@ from .blueprint import (
 from .pages import (
     _ai_configured as _ai_configured,
     _review_for_page as _review_for_page,
-    api_companion_bootstrap as api_companion_bootstrap,
     api_companion_settings as api_companion_settings,
     companion_admin_page as companion_admin_page,
     companion_page as companion_page,
@@ -22,9 +21,6 @@ from .chat import (
     api_companion_conversation as api_companion_conversation,
     api_companion_general_chat as api_companion_general_chat,
     api_companion_general_conversation as api_companion_general_conversation,
-    api_companion_memories as api_companion_memories,
-    api_companion_memory_delete as api_companion_memory_delete,
-    api_companion_memory_update as api_companion_memory_update,
     api_companion_message_feedback as api_companion_message_feedback,
 )
 from .understanding import (

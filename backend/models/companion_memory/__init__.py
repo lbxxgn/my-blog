@@ -1,6 +1,6 @@
 """伴侣自进化 Agentic 记忆：结构化长期记忆、混合召回、变更审计快照、时序替代与回滚。
 
-与早期基于文章观察的 ``companion_memories`` / ``companion_user_assertions`` 并存：
+早期基于文章观察的 ``companion_memories`` 已在迁移 028 清理；正式断言仍由 ``companion_user_assertions`` 保存：
 - 本模块存储聊天中形成的事实、近况事件、关系共同记忆、相处经验（style）以及用户主动记/忘的内容；
 - 跨会话共享（不按单个 conversation_id 隔离），通过词法 + 向量（可选）+ 重要度/效用混合排序召回；
 - 用户主动忘掉的内容写入 ``forget`` 日志作为“墓碑”，后台自动反思/整理不得再把它加回来；

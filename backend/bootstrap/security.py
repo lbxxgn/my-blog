@@ -79,7 +79,6 @@ ROUTE_LIMITS = {
     'companion.api_companion_noise_reinclude': '50 per hour',
     'companion.api_companion_decision_create': '30 per hour',
     'companion.api_companion_decision_review': '30 per hour',
-    'companion.api_companion_bootstrap': '10 per hour',
     'companion.api_companion_settings': '50 per hour',
     'companion.api_companion_rule_create': '50 per hour',
     'companion.api_companion_rule_update': '100 per hour',

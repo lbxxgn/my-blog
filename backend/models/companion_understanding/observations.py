@@ -1,4 +1,4 @@
-"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章和旧记忆。 - observations"""
+"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章。 - observations"""
 
 from ..db import get_db_context
 from ..companion import build_companion_scope, _mark_profile_stale

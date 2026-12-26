@@ -14,7 +14,6 @@ from backend.models import (
     get_companion_decision,
     get_companion_profile,
     get_db_context,
-    save_memory_candidate,
     update_companion_settings,
     update_user_ai_config,
 )
@@ -73,14 +72,6 @@ class Phase3Provider:
             text = json.dumps({
                 'reply': '我听见你既想往前走，又不愿丢掉心里那份踏实。我们先不急着选边。',
                 'used_post_ids': pids, 'used_hypothesis_ids': [], 'used_assertion_ids': aids,
-            }, ensure_ascii=False)
-        elif '提取少量' in prompt:
-            text = json.dumps({
-                'memories': [{
-                    'kind': 'preference',
-                    'content': '作者重视可以自主安排的节奏',
-                    'quote': '我需要更多可以自主安排的时间',
-                }],
             }, ensure_ascii=False)
         elif '请为这个人写一篇完整的自我画像' in prompt:
             suffix = '\n\n私密线索标记 PRIVATE_PORTRAIT_MARKER。' if '私密需要绝对自主' in prompt else ''
@@ -207,8 +198,8 @@ def test_home_studio_admin_and_article_entry_placement(client, test_user):
     assert admin_response.status_code == 200
     admin = admin_response.get_data(as_text=True)
     assert 'companion-settings-form' in admin
-    assert '旧版候选线索' in admin
-    assert '你明确告诉它的事实与纠正' in admin
+    assert '旧版候选线索' not in admin
+    assert '它记住的正式事实与纠正' in admin
     assert '每月自我理解' in admin
     assert '和一篇记录聊聊' not in admin
 
@@ -531,7 +522,6 @@ def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
     user_id = test_user['id']
     post_id = _post(user_id)
     _enable(user_id)
-    save_memory_candidate(user_id, 'pattern', '绝不使用的旧候选噪声', post_id, '我需要更多可以自主安排的时间')
     assertion = add_companion_user_assertion(
         user_id, content='我重视有边界感的自主安排', kind='statement', source='manual')
     provider = StructuredListProvider()
@@ -540,7 +530,6 @@ def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
     profile = process_companion_profile(user_id, provider=provider)
     prompt = provider.calls[-1]['prompt']
     assert '我重视有边界感的自主安排' in prompt
-    assert '绝不使用的旧候选噪声' not in prompt
     assert '<ul>' not in profile['content_html']
     assert '- ' not in profile['content']
     assert len(profile['paragraphs']) == 2
@@ -576,3 +565,63 @@ def test_phase3_migration_is_idempotent(tmp_path, monkeypatch):
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         conn.close()
+
+
+def test_profile_synthesis_includes_profile_card_and_agent_memories(test_user):
+    from backend.models.companion_memory import add_agent_memory
+    from backend.services.companion_profile import process_companion_profile
+
+    user_id = test_user['id']
+    _enable(
+        user_id,
+        preferred_name='乐乐',
+        about_user='我在深圳做软件，很在意边界感，不喜欢空洞安慰。',
+    )
+    add_agent_memory(
+        user_id, 'preference', '周末一般不带电脑回家，除非特别紧急。',
+        salience=7, pinned=True, source='manual', actor='user',
+    )
+    # 相处方式属于交流规则，不应被当成“你是谁”的画像材料
+    add_agent_memory(
+        user_id, 'style', '跟我说话时少用反问句，也别讲大道理。',
+        salience=8, source='manual', actor='user',
+    )
+    provider = Phase3Provider()
+
+    profile = process_companion_profile(user_id, provider=provider)
+
+    assert profile['status'] == 'ready'
+    prompt = provider.calls[-1]['prompt']
+    assert '我在深圳做软件' in prompt
+    assert '乐乐' in prompt
+    assert '周末一般不带电脑回家' in prompt
+    assert '跟我说话时少用反问句' not in prompt
+    assert '不要按“记忆 1、记忆 2”逐条盘点' in prompt
+    assert profile['profile_card_count'] == 1
+    assert profile['memory_count'] == 1
+    assert profile['material_summary'] == '资料卡、1 条记忆'
+
+
+def test_profile_generate_uses_profile_card_without_forcing_backfill(
+        app_with_aliases, client, test_user, monkeypatch):
+    user_id = test_user['id']
+    _enable(user_id, about_user='我在深圳做软件，最近在写 my-blog。')
+    _configure_ai(user_id)
+    provider = Phase3Provider()
+    _use_provider(monkeypatch, provider)
+    _login(client, test_user)
+
+    response = client.post('/api/companion/profile/generate', json={})
+    assert response.status_code == 202
+    payload = response.get_json()
+    assert payload.get('started_backfill') is not True
+
+    run_pending_tasks(app_with_aliases)
+    profile = get_companion_profile(user_id)
+    assert profile['status'] == 'ready'
+    assert profile['content'] == PROFILE_TEXT
+    assert profile['profile_card_count'] == 1
+    assert profile['memory_count'] == 0
+    from backend.services.companion_profile import profile_payload
+    assert profile_payload(user_id)['material_summary'] == '资料卡'
+    assert '我在深圳做软件' in provider.calls[-1]['prompt']

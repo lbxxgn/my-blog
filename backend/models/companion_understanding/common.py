@@ -1,4 +1,4 @@
-"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章和旧记忆。 - common"""
+"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章。 - common"""
 
 import json
 
@@ -14,7 +14,7 @@ SOURCE_CLASSES = {'self_reflection', 'life_event', 'opinion', 'mixed', 'technica
 ASSERTION_KINDS = {'statement', 'correction', 'boundary', 'state'}
 
 
-ASSERTION_SOURCES = {'feedback', 'chat', 'post_chat', 'confirmed_memory', 'question', 'manual'}
+ASSERTION_SOURCES = {'feedback', 'chat', 'post_chat', 'question', 'manual'}
 
 
 HYPOTHESIS_STATUSES = {'candidate', 'supported', 'confirmed', 'contested', 'outdated', 'rejected'}

@@ -11,9 +11,6 @@ from .common import (
 from .prompts import (
     COMPANION_SYSTEM_PROMPT as COMPANION_SYSTEM_PROMPT,
 )
-from .extraction import (
-    extract_memory_candidates as extract_memory_candidates,
-)
 from .chat import (
     generate_general_response as generate_general_response,
     generate_post_response as generate_post_response,
@@ -34,7 +31,6 @@ __all__ = [
     'COMPANION_SYSTEM_PROMPT',
     'CompanionAINotConfigured',
     'create_companion_provider',
-    'extract_memory_candidates',
     'generate_blind_decision_analysis',
     'generate_decision_analysis',
     'generate_decision_review_content',

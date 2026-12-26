@@ -1,24 +1,10 @@
-"""个人伴侣的设置、长期线索、完整画像、连续对话、决策卡片与月度回顾。"""
+"""个人伴侣的设置、完整画像、连续对话、决策卡片与月度回顾。"""
 
 from .settings import (
     _int_list as _int_list,
     build_companion_scope as build_companion_scope,
-    get_companion_analysis_hash as get_companion_analysis_hash,
     get_companion_settings as get_companion_settings,
-    mark_companion_post_analyzed as mark_companion_post_analyzed,
     update_companion_settings as update_companion_settings,
-)
-from .memories import (
-    MEMORY_KINDS as MEMORY_KINDS,
-    MEMORY_STATUSES as MEMORY_STATUSES,
-    _evidence_scope_conditions as _evidence_scope_conditions,
-    delete_companion_memory as delete_companion_memory,
-    get_memory_context as get_memory_context,
-    get_profile_memory_material as get_profile_memory_material,
-    list_companion_memories as list_companion_memories,
-    list_companion_memory_events as list_companion_memory_events,
-    save_memory_candidate as save_memory_candidate,
-    update_companion_memory as update_companion_memory,
 )
 from .conversations import (
     _message_dict as _message_dict,
@@ -63,14 +49,6 @@ from .decisions import (
 __all__ = [
     'get_companion_settings',
     'update_companion_settings',
-    'save_memory_candidate',
-    'list_companion_memories',
-    'get_memory_context',
-    'update_companion_memory',
-    'delete_companion_memory',
-    'list_companion_memory_events',
-    'get_companion_analysis_hash',
-    'mark_companion_post_analyzed',
     'get_or_create_conversation',
     'get_or_create_general_conversation',
     'get_general_conversation',
@@ -83,7 +61,6 @@ __all__ = [
     'list_companion_reviews',
     'complete_companion_review',
     'fail_companion_review',
-    'get_profile_memory_material',
     'get_companion_profile',
     'request_companion_profile',
     'mark_companion_profile_running',

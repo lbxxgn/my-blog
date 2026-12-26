@@ -1726,9 +1726,8 @@ GET /api/image/original-url?hash={abc123}
 
 | 分组 | 端点 |
 |------|------|
-| 设置与初始化 | `POST /api/companion/settings`、`POST /api/companion/bootstrap` |
+| 设置 | `POST /api/companion/settings` |
 | 对话 | `GET/POST /api/companion/conversation`（单篇记录）、`GET/POST /api/companion/general-conversation`（连续对话）、`POST /api/companion/messages/<id>/feedback`（赞/踩与「太套路」重写） |
-| 旧版线索 | `GET /api/companion/memories`、`PATCH/DELETE /api/companion/memories/<id>` |
 | Agentic 记忆 | `GET/POST /api/companion/agent-memories`、`PATCH/DELETE /api/companion/agent-memories/<id>`、`POST /api/companion/agent-memories/dream`（Dreaming 整理）、`POST /api/companion/agent-memories/logs/<log_id>/rollback`（整理批次回滚） |
 | 画像 | `GET /api/companion/profile`、`POST /api/companion/profile/generate` |
 | 深度理解 | `POST /api/companion/understanding/backfill`、`GET /api/companion/understanding/status`、`POST /api/companion/understanding/cancel`、`POST /api/companion/understanding/posts/<post_id>/reinclude`、`GET/POST /api/companion/assertions`、`PATCH /api/companion/assertions/<id>`、`GET /api/companion/hypotheses`、`PATCH /api/companion/hypotheses/<id>`、`POST /api/companion/exclusions` |

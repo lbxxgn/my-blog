@@ -13,15 +13,12 @@ from backend.auth_decorators import login_required
 from backend.models import (
     get_companion_settings,
     update_companion_settings,
-    list_companion_memories,
     get_user_ai_config,
-    list_companion_memory_events,
     list_companion_reviews,
 )
 from backend.services.companion import (
     CompanionContentError,
     get_companion_post,
-    enqueue_recent_analysis,
 )
 from backend.services.companion_review import (
     current_companion_period,
@@ -84,8 +81,6 @@ def companion_admin_page():
         'admin/companion.html',
         settings=get_companion_settings(user_id),
         profile=profile_payload(user_id),
-        memories=list_companion_memories(user_id),
-        memory_events=list_companion_memory_events(user_id),
         reviews=[_review_for_page(item) for item in list_companion_reviews(user_id)],
         current_period=current_companion_period(),
         ai_configured=_ai_configured(user_id),
@@ -129,15 +124,3 @@ def api_companion_settings():
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
     return jsonify({'success': True, 'settings': settings})
-
-
-@companion_bp.route('/api/companion/bootstrap', methods=['POST'])
-@login_required
-def api_companion_bootstrap():
-    user_id = session['user_id']
-    if not get_companion_settings(user_id)['enabled']:
-        return jsonify({'success': False, 'error': '请先开启伴侣功能'}), 400
-    if not _ai_configured(user_id):
-        return jsonify({'success': False, 'error': '请先配置对话模型'}), 400
-    result = enqueue_recent_analysis(user_id, limit=10)
-    return jsonify({'success': True, **result, 'legacy': True}), 202

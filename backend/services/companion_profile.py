@@ -6,7 +6,6 @@ from datetime import timedelta
 from backend.models import (
     get_companion_profile,
     get_companion_settings,
-    ensure_confirmed_memory_assertions,
     list_companion_assertions_for_ai,
     list_companion_hypotheses,
     mark_companion_profile_running,
@@ -16,6 +15,7 @@ from backend.models import (
     get_db_context,
 )
 from backend.ai_services.companion import generate_profile_narrative
+from backend.models.companion_memory import list_agent_memories
 from backend.utils.markdown_renderer import render_content
 from backend.utils.timezone import local_now
 
@@ -42,6 +42,16 @@ def profile_payload(user_id):
             'notes': [],
         }]
     profile['paragraphs'] = paragraphs
+    parts = []
+    if profile.get('profile_card_count'):
+        parts.append('资料卡')
+    if profile.get('memory_count'):
+        parts.append(f"{profile['memory_count']} 条记忆")
+    if profile.get('source_count'):
+        parts.append(f"{profile['source_count']} 篇记录")
+    if profile.get('decision_count'):
+        parts.append(f"{profile['decision_count']} 段选择")
+    profile['material_summary'] = '、'.join(parts)
     return profile
 
 
@@ -63,7 +73,6 @@ def get_profile_ai_context(user_id):
 
 
 def _material(user_id, settings):
-    ensure_confirmed_memory_assertions(user_id)
     assertions = sorted(
         list_companion_assertions_for_ai(user_id, settings, limit=80), key=lambda item: item['id'])
     hypotheses = sorted(
@@ -80,6 +89,15 @@ def _material(user_id, settings):
         item for item in list_companion_decisions_for_context(user_id, limit=16)
         if item.get('choice_reason') or item.get('outcome')
     ]
+    # "style" 是相处方式要求（例如少用反问句），属于交流规则，不是“你是谁”的画像材料。
+    agent_memories = [
+        item for item in list_agent_memories(user_id, status='active', limit=120)
+        if (item.get('content') or '').strip() and item.get('category') != 'style'
+    ]
+    user_profile = {
+        'preferred_name': (settings.get('preferred_name') or '').strip(),
+        'about_user': (settings.get('about_user') or '').strip(),
+    }
 
     sources = []
     seen_posts = set()
@@ -129,6 +147,15 @@ def _material(user_id, settings):
             }
             for item in decisions
         ],
+        'agent_memories': [
+            {
+                'id': item.get('id'), 'content': item.get('content'),
+                'category': item.get('category'), 'pinned': item.get('pinned'),
+                'updated_at': item.get('updated_at'),
+            }
+            for item in agent_memories
+        ],
+        'user_profile': user_profile,
     }
     signature = hashlib.sha256(
         json.dumps(signature_data, ensure_ascii=False, sort_keys=True).encode('utf-8')
@@ -137,6 +164,8 @@ def _material(user_id, settings):
         'assertions': assertions,
         'hypotheses': hypotheses,
         'decisions': decisions,
+        'agent_memories': agent_memories,
+        'user_profile': user_profile,
         'sources': sources,
         'signature': signature,
     }
@@ -228,14 +257,20 @@ def process_companion_profile(user_id, provider=None):
             raise CompanionContentError('伴侣功能已关闭，暂停画像生成')
         mark_companion_profile_running(user_id)
         material = _material(user_id, settings)
-        if not material['assertions'] and not material['hypotheses'] and not material['decisions']:
-            raise ValueError('还没有经过确认或验证的理解材料；先回填日常记录，或直接告诉我一条关于你的事实')
+        has_material = (
+            material['assertions'] or material['hypotheses'] or material['decisions']
+            or material['agent_memories'] or material['user_profile']['about_user']
+            or material['user_profile']['preferred_name']
+        )
+        if not has_material:
+            raise ValueError('还没有可以整理的内容；先在“我是谁”写一点，或聊几句让我记住一些事')
 
         previous = get_companion_profile(user_id)
         content, result = generate_profile_narrative(
-            user_id, [], material['decisions'], provider=provider,
+            user_id, material['agent_memories'], material['decisions'], provider=provider,
             assertions=material['assertions'], hypotheses=material['hypotheses'],
             previous_change_summary=previous.get('change_summary') or [],
+            user_profile=material['user_profile'],
         )
         after_material = _material(user_id, settings)
         paragraphs = _resolve_paragraphs(result.get('paragraphs') or [], material)
@@ -247,6 +282,10 @@ def process_companion_profile(user_id, provider=None):
         if not sources:
             sources = material['sources']
 
+        profile_card_count = 1 if (
+            material['user_profile']['about_user'] or material['user_profile']['preferred_name']
+        ) else 0
+        memory_count = len(material['agent_memories'])
         complete_companion_profile(
             user_id,
             content,
@@ -259,7 +298,9 @@ def process_companion_profile(user_id, provider=None):
             is_stale=material['signature'] != after_material['signature'],
             paragraphs=paragraphs,
             change_summary=result.get('change_summary') or [],
-            trigger_summary=f"依据 {len(material['assertions'])} 条用户断言、{len(material['hypotheses'])} 条验证假设与 {len(material['decisions'])} 段选择经历",
+            trigger_summary=f"综合 {profile_card_count} 份资料卡、{len(material['assertions'])} 条用户表达、{len(material['hypotheses'])} 条验证假设、{memory_count} 条记忆与 {len(material['decisions'])} 段选择经历",
+            memory_count=memory_count,
+            profile_card_count=profile_card_count,
         )
         _record_usage(user_id, None, 'companion_profile', result)
         return profile_payload(user_id)

@@ -32,7 +32,7 @@
                 button.addEventListener('click', function () { activateTab(button.dataset.adminTab); });
             });
             var initialTab = String(global.location.hash || '').replace('#', '');
-            activateTab(initialTab === 'memory' || initialTab === 'advanced' ? initialTab : 'profile');
+            activateTab(['profile', 'reading', 'memory', 'advanced'].indexOf(initialTab) !== -1 ? initialTab : 'profile');
         }
 
         function checkedValues(name) {
@@ -44,10 +44,11 @@
         if (settingsForm) {
             settingsForm.addEventListener('submit', async function (event) {
                 event.preventDefault();
-                var status = document.getElementById('companion-settings-status');
-                var button = settingsForm.querySelector('button[type="submit"]');
-                button.disabled = true;
-                status.textContent = '正在保存…';
+                var actionBox = event.submitter ? event.submitter.closest('.companion-settings-actions') : null;
+                var status = actionBox ? actionBox.querySelector('[data-settings-status]') : null;
+                var buttons = Array.from(settingsForm.querySelectorAll('button[type="submit"]'));
+                buttons.forEach(function (item) { item.disabled = true; });
+                if (status) status.textContent = '正在保存…';
                 try {
                     await global.Companion.request(urls.settingsUrl, global.Companion.jsonOptions('POST', {
                         enabled: settingsForm.elements.enabled.checked,
@@ -67,11 +68,11 @@
                         about_user: settingsForm.elements.about_user
                             ? settingsForm.elements.about_user.value : ''
                     }));
-                    status.textContent = '已保存，正在刷新…';
+                    if (status) status.textContent = '已保存，正在刷新…';
                     global.setTimeout(function () { global.location.reload(); }, 300);
                 } catch (error) {
-                    status.textContent = error.message;
-                    button.disabled = false;
+                    if (status) status.textContent = error.message;
+                    buttons.forEach(function (item) { item.disabled = false; });
                 }
             });
         }
@@ -222,7 +223,7 @@
         var assertionStatus = document.getElementById('companion-assertion-status');
         var sourceNames = {
             chat: '聊天中的明确纠正', post_chat: '文章对话中的纠正', feedback: '你的纠正/确认',
-            confirmed_memory: '你确认过的旧表述', manual: '你手动写下', question: '你的回答'
+            manual: '你手动写下', question: '你的回答'
         };
 
         async function loadAssertions() {
@@ -429,55 +430,6 @@
         }
         loadMisreads();
 
-        document.querySelectorAll('[data-memory-status]').forEach(function (button) {
-            button.addEventListener('click', async function () {
-                var card = button.closest('[data-memory-id]');
-                var memoryId = card.dataset.memoryId;
-                var status = button.dataset.memoryStatus;
-                card.querySelectorAll('button').forEach(function (item) { item.disabled = true; });
-                try {
-                    await global.Companion.request(urls.memoryUrl + '/' + memoryId,
-                        global.Companion.jsonOptions('PATCH', { status: status }));
-                    if (status === 'rejected') {
-                        card.remove();
-                        global.Companion.toast('已否定这条旧线索，并记入纠正依据');
-                    } else {
-                        card.className = 'companion-memory is-' + status;
-                        card.querySelector('.companion-memory-status').textContent =
-                            status === 'confirmed' ? '已确认' : '过去的理解';
-                        global.Companion.toast(status === 'confirmed'
-                            ? '已作为你确认过的表述加入新引擎'
-                            : '已标记为过去的理解，并停止作为当前依据');
-                    }
-                    loadAssertions();
-                    profileRoot.companionProfile.refresh();
-                } catch (error) {
-                    global.Companion.toast(error.message, 'error');
-                } finally {
-                    if (card.isConnected) {
-                        card.querySelectorAll('button').forEach(function (item) { item.disabled = false; });
-                    }
-                }
-            });
-        });
-
-        document.querySelectorAll('[data-memory-delete]').forEach(function (button) {
-            button.addEventListener('click', async function () {
-                if (!global.confirm('确定删除这条旧线索吗？原始记录不会被删除。')) return;
-                var card = button.closest('[data-memory-id]');
-                try {
-                    await global.Companion.request(urls.memoryUrl + '/' + card.dataset.memoryId,
-                        global.Companion.jsonOptions('DELETE'));
-                    card.remove();
-                    loadAssertions();
-                    profileRoot.companionProfile.refresh();
-                    global.Companion.toast('这条旧线索已删除');
-                } catch (error) {
-                    global.Companion.toast(error.message, 'error');
-                }
-            });
-        });
-
         var reviewButton = document.getElementById('companion-review-generate');
         var reviewStatus = document.getElementById('companion-review-status');
         var reviewPollTimer = null;
@@ -632,7 +584,7 @@
                         await request(listUrl + '/' + m.id, jsonOptions('PATCH', { pinned: !m.pinned }));
                         await loadAll();
                     } catch (error) {
-                        statusEl.textContent = error.message;
+                        if (statusEl) statusEl.textContent = error.message;
                     } finally {
                         pinBtn.disabled = false;
                     }
@@ -654,7 +606,7 @@
                         await request(listUrl + '/' + m.id, jsonOptions('PATCH', { content: textarea.value }));
                         await loadAll();
                     } catch (error) {
-                        statusEl.textContent = error.message;
+                        if (statusEl) statusEl.textContent = error.message;
                         saveEdit.disabled = false;
                     }
                 });
@@ -665,7 +617,7 @@
                         await request(listUrl + '/' + m.id, jsonOptions('DELETE', {}));
                         await loadAll();
                     } catch (error) {
-                        statusEl.textContent = error.message;
+                        if (statusEl) statusEl.textContent = error.message;
                         forgetBtn.disabled = false;
                     }
                 });
@@ -714,7 +666,7 @@
                             global.Companion.toast('已撤销这次记忆改动');
                             await loadAll();
                         } catch (error) {
-                            statusEl.textContent = error.message;
+                            if (statusEl) statusEl.textContent = error.message;
                             undoBtn.disabled = false;
                         }
                     });
@@ -799,19 +751,21 @@
                 event.preventDefault();
                 var btn = form.querySelector('button[type="submit"]');
                 btn.disabled = true;
-                statusEl.textContent = '正在保存…';
+                if (statusEl) statusEl.textContent = '正在保存…';
                 try {
+                    var categoryEl = form.elements.category;
+                    var pinnedEl = form.elements.pinned;
                     await request(listUrl, jsonOptions('POST', {
                         content: form.elements.content.value,
-                        category: form.elements.category.value,
-                        pinned: form.elements.pinned.checked
+                        category: categoryEl ? categoryEl.value : 'fact',
+                        pinned: pinnedEl ? pinnedEl.checked : false
                     }));
                     form.elements.content.value = '';
-                    form.elements.pinned.checked = false;
-                    statusEl.textContent = '已记住，立刻在所有聊天场景生效。';
+                    if (pinnedEl) pinnedEl.checked = false;
+                    if (statusEl) statusEl.textContent = '已记住，立刻在所有聊天场景生效。';
                     await loadAll();
                 } catch (error) {
-                    statusEl.textContent = error.message;
+                    if (statusEl) statusEl.textContent = error.message;
                 } finally {
                     btn.disabled = false;
                 }

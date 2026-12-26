@@ -370,6 +370,18 @@ def test_agent_memory_admin_api_and_migration_024_idempotent(client, test_user, 
     assert created.status_code == 201
     mid = created.get_json()['memory']['id']
 
+    # 不传分类时由后台自动判断，后台不再要求用户选择分类
+    auto_style = client.post('/api/companion/agent-memories', json={
+        'content': '跟我说话少用反问句，也别讲大道理',
+    })
+    assert auto_style.status_code == 201
+    assert auto_style.get_json()['memory']['category'] == 'style'
+    auto_event = client.post('/api/companion/agent-memories', json={
+        'content': '下周三要去北京出差三天',
+    })
+    assert auto_event.status_code == 201
+    assert auto_event.get_json()['memory']['category'] == 'event'
+
     patched = client.patch(f'/api/companion/agent-memories/{mid}', json={'content': '周末不带电脑回家，除非特别紧急'})
     assert patched.status_code == 200
     assert patched.get_json()['memory']['pinned'] is True

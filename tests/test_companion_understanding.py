@@ -560,7 +560,7 @@ def test_routes_exclusion_hypothesis_feedback_permissions_and_pages(client, test
     admin_html = client.get('/admin/companion').get_data(as_text=True)
     assert '干扰过滤与来源排除' in admin_html
     assert '不参与长期理解的分类' in admin_html
-    assert '旧版候选线索' in admin_html
+    assert '旧版候选线索' not in admin_html
     studio_html = client.get('/companion').get_data(as_text=True)
     assert '它正在验证的理解' in studio_html
     post_html = client.get(f'/post/{post_id}').get_data(as_text=True)

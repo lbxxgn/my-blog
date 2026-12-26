@@ -1,4 +1,4 @@
-"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章和旧记忆。"""
+"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章。"""
 
 from .common import (
     ASSERTION_KINDS as ASSERTION_KINDS,
@@ -23,10 +23,7 @@ from .exclusions import (
 from .assertions import (
     _all_hypothesis_evidence_allowed as _all_hypothesis_evidence_allowed,
     _has_allowed_hypothesis_evidence as _has_allowed_hypothesis_evidence,
-    _has_allowed_memory_evidence as _has_allowed_memory_evidence,
     add_companion_user_assertion as add_companion_user_assertion,
-    deactivate_memory_assertions as deactivate_memory_assertions,
-    ensure_confirmed_memory_assertions as ensure_confirmed_memory_assertions,
     list_active_suppression_texts as list_active_suppression_texts,
     list_companion_assertions_for_ai as list_companion_assertions_for_ai,
     list_companion_user_assertions as list_companion_user_assertions,
@@ -72,8 +69,6 @@ __all__ = [
     'list_companion_user_assertions',
     'list_companion_assertions_for_ai',
     'set_companion_user_assertion_status',
-    'deactivate_memory_assertions',
-    'ensure_confirmed_memory_assertions',
     'list_active_suppression_texts',
     'get_companion_observation_meta',
     'get_companion_observation_meta_map',

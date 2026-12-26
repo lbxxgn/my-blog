@@ -1288,9 +1288,18 @@ body[data-page="companion_full"] main {
 }
 
 .companion-settings-stack {
+    margin-top: 18px;
+}
+
+.companion-settings-stack > .companion-admin-tab-panel {
     display: flex;
     flex-direction: column;
     gap: 18px;
+    margin-top: 0;
+}
+
+.companion-settings-stack > .companion-admin-tab-panel[hidden] {
+    display: none !important;
 }
 
 .companion-profile-fields {
