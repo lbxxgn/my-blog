@@ -2,19 +2,10 @@
 
 import logging
 from flask import jsonify, request, session
-from backend.models import (
-    get_db_context,
-    add_companion_user_assertion,
-    deactivate_memory_assertions,
-    ensure_confirmed_memory_assertions,
-)
 from backend.auth_decorators import login_required
 from backend.logger import log_error
 from backend.models import (
     get_companion_settings,
-    list_companion_memories,
-    update_companion_memory,
-    delete_companion_memory,
 )
 from backend.services.companion_memory import (
     classify_memory_category,
@@ -37,7 +28,6 @@ from backend.services.companion import (
     general_conversation_payload,
     chat_general,
 )
-from backend.services.companion_profile import request_profile_update
 from backend.ai_services.companion import CompanionAINotConfigured
 
 from .blueprint import (
@@ -45,71 +35,6 @@ from .blueprint import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-@companion_bp.route('/api/companion/memories')
-@login_required
-def api_companion_memories():
-    return jsonify({
-        'success': True,
-        'memories': list_companion_memories(session['user_id']),
-    })
-
-
-@companion_bp.route('/api/companion/memories/<int:memory_id>', methods=['PATCH'])
-@login_required
-def api_companion_memory_update(memory_id):
-    data = request.get_json(silent=True) or {}
-    status = data.get('status')
-    content = data.get('content')
-    if content is not None and status is None:
-        status = 'confirmed'
-    user_id = session['user_id']
-    with get_db_context() as conn:
-        old_row = conn.execute(
-            'SELECT content FROM companion_memories WHERE id = ? AND user_id = ?',
-            (memory_id, user_id),
-        ).fetchone()
-    try:
-        updated = update_companion_memory(user_id, memory_id, status=status, content=content)
-    except ValueError as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
-    if not updated:
-        return jsonify({'success': False, 'error': '记忆不存在或没有需要更新的内容'}), 404
-    new_content = (content or (old_row['content'] if old_row else '')).strip()
-    try:
-        if status in ('rejected', 'outdated'):
-            deactivate_memory_assertions(user_id, memory_id)
-            default_text = (
-                '这条旧理解不符合我，请不要再用它描述我。' if status == 'rejected'
-                else '这条理解以前可能适用，现在已经变了。'
-            )
-            add_companion_user_assertion(
-                user_id,
-                content=(data.get('correction') or default_text),
-                kind='correction', source='feedback', memory_id=memory_id,
-                reason_type=(data.get('reason_type') or ('changed' if status == 'outdated' else 'wrong')),
-                suppressed_content=old_row['content'] if old_row else '',
-            )
-        elif status == 'confirmed':
-            add_companion_user_assertion(
-                user_id, content=f'我确认这个理解：{new_content}',
-                kind='statement', source='feedback', memory_id=memory_id,
-                reason_type='user_confirmed', supersede_previous=True,
-            )
-            ensure_confirmed_memory_assertions(user_id)
-        request_profile_update(user_id)
-    except Exception:
-        pass
-    return jsonify({'success': True})
-
-
-@companion_bp.route('/api/companion/memories/<int:memory_id>', methods=['DELETE'])
-@login_required
-def api_companion_memory_delete(memory_id):
-    if not delete_companion_memory(session['user_id'], memory_id):
-        return jsonify({'success': False, 'error': '记忆不存在'}), 404
-    return jsonify({'success': True})
 
 
 @companion_bp.route('/api/companion/messages/<int:message_id>/feedback', methods=['POST'])

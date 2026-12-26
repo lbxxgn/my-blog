@@ -1,4 +1,4 @@
-"""个人伴侣：设置、长期线索、完整画像、连续对话、决策卡片与月度回顾。 - reviews"""
+"""个人伴侣：设置、完整画像、连续对话、决策卡片与月度回顾。 - reviews"""
 
 import json
 from ..db import get_db_context

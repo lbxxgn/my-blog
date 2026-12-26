@@ -166,12 +166,10 @@ def cleanup_post_relations(conn, post_id):
     )
     # 伴侣相关表（schema 中声明了 ON DELETE CASCADE，这里手动兜底）
     for table in (
-        'companion_post_analysis',
         'companion_observation_posts',
         'companion_excluded_posts',
         'companion_observations',
         'companion_hypothesis_evidence',
-        'companion_memory_evidence',
         'companion_conversations',
     ):
         cursor.execute(f'DELETE FROM {table} WHERE post_id = ?', (post_id,))

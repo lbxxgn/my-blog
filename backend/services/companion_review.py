@@ -6,12 +6,11 @@ from datetime import datetime
 from backend.models import (
     get_db_context,
     get_companion_settings,
-    get_memory_context,
-    list_companion_memory_events,
     request_companion_review,
     complete_companion_review,
     fail_companion_review,
 )
+from backend.models.companion_memory import list_agent_memories
 from backend.services.companion import (
     CompanionContentError,
     _scope_conditions,
@@ -70,6 +69,22 @@ def request_monthly_review(user_id, period=None):
     return review, requested
 
 
+def _review_memories(user_id, settings):
+    """月度回顾使用资料卡与当前有效的长期记忆（相处规则不算对作者的理解）。"""
+    items = []
+    preferred_name = (settings.get('preferred_name') or '').strip()
+    if preferred_name:
+        items.append(f"希望被称呼：{preferred_name}")
+    about_user = (settings.get('about_user') or '').strip()
+    if about_user:
+        items.append(f"关于我：{about_user}")
+    for memory in list_agent_memories(user_id, status='active', limit=40):
+        content = (memory.get('content') or '').strip()
+        if content and memory.get('category') != 'style':
+            items.append(content)
+    return items
+
+
 def process_monthly_review(user_id, period, provider=None):
     period = validate_companion_period(period)
     try:
@@ -88,8 +103,7 @@ def process_monthly_review(user_id, period, provider=None):
             user_id,
             period,
             posts,
-            get_memory_context(user_id, settings=settings),
-            list_companion_memory_events(user_id),
+            _review_memories(user_id, settings),
             provider=provider,
         )
         used_posts = posts[:30]

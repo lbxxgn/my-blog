@@ -19,7 +19,6 @@ from backend.models import (
 from backend.services.companion import (
     CompanionContentError,
     get_companion_post,
-    enqueue_recent_analysis,
 )
 from backend.services.companion_review import (
     current_companion_period,
@@ -125,15 +124,3 @@ def api_companion_settings():
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
     return jsonify({'success': True, 'settings': settings})
-
-
-@companion_bp.route('/api/companion/bootstrap', methods=['POST'])
-@login_required
-def api_companion_bootstrap():
-    user_id = session['user_id']
-    if not get_companion_settings(user_id)['enabled']:
-        return jsonify({'success': False, 'error': '请先开启伴侣功能'}), 400
-    if not _ai_configured(user_id):
-        return jsonify({'success': False, 'error': '请先配置对话模型'}), 400
-    result = enqueue_recent_analysis(user_id, limit=10)
-    return jsonify({'success': True, **result, 'legacy': True}), 202

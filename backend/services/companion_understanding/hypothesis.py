@@ -6,7 +6,6 @@ from backend.models import (
     get_companion_settings,
     add_companion_user_assertion,
     list_companion_assertions_for_ai,
-    ensure_confirmed_memory_assertions,
     list_active_suppression_texts,
     list_companion_observations,
     save_companion_hypothesis,
@@ -49,7 +48,6 @@ def consolidate_hypotheses(user_id, provider=None, max_reviews=6):
         raise UnderstandingScopeError('伴侣功能未开启')
     provider = provider or create_companion_provider(user_id)
     usage_results = []
-    ensure_confirmed_memory_assertions(user_id)
 
     from backend.models import retire_deleted_source_hypotheses
     retire_deleted_source_hypotheses(user_id)

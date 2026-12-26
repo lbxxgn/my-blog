@@ -1,4 +1,4 @@
-"""日常记录保存后的深度观察入队；保留旧任务兼容处理。"""
+"""日常记录保存后的深度观察入队。"""
 
 import logging
 
@@ -39,12 +39,3 @@ def enqueue_companion_analysis(post_id, user_id=None):
     except Exception as exc:
         logger.warning('伴侣深度观察任务入队失败: post=%s error=%s', post_id, exc)
         return None
-
-
-def process_companion_analysis(user_id, post_id):
-    """仅处理升级前已经入队的旧版提取任务；新自动任务走 companion_observe。"""
-    from backend.services.companion import CompanionContentError, analyze_post
-    try:
-        return analyze_post(user_id, post_id)
-    except CompanionContentError:
-        return {'success': True, 'skipped': True, 'created': 0}

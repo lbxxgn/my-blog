@@ -568,21 +568,17 @@ CREATE TABLE ai_tag_history (
 );
 ```
 
-#### 个人伴侣表（018～025）
+#### 个人伴侣表（018～028）
 
 - `companion_settings`：是否启用，以及是否包含私密 / 密码保护、未发布内容；022 增 `proactive_enabled`、`last_proactive_at`。
-- `companion_memories`：线索类型、内容和 `candidate / confirmed / rejected / outdated` 状态。
-- `companion_memory_evidence`：线索对应的日常记录 ID 与逐字原文引用。
-- `companion_post_analysis`：文章分析指纹，避免相同内容重复调用 AI。
 - `companion_conversations` / `companion_messages`：单篇对话和 `post_id IS NULL` 的唯一连续自由对话；助手消息以来源 JSON 保存参考记录。
-- `companion_memory_events`：形成、确认、否定、过期、修改和重新出现等自我理解变化事件。
 - `companion_reviews`：按月保存回顾状态、安全渲染前的 Markdown、来源记录和用量；不写入知识库。
 - `companion_profile`：每个用户一份完整连贯画像、来源快照、状态、输入签名和 `is_stale` 标记。
 - `companion_decisions`：决策情境、选项、结构化分析、本人最终选择与理由、预期、风险、回看日、实际结果、AI 回看与理解修正说明。
 - `companion_excluded_posts`：单篇长期理解排除（不影响主动单篇聊天）；`companion_settings` 新增排除分类/标签 JSON 列。
 - `companion_observation_posts` / `companion_observations`：记录分析哈希、噪声类别与强制保留标记；非引用、非代码原文的六类证据观察。
 - `companion_hypotheses` / `companion_hypothesis_evidence`：条件化假设、`basis_kind`、时间尺度、状态、置信档位、正反统计与上次核验链接数；支持/反例/情境逐字证据。
-- `companion_user_assertions`：用户原话、正式纠正、确认过的旧表述及被否定旧说法（仅在证据仍允许时随提示发送）；状态可撤销。
+- `companion_user_assertions`：用户原话、正式纠正及被否定旧说法（绑定假设时仅在假设证据仍全部可见时随提示发送）；状态可撤销。
 - `companion_understanding_runs`：回填范围、游标、处理/噪声/失败/观察计数、状态；部分唯一索引限制单用户一个活跃回填。
 - `companion_profile_versions`：最近 20 版完整画像与段落依据快照；`companion_profile` 增 `paragraphs_json`、`change_summary_json`。`companion_conversations` 增摘要文本与已摘要消息 ID。
 - 022 增量字段：`companion_hypotheses` 增 `hypothesis_kind`（loop/chapter/pattern）、`loop_json`、`exception_count`、`last_exception_at`；`companion_hypothesis_evidence.polarity` 支持 `exception`（独特结果/另一条路，不计入反例也不刷支持天数，在 chapter 上可作正向支持）；`companion_decisions` 增 `falsifier_signal`、`prediction_confidence`、`blind_analysis_json`、`perspective_diff`；`companion_messages` 增 `kind`（message/milestone/proactive）与 `meta_json`（盲评对照、里程碑、真实生成时间）。
@@ -590,8 +586,11 @@ CREATE TABLE ai_tag_history (
 - 023（`023_companion_voice`）：`companion_settings` 增 `persona_prompt`（人设语气）、`chat_thinking_level`（思考强度档位）、`chat_model`（伴侣专用对话模型）。
 - 024（`024_companion_agent_memory`）：新增 `companion_agent_memories`（跨会话 Agentic 记忆，含类别/重要度/置顶/状态/来源证据/可选向量/命中次数）与 `companion_agent_memory_logs`（记忆变更审计）；`companion_messages` 增 `feedback`（赞/踩反馈）。
 - 025（`025_companion_memory_evolution`）：`companion_agent_memories` 增 `condition`（playbook 触发条件）、`helpful`/`harmful`（效用计数）、`related_ids`；`companion_agent_memory_logs` 增 `snapshot_json`、`batch_id`（整理批次回滚）；新增 `companion_memory_state`（按用户+key 的 KV 状态，如 Core 画像、最近整理时间）。
+- 026（`026_companion_user_profile`）：`companion_settings` 增 `preferred_name`（希望被称呼）与 `about_user`（关于我资料卡）。
+- 027（`027_companion_profile_sources`）：`companion_profile` 增 `memory_count` 与 `profile_card_count`，用于完整画像材料统计。
+- 028（`028_companion_legacy_cleanup`）：删除旧版候选记忆表 `companion_memories` / `companion_memory_evidence` / `companion_memory_events` / `companion_post_analysis`，重建 `companion_user_assertions` 去掉 `memory_id` 列、旧外键与旧唯一索引，并清理 `companion_extract` 旧队列任务。
 
-所有查询限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，排除知识库、卡片、批注、分类/标签排除、单篇排除和已判噪声（长期范围）；显式单篇聊天不应用单篇/分类排除。新引擎不读取 `candidate` 旧记忆，只读取正式断言、验证假设和通过重排的作者正文片段。**完整画像只供 UI 阅读，不进入对话、盲评、决策或回看 prompt**。盲评上下文单独构造：只含当前处境与按 `build_companion_scope` 过滤的作者原文片段，不含画像、断言、假设、误读、规则、历史对话或回看启发；盲评先独立运行，随后把盲评结果作为对照材料交给全视角比较。假设只要有任一证据不在当前长期范围内，整条不送模型。019/020/021 历史迁移说明见对应版本；021/022 只加列、新建表与索引，不重建旧表。
+所有查询限定当前用户、`post_type='blog'` 和 `type IN ('post', 'note')`，排除知识库、卡片、批注、分类/标签排除、单篇排除和已判噪声（长期范围）；显式单篇聊天不应用单篇/分类排除。旧版候选记忆已由迁移 028 清理；新引擎只读取正式断言、验证假设、资料卡、长期记忆和通过重排的作者正文片段。**完整画像只供 UI 阅读，不进入对话、盲评、决策或回看 prompt**。盲评上下文单独构造：只含当前处境与按 `build_companion_scope` 过滤的作者原文片段，不含画像、断言、假设、误读、规则、历史对话或回看启发；盲评先独立运行，随后把盲评结果作为对照材料交给全视角比较。假设只要有任一证据不在当前长期范围内，整条不送模型。019/020/021 历史迁移说明见对应版本；021/022 只加列、新建表与索引，不重建旧表；028 专门清理旧候选链路并重建断言表去掉 `memory_id`。
 
 ---
 
@@ -652,7 +651,7 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
 | `review_bp` | 无 | 回顾与统计 | `/review`, `/api/review/today`, `/api/review/activity`, `/api/review/weekly` |
-| `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/memories/*`, `/api/companion/agent-memories*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
+| `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/agent-memories*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
 | `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/*`, `/api/cards/*`（内部转发到 knowledge_base 视图） |
 | `mobile_bp` | `/mobile` | 移动端 | `/mobile/upload`, `/mobile/my-posts` |
 
@@ -688,7 +687,7 @@ app = create_app({'TESTING': True, 'DATABASE_URL': 'sqlite:///:memory:'})
 生产环境的异步任务写入 SQLite `background_tasks` 表，由每个进程内的 worker 抢占执行：
 
 - 入队：`backend/services/task_queue.py::enqueue(kind, payload, dedupe_key=...)`
-- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_extract`（仅兼容旧队列任务）、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`
+- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`
 - 去重：`dedupe_key` + 部分唯一索引（仅 `pending`/`running` 生效）
 - 重试：失败按指数退避，超过 `max_attempts` 置为 `failed`
 - 抢占：`BEGIN IMMEDIATE` + 条件更新，多 worker 只执行一次

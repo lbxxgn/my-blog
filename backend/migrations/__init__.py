@@ -63,6 +63,7 @@ MIGRATIONS = [
     ('025_companion_memory_evolution', '伴侣记忆自进化：playbook计数/时序替代/快照回滚/状态表', 'backend.migrations.migrate_companion_memory_evolution', 'migrate'),
     ('026_companion_user_profile', '伴侣用户资料卡：称呼与关于我信息', 'backend.migrations.migrate_companion_user_profile', 'migrate'),
     ('027_companion_profile_sources', '完整画像来源统计：资料卡与记忆数量', 'backend.migrations.migrate_companion_profile_sources', 'migrate'),
+    ('028_companion_legacy_cleanup', '清理旧版候选记忆表、旧断言列与旧队列任务', 'backend.migrations.migrate_companion_legacy_cleanup', 'migrate'),
 ]
 
 

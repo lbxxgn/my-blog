@@ -14,7 +14,6 @@ from backend.models import (
     get_companion_decision,
     get_companion_profile,
     get_db_context,
-    save_memory_candidate,
     update_companion_settings,
     update_user_ai_config,
 )
@@ -73,14 +72,6 @@ class Phase3Provider:
             text = json.dumps({
                 'reply': '我听见你既想往前走，又不愿丢掉心里那份踏实。我们先不急着选边。',
                 'used_post_ids': pids, 'used_hypothesis_ids': [], 'used_assertion_ids': aids,
-            }, ensure_ascii=False)
-        elif '提取少量' in prompt:
-            text = json.dumps({
-                'memories': [{
-                    'kind': 'preference',
-                    'content': '作者重视可以自主安排的节奏',
-                    'quote': '我需要更多可以自主安排的时间',
-                }],
             }, ensure_ascii=False)
         elif '请为这个人写一篇完整的自我画像' in prompt:
             suffix = '\n\n私密线索标记 PRIVATE_PORTRAIT_MARKER。' if '私密需要绝对自主' in prompt else ''
@@ -531,7 +522,6 @@ def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
     user_id = test_user['id']
     post_id = _post(user_id)
     _enable(user_id)
-    save_memory_candidate(user_id, 'pattern', '绝不使用的旧候选噪声', post_id, '我需要更多可以自主安排的时间')
     assertion = add_companion_user_assertion(
         user_id, content='我重视有边界感的自主安排', kind='statement', source='manual')
     provider = StructuredListProvider()
@@ -540,7 +530,6 @@ def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
     profile = process_companion_profile(user_id, provider=provider)
     prompt = provider.calls[-1]['prompt']
     assert '我重视有边界感的自主安排' in prompt
-    assert '绝不使用的旧候选噪声' not in prompt
     assert '<ul>' not in profile['content_html']
     assert '- ' not in profile['content']
     assert len(profile['paragraphs']) == 2

@@ -6,7 +6,6 @@ from datetime import timedelta
 from backend.models import (
     get_companion_profile,
     get_companion_settings,
-    ensure_confirmed_memory_assertions,
     list_companion_assertions_for_ai,
     list_companion_hypotheses,
     mark_companion_profile_running,
@@ -74,7 +73,6 @@ def get_profile_ai_context(user_id):
 
 
 def _material(user_id, settings):
-    ensure_confirmed_memory_assertions(user_id)
     assertions = sorted(
         list_companion_assertions_for_ai(user_id, settings, limit=80), key=lambda item: item['id'])
     hypotheses = sorted(

@@ -88,7 +88,7 @@
 - **假设与主动反证**：`companion_hypotheses` / `companion_hypothesis_evidence` 分别保存条件化假设及支持/反例/情境链接。每次收敛生成支持词与反例检索词，语义（可选 Embedding）与中文关键词召回后按时间段轮询抽样、同一日期最多 2 段，再由模型把候选判为支持、反例、情境或无关；无关片段丢弃，quote 必须在候选片段中逐字存在。
 - **确定性门槛**：行为推断至少 3 个独立日期、日期跨度至少 14 天、按独立日期聚合后的支持权重（每个日期每方向最多贡献一份权重，防止同日多引文刷权重）明显多于反例才到 `supported`；用户明确自述类 `explicit` 可一次形成 `supported`（仍标明是自述）。反例达到显著比例进入 `contested`，进入画像/对话时必须带条件与反例。只有 `supported / confirmed / contested` 进入对话和画像，candidate 仅在「正在验证的理解」里展示供你确认或纠正。
 - **完整画像**：`companion_profile` 综合“我是谁”资料卡、后台长期记忆（不含 `style` 相处规则）、正式断言、验证假设与决策结果，输出一篇连贯的第二人称画像；正文不含列表，后台只展示完整文章和真实材料统计（资料卡 / 记忆 / 记录 / 选择），不再逐段展示“这段的依据”。`companion_profile_versions` 保留最近 20 版与变化说明。
-- **旧数据处理**：迁移 `021` 不删除旧 `companion_memories`；旧候选线索入口已从后台移除，旧数据不再自动进入新对话和画像，也不再在后台展示。旧 `companion_extract` 只处理升级前已在队列里的任务；新文章默认入队 `companion_observe`。
+- **旧候选清理**：迁移 `028` 删除旧版候选记忆表（`companion_memories` / `companion_memory_evidence` / `companion_memory_events` / `companion_post_analysis`）、旧断言表的 `memory_id` 列与旧队列 `companion_extract`，只保留原始文章、资料卡、正式断言、验证假设、对话、决策与长期记忆（`companion_agent_*`）。旧候选线索的后端接口与后台入口均已移除；新文章默认入队 `companion_observe`。
 - **可恢复回填**：后台选择近 30/90/180/365 天或全部范围创建 `companion_understanding_runs`；worker 每次处理 5 篇，用 `cursor_id` 前进，单篇失败记入计数不会卡住本批，下次回填会重试失败篇。完成后统一调度一次 `companion_consolidate` 和画像任务。关闭页面任务继续，可取消剩余批次，同一时间同一用户只允许一个活跃回填。
 - **权限收回与删除保护**：设置变更、单篇排除、新观察、假设或断言变化都会使画像标脏；每次送模型前仍动态计算当前可见断言/假设/证据签名。只要假设任一关联原文当前不在允许范围，整条假设不进模型；假设的确认断言同样要求全部证据可见。文章软/硬删除后，相关旧假设退休、对应确认断言停用。
 
@@ -102,10 +102,10 @@
 ### 数据、任务与安全
 
 - **对话证据包与真实来源**：普通短闲聊走轻量 `chat` 上下文；涉及过去、复杂理解或决策时，用最近两轮用户表达消除追问指代，召回 14 个作者正文候选，再由重排模型选最多 6 段。回应以 JSON 返回 `used_post_ids`，后端过滤不在证据包里的 ID 并校验中文引号逐字存在（失败重试一次）。前端只展示实际使用的来源，兜底检索和无关片段不再被标成参考；纯文本降级回应不显示未经确认的来源。
-- **长期纠正**：聊天命中明确纠正措辞时保存用户原话子串为 `correction` 断言并立即进入当次提示；前端轻提示可撤销。画像段落、AI 气泡和「正在验证的理解」也可反馈；「说得准 / 以偏概全 / 现在变了 / 不符合 / 把别人当成我」分别改变假设状态与断言。撤销断言只退出长期约束，最近几句原始聊天仍属于会话历史。旧候选的「以偏概全/纠正」不会简单禁掉整个话题。
+- **长期纠正**：聊天命中明确纠正措辞时保存用户原话子串为 `correction` 断言并立即进入当次提示；前端轻提示可撤销。画像段落、AI 气泡和「正在验证的理解」也可反馈；「说得准 / 以偏概全 / 现在变了 / 不符合 / 把别人当成我」分别改变假设状态与断言。撤销断言只退出长期约束，最近几句原始聊天仍属于会话历史。对反馈的「以偏概全/纠正」只会退出长期约束或更新对应假设，不会简单禁掉整个话题。
 - **对话摘要**：同一连续对话超过 36 条消息时，把较早未摘要段落压成「对话脉络摘要」（只写话题与悬而未决事项，不把 AI 性格判断写成事实），与最近对话原文一起提供；正式断言独立保存。
-- **后台任务**：使用 `background_tasks`，新任务类型为 `companion_observe`（单篇证据观察）、`companion_consolidate`（提案、反证、规则定级并触发画像）、`companion_backfill_batch`（5 篇一批游标推进）、`companion_profile`（完整画像）；`companion_extract` 仅兼容升级前已入队任务，`companion_monthly` 保留。测试可调用 `run_pending_tasks(app)` 执行当前到期任务。
-- **存储与清理**：月度回顾存 `companion_reviews`，决策卡存 `companion_decisions`，均不写入知识库。AI Markdown 在服务端经安全渲染器清理；对话和用户输入在前端以 `textContent` 渲染。
+- **后台任务**：使用 `background_tasks`，任务类型为 `companion_observe`（单篇证据观察）、`companion_consolidate`（提案、反证、规则定级并触发画像）、`companion_backfill_batch`（5 篇一批游标推进）、`companion_profile`（完整画像）、`companion_monthly`（月度回顾）、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`。测试可调用 `run_pending_tasks(app)` 执行当前到期任务。
+- **存储与清理**：月度回顾综合资料卡与当前长期记忆生成并存 `companion_reviews`，决策卡存 `companion_decisions`，均不写入知识库。AI Markdown 在服务端经安全渲染器清理；对话和用户输入在前端以 `textContent` 渲染。
 
 使用前需在 `/admin/ai/configure` 配置并启用对话模型；Embedding 是可选增强。
 
@@ -114,7 +114,7 @@
 ## 🛠️ 部署注意事项
 
 1. **新依赖 numpy**：生产环境执行 `pip install -r requirements.txt`
-2. **数据库迁移**：执行 `.venv/bin/python -m backend.migrations`（021 只加列、建新表与索引，不重建旧表，保留全部旧设置、画像、对话、决策和记忆）。升级后可在 `/admin/companion` 的“画像与记忆”里直接点生成完整画像；如果既有资料卡或记忆，会直接综合生成，没有任何材料时才会自动触发近 90 天回填。
+2. **数据库迁移**：执行 `.venv/bin/python -m backend.migrations`（028 会清理旧版候选记忆表、旧断言列与旧队列任务，不影响原始文章、资料卡、长期记忆、对话和决策）。升级后可在 `/admin/companion` 的“画像与记忆”里直接点生成完整画像；如果既有资料卡或记忆，会直接综合生成，没有任何材料时才会自动触发近 90 天回填。
 3. **前端构建**：`./scripts/build-frontend.sh`（构建产物 `static/frontend/` 不入库）
 4. **静态资源清单**：新增 JS/CSS 后执行 `python scripts/generate_manifest.py`
 5. **新增 API** 详见 [API 文档](api-documentation.md) 的「搜索API」「回顾API」章节

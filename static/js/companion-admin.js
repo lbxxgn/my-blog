@@ -223,7 +223,7 @@
         var assertionStatus = document.getElementById('companion-assertion-status');
         var sourceNames = {
             chat: '聊天中的明确纠正', post_chat: '文章对话中的纠正', feedback: '你的纠正/确认',
-            confirmed_memory: '你确认过的旧表述', manual: '你手动写下', question: '你的回答'
+            manual: '你手动写下', question: '你的回答'
         };
 
         async function loadAssertions() {

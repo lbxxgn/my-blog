@@ -1,4 +1,4 @@
-"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章和旧记忆。 - hypotheses"""
+"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章。 - hypotheses"""
 
 from datetime import datetime
 import json

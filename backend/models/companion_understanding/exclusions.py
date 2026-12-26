@@ -1,4 +1,4 @@
-"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章和旧记忆。 - exclusions"""
+"""深度理解引擎的数据访问：只写新证据层，不覆盖原始文章。 - exclusions"""
 
 import sqlite3
 from ..db import get_db_context
