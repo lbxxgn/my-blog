@@ -64,6 +64,7 @@ MIGRATIONS = [
     ('026_companion_user_profile', '伴侣用户资料卡：称呼与关于我信息', 'backend.migrations.migrate_companion_user_profile', 'migrate'),
     ('027_companion_profile_sources', '完整画像来源统计：资料卡与记忆数量', 'backend.migrations.migrate_companion_profile_sources', 'migrate'),
     ('028_companion_legacy_cleanup', '清理旧版候选记忆表、旧断言列与旧队列任务', 'backend.migrations.migrate_companion_legacy_cleanup', 'migrate'),
+    ('029_user_ai_providers', '用户多供应商 AI 配置（每用户可保存多个供应商密钥并切换当前模型）', 'backend.migrations.migrate_user_ai_providers', 'migrate'),
 ]
 
 

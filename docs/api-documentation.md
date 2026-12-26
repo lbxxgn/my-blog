@@ -1408,7 +1408,7 @@ POST /admin/ai/organize-content
 }
 ```
 
-### AI 配置
+### AI 配置（多供应商）
 
 ```http
 GET /admin/ai/configure
@@ -1416,21 +1416,109 @@ GET /admin/ai/configure
 
 **需要认证**: 是
 
-获取当前 AI 配置和设置页面。
+获取 AI 设置页面与当前配置。页面会展示当前用户的全部已保存配置（供应商、模型、掩码密钥、Base URL、是否当前使用、是否缺少密钥），密钥明文不会回显。
 
 ```http
 POST /admin/ai/configure
 ```
 
+**需要认证**: 是
+
+兼容旧版单配置保存入口。只传 `ai_tag_generation_enabled` 时仅更新功能开关；传入供应商/模型/密钥时，会更新或切换到对应供应商的配置行，并同步 `users` 表的当前生效快照。
+
 **请求参数：**
 ```json
 {
   "ai_tag_generation_enabled": true,
-  "ai_provider": "openai",
+  "ai_provider": "deepseek",
   "ai_api_key": "sk-...",
-  "ai_model": "gpt-3.5-turbo"
+  "ai_model": "deepseek-flash"
 }
 ```
+
+### 新增或编辑供应商配置
+
+```http
+POST /admin/ai/providers
+```
+
+**需要认证**: 是
+
+同一用户同一供应商只保留一条配置；新增时需提供 API 密钥，编辑时密钥留空表示保留原密钥。供应商不可修改，需要更换时请删除后重新添加。`base_url` 会经过 SSRF 校验，`model` 需在站点目录中启用（允许自定义模型的供应商可填任意模型 ID）。
+
+**请求参数：**
+```json
+{
+  "id": 12,
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "api_key": "sk-...",
+  "base_url": "",
+  "activate": false
+}
+```
+
+`id` 仅在编辑时传；新增时若未指定 `activate`，第一条配置自动成为当前使用。重复供应商返回 `409`。
+
+**响应示例：**
+```json
+{
+  "success": true,
+  "id": 12,
+  "active": true,
+  "message": "AI 供应商配置已保存"
+}
+```
+
+### 切换当前使用模型
+
+```http
+POST /admin/ai/providers/<id>/activate
+```
+
+**需要认证**: 是
+
+把一条已保存配置设为当前使用，并同步 `users` 兼容快照。供应商已停用或缺少密钥时返回 `400`，配置不存在或不属于当前用户时返回 `404`。
+
+**响应示例：**
+```json
+{
+  "success": true,
+  "active_id": 12,
+  "message": "已切换当前使用的模型"
+}
+```
+
+### 删除供应商配置
+
+```http
+POST /admin/ai/providers/<id>/delete
+```
+
+也可使用 `DELETE /admin/ai/providers/<id>`。
+
+**需要认证**: 是
+
+删除指定配置。删除当前配置后自动切换到剩余最新一条配置；全部删除后清空 `users` 兼容密钥。
+
+**响应示例：**
+```json
+{
+  "success": true,
+  "message": "配置已删除",
+  "active_id": 13
+}
+```
+
+### 测试已保存配置
+
+```http
+POST /admin/ai/providers/<id>/test
+```
+
+**需要认证**: 是
+
+使用已保存的供应商、模型、Base URL 与密钥测试连通性；不存在或不属于当前用户时返回 `404`。
 
 ### 测试 AI 配置
 
@@ -1440,12 +1528,15 @@ POST /admin/ai/test
 
 **需要认证**: 是
 
+测试表单中的配置；传入 `ai_config_id` 且密钥留空时，回退使用该条已保存配置的密钥。
+
 **请求参数：**
 ```json
 {
-  "ai_provider": "openai",
-  "ai_api_key": "sk-...",
-  "ai_model": "gpt-3.5-turbo"
+  "ai_config_id": 12,
+  "ai_provider": "deepseek",
+  "ai_api_key": "",
+  "ai_model": "deepseek-flash"
 }
 ```
 
@@ -1818,6 +1909,7 @@ GET /api/image/original-url?hash={abc123}
 
 **更新日志：**
 - v2.5 (2026-12-25): 新增个人伴侣 API 分组，补齐 018～025 迁移引入的对话、Agentic 记忆、画像、深度理解、决策卡与月度回顾端点
+- v2.6 (2026-12-26): AI 配置升级为多供应商保存与切换，新增 `/admin/ai/providers` 系列端点，`/admin/ai/test` 支持 `ai_config_id`
 - v2.4 (2026-09-25): 新增统一搜索/语义搜索/相关推荐端点，新增回顾API（那年今日/热力图/每周回顾）；配套功能见 [个人效率功能说明](personal-features.md)
 - v2.2 (2026-03-19): 更新所有 API 端点，补充 Passkey、知识库、AI 功能、移动端等遗漏端点
 - v2.2 (2026-03-16): 初始版本

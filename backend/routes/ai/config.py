@@ -14,6 +14,8 @@ from backend.models import (
     get_db_context,
     get_provider,
     get_user_ai_config, update_user_ai_config,
+    get_user_ai_provider,
+    list_user_ai_providers,
     get_ai_tag_history,
     get_ai_usage_stats,
     resolve_model_selection,
@@ -27,6 +29,36 @@ from backend.logger import log_operation, log_error
 
 
 from . import ai_bp, logger, _heuristic_title, _heuristic_summary, _heuristic_type, _heuristic_tags, _pick_category, _run_structured_prompt, _parse_json_block  # noqa: F401
+
+
+def _saved_ai_config_views(user_id, supported_providers):
+    providers_by_slug = {provider['id']: provider for provider in supported_providers}
+    views = []
+    for item in list_user_ai_providers(user_id):
+        provider = providers_by_slug.get(item['provider'])
+        provider_name = provider['name'] if provider else f"{item['provider']}（已删除）"
+        provider_enabled = bool(provider and provider['enabled'])
+        model_display = item['model']
+        if provider:
+            for model in provider.get('model_details') or []:
+                if model.get('model_id') == item['model']:
+                    display = model.get('display_name')
+                    if display and display != item['model']:
+                        model_display = f"{display} ({item['model']})"
+                    break
+        views.append({
+            'id': item['id'],
+            'provider': item['provider'],
+            'provider_name': provider_name,
+            'provider_enabled': provider_enabled,
+            'model': item['model'],
+            'model_display': model_display,
+            'base_url': item['base_url'] or '',
+            'api_key_masked': item['api_key_masked'],
+            'has_api_key': item['has_api_key'],
+            'is_active': item['is_active'],
+        })
+    return views
 
 
 @ai_bp.route('/configure', methods=['GET', 'POST'])
@@ -50,10 +82,15 @@ def ai_settings():
 
         ai_config_public = dict(ai_config or {})
         ai_config_public.pop('ai_api_key', None)
+        saved_ai_configs = _saved_ai_config_views(user_id, supported_providers)
+        active_ai_config = next(
+            (item for item in saved_ai_configs if item['is_active']), None)
 
         return render_template('admin/ai_settings.html',
                              ai_config=ai_config,
                              ai_config_public=ai_config_public,
+                             saved_ai_configs=saved_ai_configs,
+                             active_ai_config=active_ai_config,
                              embedding_config=embedding_config,
                              ai_api_key_masked=mask_secret((ai_config or {}).get('ai_api_key')),
                              embedding_api_key_masked=mask_secret((embedding_config or {}).get('api_key')),
@@ -203,9 +240,34 @@ def test_ai_config():
         user_id = session.get('user_id')
 
         # 尝试从请求体获取配置（表单中的值）
-        form_config = request.get_json()
+        form_config = request.get_json(silent=True) or {}
+        config_id = form_config.get('ai_config_id')
 
-        if form_config and form_config.get('ai_api_key'):
+        if config_id not in (None, ''):
+            try:
+                saved = get_user_ai_provider(user_id, int(config_id), include_secret=True)
+            except (TypeError, ValueError):
+                saved = None
+            if not saved:
+                return jsonify({'success': False, 'message': '配置不存在'}), 404
+            form_base_url = (
+                (form_config.get('ai_base_url') or '').strip()
+                if 'ai_base_url' in form_config
+                else (saved.get('base_url') or '')
+            ).strip()
+            if form_base_url:
+                try:
+                    validate_ai_base_url(form_base_url)
+                except UnsafeBaseUrlError as e:
+                    return jsonify({'success': False, 'message': str(e)}), 400
+            ai_config = {
+                'ai_tag_generation_enabled': True,
+                'ai_provider': form_config.get('ai_provider') or saved['provider'],
+                'ai_api_key': (form_config.get('ai_api_key') or '').strip() or saved.get('api_key'),
+                'ai_model': form_config.get('ai_model') or saved.get('model'),
+                'ai_base_url': form_base_url or None,
+            }
+        elif form_config.get('ai_api_key'):
             # SSRF 防护：测试接口允许携带任意 base_url，必须先校验
             form_base_url = (form_config.get('ai_base_url') or '').strip()
             if form_base_url:
@@ -230,6 +292,7 @@ def test_ai_config():
                     'success': False,
                     'message': '未配置API密钥，请先在下方输入密钥'
                 })
+            ai_config['ai_tag_generation_enabled'] = True
 
         # 测试配置
         result = TagGenerator.test_user_config(ai_config)

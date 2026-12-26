@@ -83,12 +83,17 @@ def _resolve_chat_thinking(override, mode, agenda_key=''):
 
 def generate_deep_chat_response(user_id, sections, mode='understand', compact=False, provider=None):
     """自然人格 + 真实多轮消息生成。默认输出纯文本（不要求 JSON，不做引号重试）。"""
-    provider = _provider(user_id, provider)
+    explicit_provider = provider
     chat_model_override = (sections.get('chat_model') or '').strip()
-    if chat_model_override and getattr(provider, 'model', None) != chat_model_override and hasattr(provider, 'model'):
-        import copy
-        provider = copy.copy(provider)
-        provider.model = chat_model_override
+    if explicit_provider is None and chat_model_override:
+        from backend.ai_services import companion as pkg
+        provider = pkg.resolve_provider_for_model(user_id, chat_model_override)
+    else:
+        provider = _provider(user_id, explicit_provider)
+        if chat_model_override and getattr(provider, 'model', None) != chat_model_override and hasattr(provider, 'model'):
+            import copy
+            provider = copy.copy(provider)
+            provider.model = chat_model_override
 
     persona = (sections.get('persona_prompt') or '').strip()
     system_parts = [persona or DEFAULT_COMPANION_PERSONA, _COMPANION_STYLE_GUIDE]

@@ -295,28 +295,38 @@ def _resolve_default_model(models: List[Dict[str, Any]]) -> Optional[Dict[str, A
 
 
 def _usage_counts(conn):
-    provider_usage: Dict[str, int] = {}
-    model_usage: Dict[tuple, int] = {}
+    """统计供应商/模型的用户引用数（合并当前快照与多供应商配置）。"""
+    provider_users: Dict[str, set] = {}
+    model_users: Dict[tuple, set] = {}
+
+    def _add(user_id, provider, model):
+        if not provider:
+            return
+        provider_users.setdefault(provider, set()).add(user_id)
+        if model:
+            model_users.setdefault((provider, model), set()).add(user_id)
+
     try:
         rows = conn.execute(
-            'SELECT ai_provider, COUNT(*) AS cnt FROM users '
+            'SELECT id, ai_provider, ai_model FROM users '
             'WHERE ai_provider IS NOT NULL AND ai_provider != "" '
-            'GROUP BY ai_provider'
         ).fetchall()
-        provider_usage = {row['ai_provider']: row['cnt'] for row in rows}
+        for row in rows:
+            _add(row['id'], row['ai_provider'], row['ai_model'] or '')
     except sqlite3.OperationalError:
         pass
     try:
         rows = conn.execute(
-            'SELECT ai_provider, ai_model, COUNT(*) AS cnt FROM users '
-            'WHERE ai_provider IS NOT NULL AND ai_provider != "" '
-            'AND ai_model IS NOT NULL AND ai_model != "" '
-            'GROUP BY ai_provider, ai_model'
+            'SELECT user_id, provider, model FROM user_ai_providers'
         ).fetchall()
-        model_usage = {(row['ai_provider'], row['ai_model']): row['cnt'] for row in rows}
+        for row in rows:
+            _add(row['user_id'], row['provider'], row['model'] or '')
     except sqlite3.OperationalError:
         pass
-    return provider_usage, model_usage
+    return (
+        {key: len(value) for key, value in provider_users.items()},
+        {key: len(value) for key, value in model_users.items()},
+    )
 
 
 def _catalog_from_defaults() -> List[Dict[str, Any]]:
@@ -515,24 +525,43 @@ def _model_row(conn, model_pk: int):
 
 
 def _provider_usage(conn, slug: str) -> int:
+    user_ids = set()
     try:
-        row = conn.execute(
-            'SELECT COUNT(*) FROM users WHERE ai_provider = ?', (slug,)
-        ).fetchone()
-        return row[0] if row else 0
+        rows = conn.execute(
+            'SELECT id FROM users WHERE ai_provider = ?', (slug,)
+        ).fetchall()
+        user_ids.update(row['id'] for row in rows)
     except sqlite3.OperationalError:
-        return 0
+        pass
+    try:
+        rows = conn.execute(
+            'SELECT user_id FROM user_ai_providers WHERE provider = ?', (slug,)
+        ).fetchall()
+        user_ids.update(row['user_id'] for row in rows)
+    except sqlite3.OperationalError:
+        pass
+    return len(user_ids)
 
 
 def _model_usage(conn, slug: str, model_id: str) -> int:
+    user_ids = set()
     try:
-        row = conn.execute(
-            'SELECT COUNT(*) FROM users WHERE ai_provider = ? AND ai_model = ?',
+        rows = conn.execute(
+            'SELECT id FROM users WHERE ai_provider = ? AND ai_model = ?',
             (slug, model_id)
-        ).fetchone()
-        return row[0] if row else 0
+        ).fetchall()
+        user_ids.update(row['id'] for row in rows)
     except sqlite3.OperationalError:
-        return 0
+        pass
+    try:
+        rows = conn.execute(
+            'SELECT user_id FROM user_ai_providers WHERE provider = ? AND model = ?',
+            (slug, model_id)
+        ).fetchall()
+        user_ids.update(row['user_id'] for row in rows)
+    except sqlite3.OperationalError:
+        pass
+    return len(user_ids)
 
 
 def _enabled_model_count(conn, provider_id: int, exclude_pk: int = None) -> int:
@@ -682,27 +711,6 @@ def delete_provider(provider_id: int) -> None:
                 f'该供应商仍被 {usage} 个用户使用，无法删除；请先停用或让用户更换供应商',
                 409,
             )
-
-        model_ids = [
-            model_row['model_id'] for model_row in conn.execute(
-                'SELECT model_id FROM ai_models WHERE provider_id = ?',
-                (provider_id,)
-            ).fetchall()
-        ]
-        if model_ids:
-            placeholders = ','.join('?' * len(model_ids))
-            try:
-                model_refs = conn.execute(
-                    f'SELECT COUNT(*) FROM users WHERE ai_model IN ({placeholders})',
-                    model_ids
-                ).fetchone()[0]
-            except sqlite3.OperationalError:
-                model_refs = 0
-            if model_refs > 0:
-                raise CatalogError(
-                    f'该供应商的模型仍被 {model_refs} 个用户配置引用，无法删除；请改为停用',
-                    409,
-                )
 
         conn.execute('DELETE FROM ai_models WHERE provider_id = ?', (provider_id,))
         conn.execute('DELETE FROM ai_providers WHERE id = ?', (provider_id,))

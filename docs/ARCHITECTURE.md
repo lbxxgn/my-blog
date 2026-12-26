@@ -174,7 +174,7 @@ my-blog/
 │   │   ├── companion_understanding_task.py # 伴侣观察/回填/画像/月度等持久化任务
 │   │   └── embedding_task.py           # Embedding 任务（生产走持久化队列）
 │   │
-│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 025）
+│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 029）
 │       ├── __init__.py         # 迁移运行器（schema_migrations 版本表）
 │       ├── __main__.py         # python -m backend.migrations [status]
 │       └── migrate_*.py        # 各版本迁移
@@ -258,9 +258,11 @@ CREATE TABLE users (
     ai_tag_generation_enabled BOOLEAN DEFAULT 1,
     ai_provider TEXT DEFAULT 'dashscope',
     ai_api_key TEXT,
-    ai_model TEXT DEFAULT 'qwen-turbo'
+    ai_model TEXT DEFAULT 'qwen-turbo',
+    ai_base_url TEXT
 );
 ```
+> `users.ai_provider / ai_api_key / ai_model / ai_base_url` 从 029 起保留为「当前生效配置」的兼容快照，由 `user_ai_providers` 的保存、切换与删除逻辑同步；完整的多供应商密钥保存在 `user_ai_providers`。
 
 #### 文章表 (posts)
 ```sql
@@ -552,6 +554,25 @@ CREATE TABLE ai_models (
 ```
 > 站点级 AI 目录，后台可启用/禁用提供商与模型、维护价格。
 
+#### 用户 AI 供应商配置表 (user_ai_providers)
+```sql
+CREATE TABLE user_ai_providers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    api_key TEXT,                         -- Fernet 密文 enc:v1:...
+    base_url TEXT,
+    model TEXT NOT NULL DEFAULT '',
+    is_active BOOLEAN NOT NULL DEFAULT 0, -- 每用户最多一条为 1
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, provider)
+);
+CREATE INDEX idx_user_ai_providers_user ON user_ai_providers(user_id, updated_at DESC);
+CREATE UNIQUE INDEX idx_user_ai_providers_active ON user_ai_providers(user_id) WHERE is_active = 1;
+```
+> 每用户每个供应商保留一条配置，可保存多个供应商的 Key/Base URL/模型并切换当前使用；`get_user_ai_config` 优先读取当前生效配置，无配置行时回退到 `users` 旧列。目录删除保护会同时统计 `users` 快照与 `user_ai_providers` 中仍被引用的供应商和模型。
+
 #### AI 使用记录表 (ai_tag_history)
 ```sql
 CREATE TABLE ai_tag_history (
@@ -646,7 +667,7 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `blog_bp` | 无 | 公开内容 | `/`, `/post/<id>`, `/search`, `/archive`, `/category/<id>`, `/author/<id>` |
 | `admin_bp` | `/admin` | 管理后台 | `/admin`, `/admin/new`, `/admin/edit/<id>`, `/admin/users/*`, `/admin/import/*`, `/admin/export/*` |
 | `api_bp` | `/api` | REST API | `/api/posts`, `/api/share/qrcode`, `/api/image/original-url` |
-| `ai_bp` | `/admin/ai` | AI 功能 | `/admin/ai/generate-tags`, `/admin/ai/generate-summary`, `/admin/ai/recommend-posts`, `/admin/ai/continue-writing`, `/admin/ai/organize-content`, `/admin/ai/configure`, `/admin/ai/history` |
+| `ai_bp` | `/admin/ai` | AI 功能 | `/admin/ai/generate-tags`, `/admin/ai/generate-summary`, `/admin/ai/recommend-posts`, `/admin/ai/continue-writing`, `/admin/ai/organize-content`, `/admin/ai/configure`, `/admin/ai/providers`, `/admin/ai/providers/<id>/activate|delete|test`, `/admin/ai/test`, `/admin/ai/history` |
 | `knowledge_base_bp` | `/knowledge_base` | 插件 API（旧） | `/knowledge_base/api/plugin/submit`, `/knowledge_base/api/plugin/sync-annotations`, `/knowledge_base/api/plugin/annotations`, `/knowledge_base/api/cards/*` |
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
@@ -850,7 +871,12 @@ class AIProvider(ABC):
 | 推荐文章 | `/admin/ai/recommend-posts` | 推荐相关文章 |
 | 内容续写 | `/admin/ai/continue-writing` | 智能续写 |
 | 内容整理 | `/admin/ai/organize-content` | 智能整理建议 |
-| AI 配置 | `/admin/ai/configure` | 获取/保存 AI 配置 |
+| AI 配置 | `/admin/ai/configure` | AI 设置页：已保存配置列表、保存/编辑配置、启用与 Embedding；兼容旧配置保存 |
+| 供应商配置 | `/admin/ai/providers` | 新增/编辑当前用户的一条供应商配置 |
+| 切换当前模型 | `/admin/ai/providers/<id>/activate` | 把已保存配置设为当前使用 |
+| 删除供应商配置 | `/admin/ai/providers/<id>/delete` | 删除配置，删除当前配置自动切换剩余项 |
+| 测试已保存配置 | `/admin/ai/providers/<id>/test` | 使用已保存密钥测试连通性 |
+| 测试 AI 配置 | `/admin/ai/test` | 测试表单配置，可传 `ai_config_id` 复用已保存密钥 |
 | AI 状态 | `/admin/ai/status` | 检查 AI 是否可用 |
 | AI 历史 | `/admin/ai/history` | 查看 AI 调用记录 |
 
@@ -1074,7 +1100,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `025_companion_memory_evolution`（共 26 个）。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段，`023_companion_voice` 增加人设/思考档位/专用模型，`024_companion_agent_memory` 增加 Agentic 记忆与审计表，`025_companion_memory_evolution` 增加效用计数、整理快照回滚与状态表（022 之后均为只加列与新表/索引，不重建旧表）。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `029_user_ai_providers`（共 30 个）。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段，`023_companion_voice` 增加人设/思考档位/专用模型，`024_companion_agent_memory` 增加 Agentic 记忆与审计表，`025_companion_memory_evolution` 增加效用计数、整理快照回滚与状态表，`026_companion_user_profile` 增加称呼与关于我资料卡，`027_companion_profile_sources` 增加画像材料统计，`028_companion_legacy_cleanup` 清理旧版候选记忆并重建断言表，`029_user_ai_providers` 新增用户多供应商 AI 配置表并迁移旧单配置。
 
 ```bash
 # 应用所有待执行迁移

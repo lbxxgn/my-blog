@@ -10,6 +10,52 @@ class CompanionAINotConfigured(Exception):
     pass
 
 
+def _provider_from_saved_model(user_id, model_name):
+    """优先按模型名反查用户已保存的多供应商配置，命中则直接使用对应供应商的密钥与 Base URL。"""
+    model_name = (model_name or '').strip()
+    if not model_name:
+        return None
+    try:
+        from backend.models import get_provider, list_user_ai_providers
+        config = get_user_ai_config(user_id)
+        if not config or not config.get('ai_tag_generation_enabled') or not config.get('ai_api_key'):
+            return None
+        for item in list_user_ai_providers(user_id, include_secret=True):
+            if item.get('model') != model_name or not item.get('api_key'):
+                continue
+            provider_info = get_provider(item['provider'])
+            if not provider_info or not provider_info.get('enabled'):
+                continue
+            return TagGenerator.create_provider(
+                item['provider'],
+                item['api_key'],
+                model_name,
+                base_url=item.get('base_url'),
+            )
+    except Exception:
+        return None
+    return None
+
+
+def resolve_provider_for_model(user_id, model_name, provider=None):
+    """解析指定模型对应的 provider：显式 provider 只覆盖模型名，否则优先匹配已保存供应商配置。"""
+    model_name = (model_name or '').strip()
+    if provider is None and model_name:
+        matched = _provider_from_saved_model(user_id, model_name)
+        if matched is not None:
+            return matched
+    if provider is not None:
+        base = provider
+    else:
+        from backend.ai_services import companion as pkg
+        base = pkg.create_companion_provider(user_id)
+    if model_name and getattr(base, 'model', None) != model_name and hasattr(base, 'model'):
+        import copy
+        base = copy.copy(base)
+        base.model = model_name
+    return base
+
+
 def create_companion_provider(user_id, use_chat_model=False):
     config = get_user_ai_config(user_id)
     if not config or not config.get('ai_tag_generation_enabled') or not config.get('ai_api_key'):
@@ -18,9 +64,14 @@ def create_companion_provider(user_id, use_chat_model=False):
     if use_chat_model:
         try:
             from backend.models import get_companion_settings
-            model = get_companion_settings(user_id).get('chat_model') or model
+            override = (get_companion_settings(user_id).get('chat_model') or '').strip()
         except Exception:
-            pass
+            override = ''
+        if override:
+            matched = _provider_from_saved_model(user_id, override)
+            if matched is not None:
+                return matched
+            model = override
     return TagGenerator.create_provider(
         config.get('ai_provider', 'dashscope'),
         config['ai_api_key'],
