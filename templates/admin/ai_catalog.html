@@ -39,6 +39,7 @@
                         <th>供应商</th>
                         <th>驱动</th>
                         <th>Base URL</th>
+                        <th>API 密钥</th>
                         <th>币种</th>
                         <th>模型</th>
                         <th>状态 / 引用</th>
@@ -55,7 +56,7 @@
     <form id="providerForm">
         <header class="dialog-header">
             <div>
-                <h3>新增供应商</h3>
+                <h3 id="providerDialogTitle">新增供应商</h3>
                 <p class="dialog-subtitle">
                     创建后可进入供应商配置页添加模型。建议先确认 Base URL 与币种。
                 </p>
@@ -114,6 +115,17 @@
                         <label><input type="checkbox" id="providerAllowCustom"> 允许用户填写目录外模型</label>
                         <label><input type="checkbox" id="providerRequiresBaseUrl"> 由用户填写 Base URL</label>
                     </div>
+                </div>
+                <div class="form-field form-field-wide">
+                    <label for="providerApiKey">API 密钥</label>
+                    <input type="password" id="providerApiKey" maxlength="512"
+                           placeholder="sk-..." autocomplete="new-password">
+                    <small id="providerApiKeyHint">
+                        一个供应商只需配置一份密钥，该供应商下的模型与业务功能共用；密钥会加密存储，不会明文展示。
+                    </small>
+                    <label id="providerClearKeyWrap" class="catalog-inline-check" hidden>
+                        <input type="checkbox" id="providerClearApiKey"> 清除已保存的 API 密钥
+                    </label>
                 </div>
                 <div class="form-field form-field-wide">
                     <label for="providerDescription">描述</label>

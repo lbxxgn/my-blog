@@ -29,7 +29,7 @@
                 </label>
                 <p class="setting-description">
                     启用后，在编辑文章时可以使用AI助手功能，包括：
-                    标签生成、摘要生成、推荐相关文章、内容续写等。需要配置API密钥才能使用。
+                    标签生成、摘要生成、推荐相关文章、内容续写等。
                     <br><strong class="ai-danger-text">关闭后，编辑器中将隐藏所有AI功能按钮。</strong>
                 </p>
             </div>
@@ -39,10 +39,10 @@
             <div id="featureResult" class="ai-test-result u-hidden"></div>
         </div>
 
-        <!-- AI供应商配置 -->
+        <!-- AI 供应商与模型选择 -->
         <div class="ai-section">
             <div class="ai-section-header">
-                <h3>AI供应商密钥与模型</h3>
+                <h3>AI 模型选择</h3>
                 {% if session.get('role') == 'admin' %}
                 <a href="{{ url_for('ai.ai_catalog') }}" class="btn">管理提供商与模型</a>
                 {% endif %}
@@ -50,108 +50,67 @@
 
             <div class="ai-provider-notice">
                 <strong>说明：</strong>
-                每个供应商只保存一份 API 密钥和 Base URL；模型在下方单独选择，同一供应商下切换模型不会重新配置密钥。
-                供应商与可选模型由管理员在「管理提供商与模型」中维护；
-                需要自填 Base URL 的供应商请完整填写接口地址。
-                <p class="ai-active-summary">
-                    {% if active_ai_config %}
-                    当前使用：<strong>{{ active_ai_config.provider_name }} · {{ active_ai_config.model_display }}</strong>
+                API 密钥统一在各供应商的「新增供应商 / 编辑供应商」里配置（每个供应商一份）。
+                这里只需选择当前使用的供应商和模型；需要个人单独用密钥时，可在下方选填个人覆盖密钥。
+            </div>
+
+            <div class="ai-setting-item">
+                <label for="aiProvider">AI 供应商</label>
+                <select id="aiProvider" class="form-control">
+                    {% for provider in supported_providers %}
+                    <option value="{{ provider.id }}"
+                            {% if ai_config and ai_config.ai_provider == provider.id %}selected{% endif %}
+                            {% if not provider.enabled and (not ai_config or ai_config.ai_provider != provider.id) %}disabled{% endif %}>
+                        {{ provider.name }}{% if not provider.enabled %}（已停用）{% endif %}
+                    </option>
+                    {% endfor %}
+                </select>
+                                <p class="setting-description" id="providerKeyHint">
+                    {% if current_provider.has_api_key %}
+                    ✅ 该供应商已配置密钥（{{ current_provider.api_key_masked }}），选择模型保存即可使用。
                     {% else %}
-                    当前还没有启用中的供应商模型。
+                    该供应商尚未配置密钥，可在「编辑供应商」中填入 API 密钥，或在下方填写个人密钥。
                     {% endif %}
                 </p>
             </div>
 
-            <div class="ai-section-header ai-subsection-header">
-                <h4>已配置供应商</h4>
-                <button type="button" class="btn btn-primary btn-sm" data-action="open-provider-dialog">
-                    + 添加供应商
-                </button>
+            <div class="ai-setting-item">
+                <label for="aiModel">模型</label>
+                <select id="aiModel" class="form-control"></select>
+                <input type="text" id="aiModelCustom" class="form-control ai-model-custom"
+                       placeholder="填写该供应商支持的模型 ID">
             </div>
-            <div class="ai-saved-configs" id="savedConfigs">
-                {% if saved_ai_configs %}
-                {% for config in saved_ai_configs %}
-                <div class="ai-config-card{% if config.is_active %} is-active{% endif %}" data-config-id="{{ config.id }}">
-                    <div class="ai-config-main">
-                        <div class="ai-config-title">
-                            <strong>{{ config.provider_name }}</strong>
-                            {% if config.is_active %}<span class="ai-badge ai-badge-active">当前使用</span>{% endif %}
-                            {% if not config.provider_enabled %}<span class="ai-badge ai-badge-warn">供应商已停用</span>{% endif %}
-                            {% if not config.has_api_key %}<span class="ai-badge ai-badge-warn">缺少密钥</span>{% endif %}
-                            {% if not config.has_model %}<span class="ai-badge ai-badge-warn">未选择模型</span>{% endif %}
-                        </div>
-                        <div class="ai-config-meta">
-                            <span>密钥：{{ config.api_key_masked or '未填写' }}</span>
-                            {% if config.base_url %}<span>Base URL：{{ config.base_url }}</span>{% endif %}
-                            <span>选用模型：{{ config.model_display }}</span>
-                        </div>
-                    </div>
-                    <div class="ai-config-actions">
-                        {% if not config.is_active %}
-                        <button type="button" class="btn btn-sm" data-action="activate-config"
-                                data-id="{{ config.id }}"
-                                {% if not config.provider_enabled or not config.has_api_key or not config.has_model %}disabled title="供应商已停用、缺少密钥或未选择模型"{% endif %}>
-                            设为当前
-                        </button>
-                        {% endif %}
-                        <button type="button" class="btn btn-sm" data-action="test-saved-config"
-                                data-id="{{ config.id }}" {% if not config.has_api_key or not config.has_model %}disabled title="需要密钥和模型"{% endif %}>
-                            测试
-                        </button>
-                        <button type="button" class="btn btn-sm" data-action="edit-config"
-                                data-id="{{ config.id }}">编辑</button>
-                        <button type="button" class="btn btn-sm ai-btn-danger" data-action="delete-config"
-                                data-id="{{ config.id }}">删除</button>
-                    </div>
-                </div>
-                {% endfor %}
-                {% else %}
-                <p class="ai-empty-state">
-                    还没有配置供应商。点击右上角「添加供应商」保存 API 密钥和 Base URL。
+
+            <div class="ai-setting-item" id="baseUrlItem">
+                <label for="aiBaseUrl">Base URL</label>
+                <input type="text" id="aiBaseUrl" class="form-control"
+                       placeholder="留空则使用供应商目录中配置的地址" autocomplete="off">
+                <p class="setting-description" id="baseUrlHint">
+                    默认使用供应商目录中配置的 Base URL；仅特殊代理地址需要单独修改。
                 </p>
+            </div>
+
+            <div class="ai-setting-item">
+                <label for="apiKey">个人 API 密钥（可选覆盖）</label>
+                <input type="password" id="apiKey" class="form-control"
+                       placeholder="{% if has_personal_api_key %}当前个人密钥 {{ personal_api_key_masked }}，留空保持不变{% else %}留空使用供应商配置的密钥{% endif %}"
+                       autocomplete="new-password">
+                <p class="setting-description">
+                    供应商已配密钥时这里可以一直留空；只有你个人想换一把不同的密钥时才需要填写。
+                </p>
+                {% if has_personal_api_key %}
+                <label class="ai-checkbox-label u-mt-8">
+                    <input type="checkbox" id="clearPersonalKey">
+                    <span>清除个人覆盖密钥，恢复使用供应商密钥</span>
+                </label>
                 {% endif %}
             </div>
-            <div id="savedConfigResult" class="ai-test-result u-hidden"></div>
 
-            <div class="ai-subsection" id="modelSection">
-                <h4>选择模型</h4>
-                <p class="setting-description">
-                    密钥已经按供应商保存好，这里只选择要使用的模型；切换同一供应商的模型不会改动或要求重新填写密钥。
-                </p>
-                <div id="modelConfigEmpty" class="ai-empty-state{% if saved_ai_configs %} u-hidden{% endif %}">
-                    还没有配置供应商，请先点击上方「添加供应商」保存密钥。
-                </div>
-                <div id="modelConfigForm" class="{% if not saved_ai_configs %}u-hidden{% endif %}">
-                    <div class="ai-setting-item">
-                        <label for="modelConfigSelect">已配置供应商</label>
-                        <select id="modelConfigSelect" class="form-control"></select>
-                    </div>
-                    <div class="ai-setting-item">
-                        <label for="aiModel">模型</label>
-                        <select id="aiModel" class="form-control">
-                            <option value="">请先选择供应商</option>
-                        </select>
-                        <input type="text" id="aiModelCustom" class="form-control ai-model-custom"
-                               placeholder="填写该供应商支持的模型 ID">
-                        <p class="setting-description" id="modelHint">
-                            从该供应商已启用的模型中选择；如果供应商允许自定义模型，也可以直接填写模型 ID。
-                        </p>
-                    </div>
-                    <div class="ai-setting-item" id="modelActivateItem">
-                        <label class="ai-checkbox-label">
-                            <input type="checkbox" id="modelActivate" checked>
-                            <span>保存后设为当前使用</span>
-                        </label>
-                        <p class="setting-description">
-                            取消勾选时只更新这个供应商以后要用的模型，不切换当前正在使用的供应商。
-                        </p>
-                    </div>
-                    <div class="ai-actions">
-                        <button type="button" class="btn btn-primary" data-action="save-provider-model">保存模型选择</button>
-                    </div>
-                </div>
-                <div id="modelResult" class="ai-test-result u-hidden"></div>
+            <div class="ai-actions">
+                <button type="button" class="btn" data-action="test-config">测试连接</button>
+                <button type="button" class="btn btn-primary" data-action="save-ai-config">保存模型设置</button>
             </div>
+            <div id="testResult" class="ai-test-result u-hidden"></div>
         </div>
 
         <!-- Embedding 服务（语义搜索基础设施，与对话类 AI 配置独立） -->
@@ -212,7 +171,7 @@
                 {% endif %}
             </div>
             <p class="setting-description u-mt-8">
-                💡 Embedding 配置单独保存，与上方的供应商配置互不影响；“重建向量索引”会为全部历史内容补建向量（仅管理员）。
+                💡 Embedding 配置单独保存，与上方的对话类 AI 配置互不影响；“重建向量索引”会为全部历史内容补建向量（仅管理员）。
             </p>
 
             <div id="embeddingTestResult" class="ai-test-result u-hidden"></div>
@@ -245,79 +204,9 @@
     </div>
 </div>
 
-
-
-<dialog id="providerDialog" class="ai-provider-dialog">
-    <form id="providerForm" class="ai-dialog-inner" novalidate>
-        <header class="ai-dialog-header">
-            <div>
-                <h3 id="providerDialogTitle">添加供应商</h3>
-                <p class="ai-dialog-subtitle">
-                    每个供应商只保存一份 API 密钥和 Base URL；模型在页面上的「选择模型」中单独选择。
-                </p>
-            </div>
-            <button type="button" class="ai-dialog-close" data-action="close-provider-dialog"
-                    aria-label="关闭">×</button>
-        </header>
-
-        <input type="hidden" id="aiConfigId" value="">
-
-        <div class="ai-setting-item">
-            <label for="aiProvider">AI提供商</label>
-            <select id="aiProvider" class="form-control">
-                {% for provider in supported_providers %}
-                {% set is_current = ai_config and ai_config.ai_provider == provider.id %}
-                <option value="{{ provider.id }}"
-                        {% if is_current %}selected{% endif %}>
-                    {{ provider.name }} - {{ provider.description }}{% if not provider.enabled %}（已停用）{% endif %}
-                </option>
-                {% endfor %}
-            </select>
-            <p class="setting-description">
-                每个供应商只需配置一次密钥；保存后可在页面「选择模型」里切换该供应商提供的模型。
-            </p>
-        </div>
-
-        <div class="ai-setting-item u-hidden" id="baseUrlItem">
-            <label for="aiBaseUrl">Base URL</label>
-            <input type="text" id="aiBaseUrl" class="form-control"
-                   placeholder="例如：https://api.example.com/v1">
-            <p class="setting-description">
-                仅"自定义 (OpenAI 兼容)"或需要自填地址的供应商需要填写，指向服务的 OpenAI 兼容端点。
-            </p>
-        </div>
-
-        <div class="ai-setting-item">
-            <label for="apiKey">API密钥</label>
-            <input type="password" id="apiKey" class="form-control"
-                   placeholder="sk-..." autocomplete="new-password">
-            <p class="setting-description" id="apiKeyHint">
-                密钥按供应商保存并加密，不在页面回显；编辑已有供应商时留空表示保持现有密钥不变。
-            </p>
-        </div>
-
-        <div class="ai-setting-item" id="activateConfigItem">
-            <label class="ai-checkbox-label">
-                <input type="checkbox" id="aiConfigActivate" checked>
-                <span>保存后设为当前使用</span>
-            </label>
-            <p class="setting-description">
-                已有当前配置时默认不切换；保存后也可以在供应商列表里随时点击“设为当前”。
-            </p>
-        </div>
-
-        <div id="testResult" class="ai-test-result u-hidden"></div>
-
-        <footer class="ai-dialog-footer">
-            <button type="button" class="btn" data-action="test-config">测试连接</button>
-            <button type="button" class="btn" data-action="close-provider-dialog">取消</button>
-            <button type="button" class="btn btn-primary" data-action="save-provider-config">保存供应商</button>
-        </footer>
-    </form>
-</dialog>
-
-<script type="application/json" id="ai-settings-data">
-{"providerModels": {{ supported_providers|tojson }}, "currentConfig": {{ ai_config_public|tojson }}, "savedConfigs": {{ saved_ai_configs|tojson }}}
-</script>
+<script type="application/json" id="ai-settings-data">{{ {
+    "providerModels": supported_providers,
+    "currentConfig": ai_config_public
+}|tojson }}</script>
 <script defer src="{{ static_file('js/admin-ai-settings.js') }}"></script>
 {% endblock %}

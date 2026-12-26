@@ -43,6 +43,16 @@
                     <strong>{{ provider.currency }}</strong>
                 </div>
                 <div class="provider-meta-item">
+                    <span>API 密钥</span>
+                    <strong>
+                        {% if provider.has_api_key %}
+                        <span class="badge badge-on">已配置</span> {{ provider.api_key_masked }}
+                        {% else %}
+                        <span class="badge badge-off">未配置</span>
+                        {% endif %}
+                    </strong>
+                </div>
+                <div class="provider-meta-item">
                     <span>默认模型</span>
                     <strong>{{ provider.default_model or '未设置' }}</strong>
                 </div>
@@ -160,6 +170,22 @@
                         <label><input type="checkbox" id="providerAllowCustom"> 允许用户填写目录外模型</label>
                         <label><input type="checkbox" id="providerRequiresBaseUrl"> 由用户填写 Base URL</label>
                     </div>
+                </div>
+                <div class="form-field form-field-wide">
+                    <label for="providerApiKey">API 密钥</label>
+                    <input type="password" id="providerApiKey" maxlength="512"
+                           placeholder="{% if provider.has_api_key %}已保存 {{ provider.api_key_masked }}，留空保持不变{% else %}sk-...{% endif %}"
+                           autocomplete="new-password">
+                    <small id="providerApiKeyHint">
+                        该供应商下的所有模型与 AI 功能共用这一份密钥；留空表示不修改。
+                    </small>
+                    {% if provider.has_api_key %}
+                    <label class="catalog-inline-check">
+                        <input type="checkbox" id="providerClearApiKey"> 清除已保存的 API 密钥
+                    </label>
+                    {% else %}
+                    <input type="checkbox" id="providerClearApiKey" hidden>
+                    {% endif %}
                 </div>
                 <div class="form-field form-field-wide">
                     <label for="providerDescription">描述</label>
