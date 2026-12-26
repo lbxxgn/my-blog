@@ -17,6 +17,7 @@ from backend.models import (
     delete_companion_memory,
 )
 from backend.services.companion_memory import (
+    classify_memory_category,
     submit_message_feedback as submit_agent_message_feedback,
 )
 from backend.models.companion_memory import (
@@ -159,7 +160,8 @@ def api_companion_agent_memory_create():
     if not isinstance(data, dict):
         return jsonify({'success': False, 'error': '请求格式不正确'}), 400
     content = str(data.get('content') or '').strip()
-    category = str(data.get('category') or 'fact').strip()
+    raw_category = str(data.get('category') or '').strip()
+    category = raw_category or classify_memory_category(content)
     if category not in AGENT_MEMORY_CATEGORIES:
         return jsonify({'success': False, 'error': '无效的记忆分类'}), 400
     if not content or len(content) > 300:

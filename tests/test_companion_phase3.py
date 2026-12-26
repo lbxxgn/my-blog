@@ -208,7 +208,7 @@ def test_home_studio_admin_and_article_entry_placement(client, test_user):
     admin = admin_response.get_data(as_text=True)
     assert 'companion-settings-form' in admin
     assert '旧版候选线索' not in admin
-    assert '你明确告诉它的事实与纠正' in admin
+    assert '它记住的正式事实与纠正' in admin
     assert '每月自我理解' in admin
     assert '和一篇记录聊聊' not in admin
 
@@ -589,8 +589,13 @@ def test_profile_synthesis_includes_profile_card_and_agent_memories(test_user):
         about_user='我在深圳做软件，很在意边界感，不喜欢空洞安慰。',
     )
     add_agent_memory(
-        user_id, 'preference', '跟我说话时少用反问句，也别讲大道理。',
+        user_id, 'preference', '周末一般不带电脑回家，除非特别紧急。',
         salience=7, pinned=True, source='manual', actor='user',
+    )
+    # 相处方式属于交流规则，不应被当成“你是谁”的画像材料
+    add_agent_memory(
+        user_id, 'style', '跟我说话时少用反问句，也别讲大道理。',
+        salience=8, source='manual', actor='user',
     )
     provider = Phase3Provider()
 
@@ -600,8 +605,12 @@ def test_profile_synthesis_includes_profile_card_and_agent_memories(test_user):
     prompt = provider.calls[-1]['prompt']
     assert '我在深圳做软件' in prompt
     assert '乐乐' in prompt
-    assert '跟我说话时少用反问句' in prompt
+    assert '周末一般不带电脑回家' in prompt
+    assert '跟我说话时少用反问句' not in prompt
     assert '不要按“记忆 1、记忆 2”逐条盘点' in prompt
+    assert profile['profile_card_count'] == 1
+    assert profile['memory_count'] == 1
+    assert profile['material_summary'] == '资料卡、1 条记忆'
 
 
 def test_profile_generate_uses_profile_card_without_forcing_backfill(
@@ -622,4 +631,8 @@ def test_profile_generate_uses_profile_card_without_forcing_backfill(
     profile = get_companion_profile(user_id)
     assert profile['status'] == 'ready'
     assert profile['content'] == PROFILE_TEXT
+    assert profile['profile_card_count'] == 1
+    assert profile['memory_count'] == 0
+    from backend.services.companion_profile import profile_payload
+    assert profile_payload(user_id)['material_summary'] == '资料卡'
     assert '我在深圳做软件' in provider.calls[-1]['prompt']

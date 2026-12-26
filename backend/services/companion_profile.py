@@ -43,6 +43,16 @@ def profile_payload(user_id):
             'notes': [],
         }]
     profile['paragraphs'] = paragraphs
+    parts = []
+    if profile.get('profile_card_count'):
+        parts.append('资料卡')
+    if profile.get('memory_count'):
+        parts.append(f"{profile['memory_count']} 条记忆")
+    if profile.get('source_count'):
+        parts.append(f"{profile['source_count']} 篇记录")
+    if profile.get('decision_count'):
+        parts.append(f"{profile['decision_count']} 段选择")
+    profile['material_summary'] = '、'.join(parts)
     return profile
 
 
@@ -81,9 +91,10 @@ def _material(user_id, settings):
         item for item in list_companion_decisions_for_context(user_id, limit=16)
         if item.get('choice_reason') or item.get('outcome')
     ]
+    # "style" 是相处方式要求（例如少用反问句），属于交流规则，不是“你是谁”的画像材料。
     agent_memories = [
         item for item in list_agent_memories(user_id, status='active', limit=120)
-        if (item.get('content') or '').strip()
+        if (item.get('content') or '').strip() and item.get('category') != 'style'
     ]
     user_profile = {
         'preferred_name': (settings.get('preferred_name') or '').strip(),
@@ -273,6 +284,10 @@ def process_companion_profile(user_id, provider=None):
         if not sources:
             sources = material['sources']
 
+        profile_card_count = 1 if (
+            material['user_profile']['about_user'] or material['user_profile']['preferred_name']
+        ) else 0
+        memory_count = len(material['agent_memories'])
         complete_companion_profile(
             user_id,
             content,
@@ -285,7 +300,9 @@ def process_companion_profile(user_id, provider=None):
             is_stale=material['signature'] != after_material['signature'],
             paragraphs=paragraphs,
             change_summary=result.get('change_summary') or [],
-            trigger_summary=f"综合 {len(material['assertions'])} 条用户表达、{len(material['hypotheses'])} 条验证假设、{len(material['agent_memories'])} 条记忆与 {len(material['decisions'])} 段选择经历",
+            trigger_summary=f"综合 {profile_card_count} 份资料卡、{len(material['assertions'])} 条用户表达、{len(material['hypotheses'])} 条验证假设、{memory_count} 条记忆与 {len(material['decisions'])} 段选择经历",
+            memory_count=memory_count,
+            profile_card_count=profile_card_count,
         )
         _record_usage(user_id, None, 'companion_profile', result)
         return profile_payload(user_id)

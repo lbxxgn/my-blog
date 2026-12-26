@@ -765,7 +765,7 @@
                     if (statusEl) statusEl.textContent = '已记住，立刻在所有聊天场景生效。';
                     await loadAll();
                 } catch (error) {
-                    if (statusEl) if (statusEl) statusEl.textContent = error.message;
+                    if (statusEl) statusEl.textContent = error.message;
                 } finally {
                     btn.disabled = false;
                 }

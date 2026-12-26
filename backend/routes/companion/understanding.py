@@ -71,7 +71,10 @@ def api_companion_profile_generate():
     has_personal_material = bool((settings.get('about_user') or '').strip())
     if not has_personal_material:
         from backend.models.companion_memory import list_agent_memories
-        has_personal_material = bool(list_agent_memories(user_id, status='active', limit=1))
+        has_personal_material = any(
+            item.get('category') != 'style'
+            for item in list_agent_memories(user_id, status='active', limit=50)
+        )
     has_material = (
         processed_any or counts['assertions'] or any(counts['hypotheses'].values())
         or has_personal_material

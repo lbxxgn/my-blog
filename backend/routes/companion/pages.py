@@ -14,7 +14,6 @@ from backend.models import (
     get_companion_settings,
     update_companion_settings,
     get_user_ai_config,
-    list_companion_memory_events,
     list_companion_reviews,
 )
 from backend.services.companion import (
@@ -83,7 +82,6 @@ def companion_admin_page():
         'admin/companion.html',
         settings=get_companion_settings(user_id),
         profile=profile_payload(user_id),
-        memory_events=list_companion_memory_events(user_id),
         reviews=[_review_for_page(item) for item in list_companion_reviews(user_id)],
         current_period=current_companion_period(),
         ai_configured=_ai_configured(user_id),

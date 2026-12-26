@@ -358,14 +358,22 @@ def build_memory_tool_executor(user_id, conversation_id=None):
     return executor
 
 
-def _guess_explicit_category(text):
-    if re.search(r'喜欢|讨厌|爱吃|不爱吃|过敏|忌讳|雷点|受不了|爱喝|不喝', text):
+def classify_memory_category(text):
+    """给用户随手写的一句话做轻量分类，避免后台再要求用户理解记忆分类。"""
+    text = (text or '').strip()
+    if re.search(r'说话|语气|别用|少用|不要用|别讲|少讲|反问句|大道理|讲道理|先听|给建议|安慰|回复我|回我|叫我|称呼', text):
+        return 'style'
+    if re.search(r'喜欢|讨厌|爱吃|不爱吃|过敏|忌讳|雷点|受不了|爱喝|不喝|反感|不想聊', text):
         return 'preference'
-    if re.search(r'叫我|称呼|叫我|名字|备注', text):
-        return 'preference'
-    if re.search(r'明天|后天|下周|下个月|这周|月底|年底|准备去|打算|计划|约好了|即将', text):
+    if re.search(r'我们|一起|约好|约定|说好|之前说过|记得', text):
+        return 'relationship'
+    if re.search(r'明天|后天|下周|下个月|这周|月底|年底|准备去|打算|计划|约好了|即将|出差|安排', text):
         return 'event'
     return 'fact'
+
+
+def _guess_explicit_category(text):
+    return classify_memory_category(text)
 
 
 def handle_explicit_memory_command(user_id, message, conversation_id=None):

@@ -192,6 +192,37 @@ def test_admin_page_groups_sections_into_tabs_and_exposes_profile_fields(client,
     assert 'id="companion-rules-section"' in html
     assert 'id="companion-misreads-section"' in html
     assert '干扰过滤与来源排除' in html
-    # 完整画像不再逐段展示“这段的依据”；旧版候选线索入口已删除
+    assert '它记住的正式事实与纠正' in html
+    # 完整画像不再逐段展示“这段的依据”；旧版候选线索、旧变化事件、重复入口都已删除
     assert '这段的依据' not in html
     assert '旧版候选线索' not in html
+    assert '理解变化记录' not in html
+    assert 'id="agent-memory-form"' not in html
+    assert 'id="companion-assertion-form"' not in html
+    assert '在“我是谁”或记忆里写就够了' not in html
+
+
+
+def test_migration_027_profile_source_counts_idempotent(tmp_path, monkeypatch):
+    import backend.config as config
+    from backend.migrations.migrate_companion_profile_sources import migrate
+
+    db_path = tmp_path / 'm027.db'
+    conn = sqlite3.connect(db_path)
+    conn.execute('CREATE TABLE companion_profile (user_id INTEGER PRIMARY KEY)')
+    conn.execute('INSERT INTO companion_profile VALUES (1)')
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
+
+    assert migrate() is True
+    assert migrate() is True
+
+    conn = sqlite3.connect(db_path)
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(companion_profile)').fetchall()}
+    row = conn.execute(
+        'SELECT memory_count, profile_card_count FROM companion_profile WHERE user_id = 1'
+    ).fetchone()
+    conn.close()
+    assert {'memory_count', 'profile_card_count'} <= columns
+    assert row == (0, 0)

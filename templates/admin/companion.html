@@ -161,26 +161,17 @@
             <div class="companion-section-header">
                 <div>
                     <h3>它记住的事</h3>
-                    <p>聊天里它会自己记；这里只保留最简单的查看、修改和忘掉。觉得哪条不对，可以直接改，或者让它忘掉。</p>
+                    <p>想让它认识你，统一在「资料与设置 → 我是谁」里写，或聊天里说“记住：…”。这里只负责查看、修正和忘掉它已经记住的事。</p>
                 </div>
             </div>
-            <form class="companion-assertion-form" id="agent-memory-form">
-                <label class="companion-field">
-                    <span>让它记住一件事（不用分类，它自己会理解）</span>
-                    <textarea name="content" rows="2" maxlength="300" required placeholder="例如：我下周三要去北京出差三天；或者：跟我说话少用反问句。"></textarea>
-                </label>
-                <div class="companion-form-actions">
-                    <button type="submit" class="btn btn-sm btn-primary">记住</button>
-                    <span class="companion-status" id="agent-memory-status" role="status"></span>
-                </div>
-            </form>
+            <p class="companion-status" id="agent-memory-status" role="status"></p>
             <p class="companion-status" id="agent-memory-count"></p>
             <div id="agent-memory-list" class="agent-mem-list"><p class="companion-empty">正在读取…</p></div>
         </section>
 
         <details class="companion-panel companion-disclosure">
             <summary>更多校准与回顾（一般不用动）</summary>
-            <p class="companion-admin-copy" style="margin-top:10px">完整画像已经会自动综合下面的内容；只有想手动补充依据、调整相处规则或回看月度总结时再展开。</p>
+            <p class="companion-admin-copy" style="margin-top:10px">完整画像会自动综合你的资料和记忆；这里只保留旧记录回填、历史事实核对、相处规则与月度回顾，平时不用展开。</p>
 
             <div class="companion-admin-sections" style="margin-top:14px">
                 <section>
@@ -207,23 +198,8 @@
                 <hr class="companion-divider">
 
                 <section id="companion-assertions-section">
-                    <h4>你明确告诉它的事实与纠正</h4>
-                    <p class="companion-admin-copy">这是最高优先级的长期理解依据。平时在“我是谁”或记忆里写就够了，这里只用于补充单条事实、边界或纠正。</p>
-                    <form class="companion-assertion-form" id="companion-assertion-form">
-                        <label class="companion-field">
-                            <span>直接告诉它一条关于你的事实、边界或现在的情况</span>
-                            <textarea name="content" rows="3" maxlength="2000" required placeholder="用你的原话写。例如：只有在目标完全由别人定义、截止时间又很紧时，我才特别容易拖延。"></textarea>
-                        </label>
-                        <div class="companion-form-actions">
-                            <select name="kind" aria-label="信息类型">
-                                <option value="statement">我的偏好或事实</option>
-                                <option value="boundary">我的边界</option>
-                                <option value="state">我现在的状态</option>
-                            </select>
-                            <button type="submit" class="btn btn-sm btn-primary">保存为正式依据</button>
-                            <span class="companion-status" id="companion-assertion-status" role="status"></span>
-                        </div>
-                    </form>
+                    <h4>它记住的正式事实与纠正</h4>
+                    <p class="companion-admin-copy">这些来自你聊天里的明确纠正或历史确认，平时不需要在这里手动新增；如果哪条已经不符合现在的你，可以在这里停用。</p>
                     <div class="companion-assertion-list" id="companion-assertion-list">
                         <p class="companion-empty">正在读取…</p>
                     </div>
@@ -291,21 +267,6 @@
                     {% endif %}
                 </section>
 
-                <details class="companion-disclosure" style="margin-top:14px">
-                    <summary>理解变化记录</summary>
-                    {% set event_labels = {'created': '形成新的理解', 'confirmed': '你确认了这个理解', 'rejected': '你否定了这个理解', 'outdated': '你标记它已经变化', 'reactivated': '这个理解重新出现', 'edited': '你修改了这个理解'} %}
-                    <ol class="companion-timeline">
-                        {% for event in memory_events %}
-                        <li class="companion-timeline-item is-{{ event.event_type }}">
-                            <span class="companion-timeline-dot" aria-hidden="true"></span>
-                            <div>
-                                <div class="companion-timeline-meta"><strong>{{ event_labels.get(event.event_type, event.event_type) }}</strong><time>{{ event.created_at|localtime }}</time></div>
-                                <p>{{ event.content }}</p>
-                            </div>
-                        </li>
-                        {% else %}<li class="companion-empty">形成或纠正线索后，这里会留下变化记录。</li>{% endfor %}
-                    </ol>
-                </details>
             </div>
         </details>
     </div>

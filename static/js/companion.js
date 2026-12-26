@@ -372,8 +372,10 @@
             if (contentEl) renderProfileParagraphs(contentEl, profile);
             if (metaEl) {
                 if (profile.content) {
-                    metaEl.textContent = '综合了 ' + (profile.source_count || 0) + ' 篇来源记录'
-                        + (profile.decision_count ? '、' + profile.decision_count + ' 段选择经历' : '')
+                    var summary = profile.material_summary
+                        ? '主要参考：' + profile.material_summary
+                        : '基于现有对话与资料整理';
+                    metaEl.textContent = summary
                         + (profile.updated_at ? ' · 更新于 ' + String(profile.updated_at).slice(0, 10) : '');
                 } else {
                     metaEl.textContent = '';
