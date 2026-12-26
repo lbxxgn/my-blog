@@ -277,6 +277,7 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
         build_misread_self_check_text, build_interaction_rules_text, build_open_inquiries_text,
     )
     from backend.services.companion_memory import build_agent_memory_context
+    from backend.services.companion_user_profile import build_about_user_context
 
     usage_results = []
     agenda_key, agenda_label = detect_agenda(message)
@@ -435,6 +436,7 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     corpus_parts.extend((rules_text, misread_text, corpus_inquiries, decision_text, own_words_text))
     source_corpus = '\n'.join(corpus_parts)
     return {
+        'about_user': build_about_user_context(user_id, settings),
         'injected_style_ids': (agent_memory_info or {}).get('style_ids', []) if isinstance(agent_memory_info, dict) else [],
         'injected_memory_ids': (agent_memory_info or {}).get('memory_ids', []) if isinstance(agent_memory_info, dict) else [],
         'text': section_text,
@@ -466,6 +468,10 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     message = (message or '').strip()
     if len(message) > 4000:
         raise ValueError('这条消息不能超过 4000 字')
+    if message:
+        from backend.services.companion_user_profile import save_preferred_name_from_message
+        if save_preferred_name_from_message(user_id, message):
+            settings = get_companion_settings(user_id)
     if not post and not message:
         raise ValueError('请先写下想聊的内容')
 

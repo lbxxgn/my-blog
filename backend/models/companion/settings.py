@@ -46,6 +46,8 @@ def get_companion_settings(user_id):
         'persona_prompt': '',
         'chat_thinking_level': 'auto',
         'chat_model': '',
+        'preferred_name': '',
+        'about_user': '',
     }
     try:
         with get_db_context() as conn:
@@ -72,13 +74,16 @@ def get_companion_settings(user_id):
         thinking_level if thinking_level in ('auto', 'off', 'low', 'high', 'max') else 'auto')
     result['persona_prompt'] = (row['persona_prompt'] or '') if 'persona_prompt' in keys else ''
     result['chat_model'] = (row['chat_model'] or '').strip() if 'chat_model' in keys else ''
+    result['preferred_name'] = (row['preferred_name'] or '').strip() if 'preferred_name' in keys else ''
+    result['about_user'] = (row['about_user'] or '') if 'about_user' in keys else ''
     return result
 
 
 def update_companion_settings(user_id, enabled=False, include_private=False,
                               include_unpublished=False, excluded_category_ids=None,
                               excluded_tag_ids=None, proactive_enabled=None,
-                              persona_prompt=None, chat_thinking_level=None, chat_model=None):
+                              persona_prompt=None, chat_thinking_level=None, chat_model=None,
+                              preferred_name=None, about_user=None):
     current = get_companion_settings(user_id)
     excluded_categories = _int_list(
         current['excluded_category_ids'] if excluded_category_ids is None else excluded_category_ids)
@@ -101,6 +106,16 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
         if len(model_name) > 120 or any(ch in model_name for ch in '\n\r'):
             raise ValueError('模型名称格式不正确')
         extra_updates['chat_model'] = model_name
+    if preferred_name is not None:
+        name = str(preferred_name).strip()
+        if len(name) > 30 or any(ch in name for ch in '\n\r'):
+            raise ValueError('称呼不能超过 30 字且不能换行')
+        extra_updates['preferred_name'] = name
+    if about_user is not None:
+        about = str(about_user).strip()
+        if len(about) > 1500:
+            raise ValueError('关于我不能超过 1500 字')
+        extra_updates['about_user'] = about
 
     with get_db_context() as conn:
         conn.execute(

@@ -26,7 +26,7 @@
     <div class="dashboard-header companion-admin-header">
         <div>
             <h2>{{ companion_name }}设置</h2>
-            <p class="companion-admin-subtitle">管理阅读范围、原始线索和长期理解。日常陪伴从首页右侧或具体文章里直接开始。</p>
+            <p class="companion-admin-subtitle">管好 TA 怎么称呼你、怎么和你说话，以及长期记忆与画像。日常陪伴从首页右侧或具体文章里直接开始。</p>
         </div>
         <a class="btn btn-primary" href="{{ url_for('companion.companion_page') }}">进入全屏对话</a>
     </div>
@@ -37,10 +37,60 @@
     </div>
     {% endif %}
 
-    <div class="companion-admin-grid">
-        <section class="companion-panel">
-            <h3>阅读范围与隐私</h3>
-            <form id="companion-settings-form">
+    <nav class="companion-admin-tabs" role="tablist" aria-label="{{ companion_name }}设置分区">
+        <button type="button" class="companion-admin-tab is-active" data-admin-tab="profile" role="tab" aria-selected="true">资料与设置</button>
+        <button type="button" class="companion-admin-tab" data-admin-tab="memory" role="tab" aria-selected="false">记忆与理解</button>
+        <button type="button" class="companion-admin-tab" data-admin-tab="advanced" role="tab" aria-selected="false">高级维护</button>
+    </nav>
+
+    <div class="companion-admin-tab-panel" data-admin-tab-panel="profile" role="tabpanel">
+        <form id="companion-settings-form" class="companion-settings-stack">
+            <section class="companion-panel">
+                <h3>关于我</h3>
+                <p class="companion-admin-copy">这里是你亲口告诉 TA 的资料，每轮对话都会固定带上，优先级高于 TA 从记录里猜的内容。聊天里说“以后叫我…”也会自动更新称呼。</p>
+                <div class="companion-profile-fields">
+                    <label class="companion-field">
+                        <span>希望 TA 怎么称呼你</span>
+                        <input type="text" name="preferred_name" maxlength="30" value="{{ settings.preferred_name }}" placeholder="例如：乐乐">
+                        <small>留空时会自然用“你”，不会乱猜，也不会反复确认。</small>
+                    </label>
+                    <label class="companion-field">
+                        <span>关于我</span>
+                        <textarea name="about_user" rows="6" maxlength="1500" placeholder="可以按这几类写，没写的也不影响：&#10;- 我是谁：城市、职业、长期在做的项目&#10;- 我的偏好：喜欢怎样的回应，不喜欢被说教、鸡汤或过度追问&#10;- 我的边界：不想聊什么、哪些称呼或提醒会反感&#10;- 最近状态：最近在忙什么、烦什么、重要安排">{{ settings.about_user }}</textarea>
+                        <small>不用一次写得很完整，像跟熟人介绍自己一样自然就行。最多 1500 字。</small>
+                    </label>
+                </div>
+            </section>
+
+            <section class="companion-panel">
+                <h3>对话方式</h3>
+                <div class="companion-setting-row companion-voice-settings" style="display:block">
+                    <strong>{{ companion_name }}性格与说话方式</strong>
+                    <small>留空时使用内置的自然朋友人设。想让它有自己的名字、性格底色和说话习惯，可以直接写一段话（1500 字内）。</small>
+                    <textarea name="persona_prompt" rows="3" maxlength="1500" style="width:100%;margin-top:6px" placeholder="例如：你叫阿迟，跟作者认识两年了。说话直、短，有点冷幽默，不怕泼冷水但绝不损人。你自己最烦形式主义……">{{ settings.persona_prompt }}</textarea>
+                </div>
+                <div class="companion-setting-grid">
+                    <label>
+                        <strong>思考强度</strong>
+                        <select name="chat_thinking_level">
+                            <option value="auto" {% if settings.chat_thinking_level == 'auto' %}selected{% endif %}>自动按场景（闲聊不思考，深聊低思考）</option>
+                            <option value="off" {% if settings.chat_thinking_level == 'off' %}selected{% endif %}>始终关闭思考（最像聊天）</option>
+                            <option value="low" {% if settings.chat_thinking_level == 'low' %}selected{% endif %}>低思考（low）</option>
+                            <option value="high" {% if settings.chat_thinking_level == 'high' %}selected{% endif %}>高思考（high）</option>
+                            <option value="max" {% if settings.chat_thinking_level == 'max' %}selected{% endif %}>最大思考（max）</option>
+                        </select>
+                        <small>非思考模式下温度才会生效；DeepSeek 思考开启时模型会自动忽略温度参数。</small>
+                    </label>
+                    <label>
+                        <strong>{{ companion_name }}专用对话模型</strong>
+                        <input type="text" name="chat_model" maxlength="120" value="{{ settings.chat_model }}" placeholder="留空沿用 AI 设置（如改填 deepseek-v4-pro）">
+                        <small>只影响对话回复，不影响后台打标签与记忆抽取（后台仍用 AI 设置里的模型）。</small>
+                    </label>
+                </div>
+            </section>
+
+            <section class="companion-panel">
+                <h3>阅读范围与隐私</h3>
                 <label class="companion-setting-row">
                     <input type="checkbox" name="enabled" {% if settings.enabled %}checked{% endif %}>
                     <span><strong>启用{{ companion_name }}</strong><small>开启后首页会出现简易对话框，具体文章页也会出现“和这条聊聊”。</small></span>
@@ -57,29 +107,6 @@
                     <input type="checkbox" name="proactive_enabled" {% if settings.proactive_enabled %}checked{% endif %}>
                     <span><strong>允许低频主动接回（出现在你们的对话流里）</strong><small>只接回到期回看、约定续聊、重要新证据或直接冲突；间隔至少 3 天、同话题冷却 14 天、夜间 22:00–08:00 安静，没话说就保持沉默。你还可选外部定时命令 flask companion-proactive。</small></span>
                 </label>
-                <div class="companion-setting-row companion-voice-settings" style="display:block">
-                    <strong>{{ companion_name }}性格与说话方式</strong>
-                    <small>留空时使用内置的自然朋友人设。想让它有自己的名字、性格底色和说话习惯，可以直接写一段话（1500 字内）。</small>
-                    <textarea name="persona_prompt" rows="3" maxlength="1500" style="width:100%;margin-top:6px" placeholder="例如：你叫阿迟，跟作者认识两年了。说话直、短，有点冷幽默，不怕泼冷水但绝不损人。你自己最烦形式主义……">{{ settings.persona_prompt }}</textarea>
-                </div>
-                <div class="companion-setting-row" style="display:flex;gap:16px;flex-wrap:wrap">
-                    <label style="flex:1;min-width:200px">
-                        <strong>思考强度</strong><br>
-                        <select name="chat_thinking_level">
-                            <option value="auto" {% if settings.chat_thinking_level == 'auto' %}selected{% endif %}>自动按场景（闲聊不思考，深聊低思考）</option>
-                            <option value="off" {% if settings.chat_thinking_level == 'off' %}selected{% endif %}>始终关闭思考（最像聊天）</option>
-                            <option value="low" {% if settings.chat_thinking_level == 'low' %}selected{% endif %}>低思考（low）</option>
-                            <option value="high" {% if settings.chat_thinking_level == 'high' %}selected{% endif %}>高思考（high）</option>
-                            <option value="max" {% if settings.chat_thinking_level == 'max' %}selected{% endif %}>最大思考（max）</option>
-                        </select>
-                        <small>非思考模式下温度才会生效；DeepSeek 思考开启时模型会自动忽略温度参数。</small>
-                    </label>
-                    <label style="flex:1;min-width:200px">
-                        <strong>{{ companion_name }}专用对话模型</strong><br>
-                        <input type="text" name="chat_model" maxlength="120" style="width:100%" value="{{ settings.chat_model }}" placeholder="留空沿用 AI 设置（如改填 deepseek-v4-pro）">
-                        <small>只影响对话回复，不影响后台打标签与记忆抽取（后台仍用 AI 设置里的模型）。</small>
-                    </label>
-                </div>
                 <fieldset class="companion-source-filter-fieldset">
                     <legend>不参与长期理解的分类（勾选后排除）</legend>
                     <p>排除后不会进入画像、假设和自动检索；你仍可主动聊里面的具体文章。不勾选任何项即全部参与。</p>
@@ -98,13 +125,16 @@
                     </div>
                 </fieldset>
                 <p class="companion-privacy-note">始终只读取你本人创建的日常文章和笔记，不读取知识库、卡片或网页批注。{{ companion_name }}对话、画像、断言和决策卡也不会公开展示。</p>
-                <div class="companion-form-actions">
-                    <button type="submit" class="btn btn-sm btn-primary">保存设置</button>
-                    <span id="companion-settings-status" class="companion-status" role="status"></span>
-                </div>
-            </form>
-        </section>
+            </section>
 
+            <div class="companion-form-actions companion-settings-actions">
+                <button type="submit" class="btn btn-sm btn-primary">保存设置</button>
+                <span id="companion-settings-status" class="companion-status" role="status"></span>
+            </div>
+        </form>
+    </div>
+
+    <div class="companion-admin-tab-panel companion-admin-sections" data-admin-tab-panel="memory" role="tabpanel" hidden>
         <section class="companion-panel">
             <h3>深度理解与更新</h3>
             <p class="companion-admin-copy">新引擎只从“作者本人正文”细读证据观察，自动分离引用和代码；随后跨时间检索支持与反例，只有过门槛的模式才进入画像。旧候选记忆不再自动进入对话。</p>
@@ -128,9 +158,7 @@
             <h4>完整画像预览</h4>
             {{ companion_profile_panel(profile) }}
         </section>
-    </div>
 
-    <div class="companion-admin-sections">
         <section class="companion-panel" id="agent-memories-section">
             <div class="companion-section-header">
                 <div>
@@ -247,59 +275,6 @@
             <div id="companion-rules-proposed"><p class="companion-empty">正在读取…</p></div>
         </section>
 
-        <section class="companion-panel" id="companion-misreads-section">
-            <div class="companion-section-header">
-                <div>
-                    <h3>它的误读笔记（AI 的自我修正，不是你的缺点）</h3>
-                    <p>这里记录的是“AI 自己容易把你误读成什么、你纠正它的原话是什么”。下次遇到相似情境它会先自检；你觉得它笔记本身记错了，可以停用。</p>
-                </div>
-            </div>
-            <div id="companion-misreads-list"><p class="companion-empty">正在读取…</p></div>
-        </section>
-
-        <details class="companion-panel companion-disclosure" open>
-            <summary>干扰过滤与来源排除（可恢复）</summary>
-            <p class="companion-admin-copy">左边是自动判定为技术/转载/流水噪声、暂不用于长期理解的文章；右边是你手动排除的文章。你可以随时纠正自动判断。</p>
-            <div class="companion-filter-lists">
-                <div><h4>自动排除的噪声</h4><div id="companion-noise-posts" class="companion-filter-list"><p class="companion-empty">加载中…</p></div></div>
-                <div><h4>手动排除的记录</h4><div id="companion-excluded-posts" class="companion-filter-list"><p class="companion-empty">加载中…</p></div></div>
-            </div>
-        </details>
-
-        <details class="companion-panel companion-disclosure">
-            <summary>旧版候选线索（{{ memories|length }} 条，新引擎不再自动使用）</summary>
-            <p class="companion-admin-copy">这里保留第一、二期提取的旧线索。未确认的旧候选不会进入新对话和画像；你点“说得准”后，它会以“你确认过的表述”进入正式断言。原始文章永远不会被删除。</p>
-            {% set kind_labels = {'experience': '经历', 'preference': '偏好与价值', 'theme': '近期主题', 'pattern': '可能模式', 'change': '正在变化'} %}
-            {% set status_labels = {'candidate': '待确认', 'confirmed': '已确认', 'outdated': '过去的理解'} %}
-            <div class="companion-memory-list" id="companion-memory-list">
-                {% for memory in memories %}
-                <article class="companion-memory is-{{ memory.status }}" data-memory-id="{{ memory.id }}">
-                    <div class="companion-memory-meta">
-                        <span>{{ kind_labels.get(memory.kind, memory.kind) }}</span>
-                        <span class="companion-memory-status">{{ status_labels.get(memory.status, memory.status) }}</span>
-                    </div>
-                    <p class="companion-memory-content">{{ memory.content }}</p>
-                    {% if memory.evidence %}
-                    <details class="companion-evidence">
-                        <summary>查看 {{ memory.evidence|length }} 条原文依据</summary>
-                        {% for evidence in memory.evidence %}
-                        <blockquote>“{{ evidence.quote }}”<a href="{{ evidence.url }}">{{ evidence.post_title or '来源记录' }}</a></blockquote>
-                        {% endfor %}
-                    </details>
-                    {% endif %}
-                    <div class="companion-memory-actions">
-                        <button type="button" data-memory-status="confirmed">说得准</button>
-                        <button type="button" data-memory-status="rejected">不太准</button>
-                        <button type="button" data-memory-status="outdated">已经变了</button>
-                        <button type="button" class="companion-memory-delete" data-memory-delete>删除</button>
-                    </div>
-                </article>
-                {% else %}
-                <p class="companion-empty">还没有形成具体线索。可以开启后先分析最近记录。</p>
-                {% endfor %}
-            </div>
-        </details>
-
         <section class="companion-panel">
             <div class="companion-section-header">
                 <div>
@@ -352,6 +327,61 @@
                 </li>
                 {% else %}<li class="companion-empty">形成或纠正线索后，这里会留下变化记录。</li>{% endfor %}
             </ol>
+        </details>
+    </div>
+
+    <div class="companion-admin-tab-panel companion-admin-sections" data-admin-tab-panel="advanced" role="tabpanel" hidden>
+        <section class="companion-panel" id="companion-misreads-section">
+            <div class="companion-section-header">
+                <div>
+                    <h3>它的误读笔记（AI 的自我修正，不是你的缺点）</h3>
+                    <p>这里记录的是“AI 自己容易把你误读成什么、你纠正它的原话是什么”。下次遇到相似情境它会先自检；你觉得它笔记本身记错了，可以停用。</p>
+                </div>
+            </div>
+            <div id="companion-misreads-list"><p class="companion-empty">正在读取…</p></div>
+        </section>
+
+        <details class="companion-panel companion-disclosure" open>
+            <summary>干扰过滤与来源排除（可恢复）</summary>
+            <p class="companion-admin-copy">左边是自动判定为技术/转载/流水噪声、暂不用于长期理解的文章；右边是你手动排除的文章。你可以随时纠正自动判断。</p>
+            <div class="companion-filter-lists">
+                <div><h4>自动排除的噪声</h4><div id="companion-noise-posts" class="companion-filter-list"><p class="companion-empty">加载中…</p></div></div>
+                <div><h4>手动排除的记录</h4><div id="companion-excluded-posts" class="companion-filter-list"><p class="companion-empty">加载中…</p></div></div>
+            </div>
+        </details>
+
+        <details class="companion-panel companion-disclosure">
+            <summary>旧版候选线索（{{ memories|length }} 条，新引擎不再自动使用）</summary>
+            <p class="companion-admin-copy">这里保留第一、二期提取的旧线索。未确认的旧候选不会进入新对话和画像；你点“说得准”后，它会以“你确认过的表述”进入正式断言。原始文章永远不会被删除。</p>
+            {% set kind_labels = {'experience': '经历', 'preference': '偏好与价值', 'theme': '近期主题', 'pattern': '可能模式', 'change': '正在变化'} %}
+            {% set status_labels = {'candidate': '待确认', 'confirmed': '已确认', 'outdated': '过去的理解'} %}
+            <div class="companion-memory-list" id="companion-memory-list">
+                {% for memory in memories %}
+                <article class="companion-memory is-{{ memory.status }}" data-memory-id="{{ memory.id }}">
+                    <div class="companion-memory-meta">
+                        <span>{{ kind_labels.get(memory.kind, memory.kind) }}</span>
+                        <span class="companion-memory-status">{{ status_labels.get(memory.status, memory.status) }}</span>
+                    </div>
+                    <p class="companion-memory-content">{{ memory.content }}</p>
+                    {% if memory.evidence %}
+                    <details class="companion-evidence">
+                        <summary>查看 {{ memory.evidence|length }} 条原文依据</summary>
+                        {% for evidence in memory.evidence %}
+                        <blockquote>“{{ evidence.quote }}”<a href="{{ evidence.url }}">{{ evidence.post_title or '来源记录' }}</a></blockquote>
+                        {% endfor %}
+                    </details>
+                    {% endif %}
+                    <div class="companion-memory-actions">
+                        <button type="button" data-memory-status="confirmed">说得准</button>
+                        <button type="button" data-memory-status="rejected">不太准</button>
+                        <button type="button" data-memory-status="outdated">已经变了</button>
+                        <button type="button" class="companion-memory-delete" data-memory-delete>删除</button>
+                    </div>
+                </article>
+                {% else %}
+                <p class="companion-empty">还没有形成具体线索。可以开启后先分析最近记录。</p>
+                {% endfor %}
+            </div>
         </details>
     </div>
 </div>
