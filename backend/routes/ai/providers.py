@@ -115,9 +115,19 @@ def save_ai_provider_config():
         _, resolved_model, model_error = resolve_model_selection(provider_slug, raw_model)
         if model_error:
             unchanged = bool(existing) and raw_model == (existing['model'] or '')
-            if not unchanged or not raw_model:
+            # 新增供应商密钥时先不强制填模型：内置供应商自动取默认模型，
+            # 无可用默认模型的自定义供应商先保存密钥，随后在「选择模型」里指定。
+            blank_new_custom = (
+                not existing
+                and not model_supplied
+                and not raw_model
+                and bool(provider['allow_custom_model'])
+            )
+            if not unchanged and not blank_new_custom:
                 return jsonify({'success': False, 'error': model_error}), 400
-            resolved_model = raw_model
+            resolved_model = raw_model if (unchanged or blank_new_custom) else resolved_model
+            if blank_new_custom:
+                resolved_model = ''
 
         base_url_supplied = 'base_url' in data or 'ai_base_url' in data
         if base_url_supplied:
@@ -152,6 +162,8 @@ def save_ai_provider_config():
                     'success': False,
                     'error': f'供应商 {provider["name"]} 已停用，无法设为当前使用',
                 }), 400
+        if not resolved_model:
+            activate = False
 
         try:
             saved = save_user_ai_provider(
@@ -199,6 +211,8 @@ def activate_ai_provider_config(config_id):
             return jsonify({'success': False, 'error': '该供应商已停用，无法设为当前使用'}), 400
         if not saved.get('api_key'):
             return jsonify({'success': False, 'error': '该配置还没有 API 密钥'}), 400
+        if not saved.get('model'):
+            return jsonify({'success': False, 'error': '请先为该供应商选择模型'}), 400
 
         result = set_active_user_ai_provider(user_id, config_id)
         if not result:
@@ -250,6 +264,61 @@ def test_saved_ai_provider_config(config_id):
             return jsonify({'success': False, 'message': '配置不存在'}), 404
         if not saved.get('api_key'):
             return jsonify({'success': False, 'message': '该配置还没有 API 密钥'})
+        if not saved.get('model'):
+            return jsonify({'success': False, 'message': '请先为该供应商选择模型'}), 400
         return jsonify(TagGenerator.test_user_config(_saved_provider_test_config(saved)))
     except Exception as exc:
         return jsonify({'success': False, 'message': f'测试失败: {exc}'})
+
+@ai_bp.route('/providers/<int:config_id>/model', methods=['POST'])
+@login_required
+def update_ai_provider_model(config_id):
+    """只更新某条供应商配置选用的模型，不改动该供应商已保存的密钥与 Base URL。"""
+    user_id = session.get('user_id')
+    data = _payload()
+    model_input = _clean(_field(data, 'model', 'ai_model'))
+    activate = bool(data.get('activate'))
+    try:
+        existing = get_user_ai_provider(user_id, config_id, include_secret=True)
+        if not existing:
+            return jsonify({'success': False, 'error': '配置不存在'}), 404
+        provider = get_provider(existing['provider'])
+        if not provider or not provider['enabled']:
+            return jsonify({
+                'success': False,
+                'error': f'供应商 {existing["provider"]} 已停用，无法切换模型',
+            }), 400
+        _, resolved_model, model_error = resolve_model_selection(
+            existing['provider'], model_input)
+        if model_error:
+            return jsonify({'success': False, 'error': model_error}), 400
+        if not existing['is_active'] and not any(
+                item['is_active'] for item in list_user_ai_providers(user_id)):
+            activate = True
+        saved = save_user_ai_provider(
+            user_id,
+            existing['provider'],
+            resolved_model,
+            api_key=None,
+            base_url=existing.get('base_url'),
+            config_id=config_id,
+            activate=activate,
+        )
+        log_operation(
+            user_id, session.get('username'),
+            f"选择AI供应商模型: {existing['provider']}/{resolved_model}",
+        )
+        return jsonify({
+            'success': True,
+            'id': saved['id'],
+            'model': saved['model'],
+            'active': saved['is_active'],
+            'message': '模型选择已保存',
+        })
+    except LookupError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        log_error(exc, context='更新AI供应商模型失败')
+        return jsonify({'success': False, 'error': '保存模型失败，请稍后重试'}), 500

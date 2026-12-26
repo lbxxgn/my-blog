@@ -291,7 +291,7 @@ def get_user_ai_config(user_id):
         active_row = conn.execute(
             '''
             SELECT * FROM user_ai_providers
-            WHERE user_id = ?
+            WHERE user_id = ? AND TRIM(COALESCE(model, '')) != ''
             ORDER BY is_active DESC, updated_at DESC, id DESC
             LIMIT 1
             ''',

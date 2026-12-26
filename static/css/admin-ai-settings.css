@@ -365,3 +365,18 @@
         justify-content: flex-start;
     }
 }
+
+/* 供应商密钥与模型选择分组 */
+.ai-subsection {
+    margin-top: 1.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-color, #e5e7eb);
+}
+
+.ai-subsection h4 {
+    margin-bottom: 0.5rem;
+}
+
+.dark-theme .ai-subsection {
+    border-top-color: #4b5563;
+}

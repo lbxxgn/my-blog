@@ -484,3 +484,180 @@ def test_companion_chat_model_resolves_saved_provider(test_user, temp_db, monkey
     assert fallback.provider == 'deepseek'
     assert fallback.model == 'unknown-model'
     assert captured[-1] == ('deepseek', 'sk-deep', 'deepseek-flash', None)
+
+
+class TestProviderKeyAndModelSelection:
+    """密钥按供应商保存，模型单独选择；切换模型不重复配置密钥。"""
+
+    def test_add_provider_with_key_only_uses_default_model(self, client, test_user, temp_db):
+        from backend.models import get_provider
+        _login(client, test_user)
+        response = client.post('/admin/ai/providers', json={
+            'provider': 'deepseek',
+            'api_key': 'sk-deep-only',
+            'activate': True,
+        })
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body['success'] is True
+        assert body['active'] is True
+
+        config = get_user_ai_config(test_user['id'])
+        assert config['ai_provider'] == 'deepseek'
+        assert config['ai_model'] == get_provider('deepseek')['default_model']
+        assert config['ai_api_key'] == 'sk-deep-only'
+        saved = list_user_ai_providers(test_user['id'])
+        assert len(saved) == 1
+        assert saved[0]['has_api_key'] is True
+        assert saved[0]['has_model'] is True
+
+    def test_custom_provider_saves_key_first_then_selects_model(
+            self, client, test_user, temp_db):
+        _login(client, test_user)
+        response = client.post('/admin/ai/providers', json={
+            'provider': 'custom',
+            'api_key': 'sk-custom-key',
+            'base_url': PUBLIC_BASE_URL,
+            'activate': True,
+        })
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body['active'] is False
+        config_id = body['id']
+        saved = get_user_ai_provider(test_user['id'], config_id)
+        assert saved['model'] == ''
+        assert saved['has_model'] is False
+        assert saved['has_api_key'] is True
+
+        # 未选模型时不激活、不测试
+        assert client.post(f'/admin/ai/providers/{config_id}/activate').status_code == 400
+        test_resp = client.post(f'/admin/ai/providers/{config_id}/test')
+        assert test_resp.status_code == 400
+        assert '选择模型' in test_resp.get_json()['message']
+
+        page = client.get('/admin/ai/configure').get_data(as_text=True)
+        assert '未选择模型' in page
+
+        response = client.post(f'/admin/ai/providers/{config_id}/model', json={
+            'model': 'my-custom-model',
+            'activate': True,
+        })
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body['success'] is True
+        assert body['model'] == 'my-custom-model'
+        assert body['active'] is True
+
+        config = get_user_ai_config(test_user['id'])
+        assert config['ai_provider'] == 'custom'
+        assert config['ai_model'] == 'my-custom-model'
+        assert config['ai_api_key'] == 'sk-custom-key'
+        assert config['ai_base_url'] == PUBLIC_BASE_URL
+
+    def test_switch_model_keeps_key_and_base_url(self, client, test_user, temp_db):
+        _login(client, test_user)
+        # 先添加另一个当前生效的供应商
+        first = client.post('/admin/ai/providers', json={
+            'provider': 'deepseek', 'api_key': 'sk-deep-active',
+        }).get_json()['id']
+        custom = client.post('/admin/ai/providers', json={
+            'provider': 'custom',
+            'api_key': 'sk-custom-keep',
+            'base_url': PUBLIC_BASE_URL,
+        }).get_json()['id']
+        assert get_user_ai_config(test_user['id'])['ai_provider'] == 'deepseek'
+
+        # 保存模型但不切换当前使用
+        response = client.post(f'/admin/ai/providers/{custom}/model', json={
+            'model': 'model-a', 'activate': False,
+        })
+        assert response.status_code == 200
+        assert response.get_json()['active'] is False
+        saved = get_user_ai_provider(test_user['id'], custom)
+        assert saved['model'] == 'model-a'
+        assert saved['is_active'] is False
+        assert get_user_ai_config(test_user['id'])['ai_provider'] == 'deepseek'
+
+        # 同一供应商换模型并切换为当前使用，密钥和 Base URL 原样保留
+        response = client.post(f'/admin/ai/providers/{custom}/model', json={
+            'model': 'model-b', 'activate': True,
+        })
+        assert response.status_code == 200
+        assert response.get_json()['active'] is True
+        config = get_user_ai_config(test_user['id'])
+        assert config['ai_provider'] == 'custom'
+        assert config['ai_model'] == 'model-b'
+        assert config['ai_api_key'] == 'sk-custom-keep'
+        assert config['ai_base_url'] == PUBLIC_BASE_URL
+        assert get_user_ai_provider(test_user['id'], first)['is_active'] is False
+        stored_keys = _assert_keys_encrypted(test_user['id'])
+        assert if_any_secret_in(stored_keys, 'sk-custom-keep') is False
+
+    def test_model_update_validation_and_cross_user(self, client, test_user, temp_db):
+        _login(client, test_user)
+        config_id = client.post('/admin/ai/providers', json={
+            'provider': 'deepseek', 'api_key': 'sk-deep',
+        }).get_json()['id']
+
+        bad_model = client.post(f'/admin/ai/providers/{config_id}/model', json={
+            'model': 'does-not-exist',
+        })
+        assert bad_model.status_code == 400
+        assert '模型' in bad_model.get_json()['error']
+        assert get_user_ai_provider(test_user['id'], config_id)['has_model'] is True
+
+        from backend.models import get_provider
+        empty_model = client.post(f'/admin/ai/providers/{config_id}/model', json={
+            'model': '',
+        })
+        assert empty_model.status_code == 200
+        assert empty_model.get_json()['model'] == get_provider('deepseek')['default_model']
+
+        # 停用供应商不允许切换模型
+        frozen_id = _create_custom_provider('frozen-model-provider', enabled=False)
+        _create_custom_model(frozen_id, 'frozen-model')
+        from backend.models import save_user_ai_provider as save_cfg
+        frozen_cfg = save_cfg(
+            test_user['id'], 'frozen-model-provider', 'frozen-model',
+            api_key='sk-frozen', activate=False,
+        )['id']
+        disabled = client.post(f'/admin/ai/providers/{frozen_cfg}/model', json={
+            'model': 'frozen-model',
+            'activate': False,
+        })
+        assert disabled.status_code == 400
+        assert '已停用' in disabled.get_json()['error']
+
+        # 跨用户越权
+        from werkzeug.security import generate_password_hash
+        other_id = create_user('model_other', generate_password_hash('OtherPass123!'))
+        assert get_user_by_id(other_id)
+        client.post('/logout')
+        _login(client, {'username': 'model_other', 'password': 'OtherPass123!'})
+        assert client.post(f'/admin/ai/providers/{config_id}/model', json={
+            'model': 'deepseek-flash',
+        }).status_code == 404
+
+    def test_page_has_separate_provider_key_and_model_sections(
+            self, client, test_user, temp_db):
+        _login(client, test_user)
+        client.post('/admin/ai/providers', json={
+            'provider': 'deepseek', 'api_key': 'sk-deep-page',
+        })
+        page = client.get('/admin/ai/configure').get_data(as_text=True)
+        assert '添加供应商密钥' in page
+        assert '保存供应商密钥' in page
+        assert '选择模型' in page
+        assert 'id="modelConfigSelect"' in page
+        assert 'id="aiModel"' in page
+        assert 'id="aiModelCustom"' in page
+        assert 'data-action="save-provider-model"' in page
+        # 供应商密钥表单本身不再包含模型字段
+        provider_form = page.split('id="providerFormTitle"', 1)[1].split('id="modelSection"', 1)[0]
+        assert 'id="aiModel"' not in provider_form
+        assert 'id="aiModelCustom"' not in provider_form
+        assert 'sk-deep-page' not in page
+
+
+def if_any_secret_in(values, secret):
+    return any(secret in (value or '') for value in values)
