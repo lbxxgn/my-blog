@@ -9,6 +9,32 @@
         var profileRoot = page.querySelector('[data-companion-profile]');
         global.Companion.bindProfile(profileRoot);
 
+        var tabButtons = Array.from(page.querySelectorAll('[data-admin-tab]'));
+        var tabPanels = Array.from(page.querySelectorAll('[data-admin-tab-panel]'));
+        function activateTab(name) {
+            if (!tabPanels.length) return;
+            var valid = tabPanels.some(function (panel) { return panel.dataset.adminTabPanel === name; });
+            if (!valid) name = 'profile';
+            tabPanels.forEach(function (panel) {
+                panel.hidden = panel.dataset.adminTabPanel !== name;
+            });
+            tabButtons.forEach(function (button) {
+                var active = button.dataset.adminTab === name;
+                button.classList.toggle('is-active', active);
+                button.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+            if (global.history && global.history.replaceState) {
+                try { global.history.replaceState(null, '', '#' + name); } catch (error) { /* ignore */ }
+            }
+        }
+        if (tabButtons.length) {
+            tabButtons.forEach(function (button) {
+                button.addEventListener('click', function () { activateTab(button.dataset.adminTab); });
+            });
+            var initialTab = String(global.location.hash || '').replace('#', '');
+            activateTab(initialTab === 'memory' || initialTab === 'advanced' ? initialTab : 'profile');
+        }
+
         function checkedValues(name) {
             return Array.from(page.querySelectorAll('input[name="' + name + '"]:checked'))
                 .map(function (input) { return Number(input.value); });
@@ -35,7 +61,11 @@
                         chat_thinking_level: settingsForm.elements.chat_thinking_level
                             ? settingsForm.elements.chat_thinking_level.value : 'auto',
                         chat_model: settingsForm.elements.chat_model
-                            ? settingsForm.elements.chat_model.value : ''
+                            ? settingsForm.elements.chat_model.value : '',
+                        preferred_name: settingsForm.elements.preferred_name
+                            ? settingsForm.elements.preferred_name.value : '',
+                        about_user: settingsForm.elements.about_user
+                            ? settingsForm.elements.about_user.value : ''
                     }));
                     status.textContent = '已保存，正在刷新…';
                     global.setTimeout(function () { global.location.reload(); }, 300);
