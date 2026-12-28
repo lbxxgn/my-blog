@@ -179,6 +179,66 @@ class TestUnifiedSearchApi:
         resp = client.get('/api/search/all?q=limit')
         assert len(resp.get_json()['posts']) == 6  # 默认 limit
 
+    def test_restricted_posts_do_not_leak_excerpts(self, client, test_user, test_admin_user):
+        from backend.models import create_post
+
+        keyword = 'RestrictKw'
+        admin_id = test_admin_user['id']
+        private_id = create_post(
+            f'{keyword} private', f'<p>{keyword} 私密正文</p>', True,
+            None, admin_id, access_level='private')
+        password_id = create_post(
+            f'{keyword} password', f'<p>{keyword} 密码正文</p>', True,
+            None, admin_id, access_level='password', access_password='secret-pw')
+        public_id = create_post(
+            f'{keyword} public', f'<p>{keyword} 公开正文</p>', True,
+            None, admin_id, access_level='public')
+
+        _login(client, test_user)
+        resp = client.get(f'/api/search/all?q={keyword}')
+        assert resp.status_code == 200
+        data = resp.get_json()
+        by_id = {p['id']: p for p in data['posts']}
+
+        assert private_id not in by_id
+        assert password_id in by_id
+        assert by_id[password_id]['excerpt'] == ''
+        assert by_id[public_id]['excerpt'] == f'{keyword} 公开正文'
+        assert '私密正文' not in json.dumps(data, ensure_ascii=False)
+        assert '密码正文' not in json.dumps(data, ensure_ascii=False)
+
+    def test_restricted_limit_still_returns_visible_posts(self, client, test_user, test_admin_user):
+        from backend.models import create_post
+
+        keyword = 'StarveKw'
+        for i in range(4):
+            create_post(f'{keyword} priv {i}', f'<p>{keyword} 私密内容</p>', True,
+                        None, test_admin_user['id'], access_level='private')
+        visible_id = create_post(f'{keyword} pub', f'<p>{keyword} 可见正文</p>', True,
+                                 None, test_admin_user['id'], access_level='public')
+
+        _login(client, test_user)
+        data = client.get(f'/api/search/all?q={keyword}&limit=2').get_json()
+        assert [p['id'] for p in data['posts']] == [visible_id]
+
+    def test_owner_and_admin_see_restricted_excerpts(self, client, test_user, test_admin_user):
+        from backend.models import create_post
+
+        keyword = 'OwnerKw'
+        password_id = create_post(
+            f'{keyword} pw', f'<p>{keyword} 作者可见正文</p>', True,
+            None, test_user['id'], access_level='password', access_password='pw-123456')
+
+        _login(client, test_user)
+        items = client.get(f'/api/search/all?q={keyword}').get_json()['posts']
+        assert items[0]['excerpt'] == f'{keyword} 作者可见正文'
+
+        _login(client, test_admin_user)
+        with client.session_transaction() as sess:
+            sess['role'] = 'admin'
+        items = client.get(f'/api/search/all?q={keyword}').get_json()['posts']
+        assert items[0]['excerpt'] == f'{keyword} 作者可见正文'
+
 
 # ---------- 语义搜索 /api/search/semantic ----------
 

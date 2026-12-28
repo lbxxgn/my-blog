@@ -166,3 +166,80 @@ class TestTagAndAuthor:
 
         assert response.status_code == 200
         assert post_id
+
+
+class TestUnifiedExcerpts:
+
+    def test_lists_render_clean_text_without_entities_or_tags(self, client, test_user, temp_db):
+        from backend.models import set_post_tags
+
+        content = '<p>&nbsp;&nbsp;&nbsp;&nbsp;开头缩进正文</p><p>第二段补充内容</p>'
+        post_id = create_post('缩进测试标题', content, True, None, test_user['id'])
+        tag_id = create_tag('excerpt-clean-tag')
+        set_post_tags(post_id, ['excerpt-clean-tag'])
+
+        home_html = client.get('/').get_data(as_text=True)
+        assert '开头缩进正文 第二段补充内容' in home_html
+        assert '&amp;nbsp;' not in home_html
+
+        body = client.get('/?format=json').get_json()
+        item = next(p for p in body['posts'] if p['id'] == post_id)
+        assert item['excerpt'] == '开头缩进正文 第二段补充内容'
+
+        for url in ('/archive', f'/tag/{tag_id}', f'/author/{test_user["id"]}', '/search?q=开头缩进正文'):
+            page = client.get(url)
+            html = page.get_data(as_text=True)
+            assert page.status_code == 200, url
+            assert '第二段补充内容' in html, url
+            assert '&amp;nbsp;' not in html, url
+            assert '&lt;p&gt;' not in html, url
+
+    def test_markdown_list_excerpt_strips_markdown_syntax(self, client, temp_db):
+        create_post('Markdown 摘要', '# 小标题\n\n**重点** 内容', True,
+                    content_format='markdown')
+        item = next(p for p in client.get('/?format=json').get_json()['posts']
+                    if p['title'] == 'Markdown 摘要')
+        assert item['excerpt'] == '小标题 重点 内容'
+
+        html = client.get('/').get_data(as_text=True)
+        assert '小标题 重点 内容' in html
+
+    def test_password_post_excerpt_hidden_across_lists(self, client, test_user, temp_db):
+        from backend.models import set_post_tags
+
+        secret = '机密正文绝密词'
+        post_id = create_post('密码保护标题', f'<p>&nbsp;&nbsp;{secret}</p>', True,
+                              None, test_user['id'],
+                              access_level='password', access_password='pw123456')
+        tag_id = create_tag('excerpt-pw-tag')
+        set_post_tags(post_id, ['excerpt-pw-tag'])
+
+        urls = ['/', '/archive', f'/tag/{tag_id}', f'/author/{test_user["id"]}', '/search?q=密码保护标题']
+        for url in urls:
+            html = client.get(url).get_data(as_text=True)
+            assert secret not in html, url
+            assert '&amp;nbsp;' not in html, url
+
+        data = client.get('/?format=json').get_json()
+        item = next(p for p in data['posts'] if p['id'] == post_id)
+        assert item['excerpt'] == ''
+        assert secret not in str(data)
+
+    def test_mobile_my_posts_and_knowledge_lists_use_clean_excerpt(self, client, test_user, temp_db):
+        create_post('移动摘要', '<p>&nbsp;&nbsp;&nbsp;移动端缩进摘要正文</p>', True,
+                    None, test_user['id'])
+        create_post('知识摘要', '**重点知识** 和 `code` 内容', True,
+                    None, test_user['id'], post_type='knowledge', content_format='markdown')
+
+        login = client.post('/login', data={
+            'username': test_user['username'],
+            'password': test_user['password'],
+        })
+        assert login.status_code in (200, 302)
+
+        mobile = client.get('/mobile/my-posts').get_json()
+        mobile_item = next(p for p in mobile['posts'] if p['title'] == '移动摘要')
+        assert mobile_item['excerpt'] == '移动端缩进摘要正文'
+
+        kb_html = client.get('/knowledge/').get_data(as_text=True)
+        assert '重点知识 和 code 内容' in kb_html

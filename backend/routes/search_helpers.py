@@ -5,16 +5,14 @@
 供 API 蓝图（backend/routes/api.py）与搜索页路由（backend/routes/blog/）共用。
 """
 
-import html
 import logging
-import re
 
 from flask import url_for
 
 from backend.ai_services.embeddings import embed_text, get_embedding_config
 from backend.models import get_db_context, get_user_by_id, post_listing_visibility
 from backend.models.embeddings import search_similar
-from backend.utils.text import escape_like
+from backend.utils.text import escape_like, make_excerpt
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +30,7 @@ class EmbeddingApiError(Exception):
 
 def _make_excerpt(content, length=EXCERPT_LENGTH):
     """将 HTML/纯文本内容截为纯文本摘要"""
-    text = re.sub(r'<[^>]+>', ' ', str(content or ''))
-    text = html.unescape(text)
-    text = re.sub(r'\s+', ' ', text).strip()
-    return text[:length]
+    return make_excerpt(content, length)
 
 
 def post_url(post_id):
@@ -46,7 +41,7 @@ def doc_url(doc_id):
     return url_for('knowledge.view_doc', doc_id=doc_id)
 
 
-def unified_search(user_id, query, limit=6):
+def unified_search(user_id, query, limit=6, user_role=None):
     """
     关键词（LIKE，大小写不敏感）搜索：博客文章 + 知识库文档。
 
@@ -57,27 +52,39 @@ def unified_search(user_id, query, limit=6):
     if not query:
         return result
 
+    if user_role is None:
+        user = get_user_by_id(user_id)
+        user_role = user.get('role') if user else None
+
     pattern = f'%{escape_like(query)}%'
+    fetch_limit = min(max(limit * 4, limit + 20), 200)
     with get_db_context() as conn:
         try:
             cursor = conn.cursor()
 
-            # 已发布的博客文章（公开内容）
+            # 已发布的博客文章：SQL 预取后按查看者可见性过滤，避免受限文章占用 limit
             cursor.execute('''
-                SELECT id, type, title, content, created_at
+                SELECT id, type, title, content, created_at, access_level, author_id
                 FROM posts
                 WHERE is_published = 1 AND post_type = 'blog' AND deleted_at IS NULL
                   AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
                 ORDER BY created_at DESC LIMIT ?
-            ''', (pattern, pattern, limit))
+            ''', (pattern, pattern, fetch_limit))
             for row in cursor.fetchall():
+                if len(result['posts']) >= limit:
+                    break
+                post = dict(row)
+                visibility = post_listing_visibility(
+                    post, user_id=user_id, role=user_role)
+                if visibility == 'hidden':
+                    continue
                 result['posts'].append({
-                    'id': row['id'],
-                    'type': row['type'],
-                    'title': row['title'],
-                    'url': post_url(row['id']),
-                    'excerpt': _make_excerpt(row['content']),
-                    'date': row['created_at'],
+                    'id': post['id'],
+                    'type': post['type'],
+                    'title': post['title'],
+                    'url': post_url(post['id']),
+                    'excerpt': _make_excerpt(post['content']) if visibility == 'full' else '',
+                    'date': post['created_at'],
                 })
 
             # 当前用户的知识库文档（含未发布）

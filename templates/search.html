@@ -103,7 +103,7 @@
             <article class="post-card">
                 <h2><span class="note-badge u-bg-primary" >知识库</span> {{ doc.title|highlight(query) }}</h2>
                 <div class="post-meta"><span>{{ (doc.created_at|localtime)[:10] }}</span>{% if doc.category_name %} · {{ doc.category_name }}{% endif %}{% if not doc.is_published %} · 草稿{% endif %}</div>
-                <p class="post-excerpt">{{ (doc.content|striptags|truncate(200))|highlight(query) }}</p>
+                <p class="post-excerpt">{{ (doc.excerpt|default(''))|highlight(query) }}</p>
             </article>
         </a>
         {% endfor %}
@@ -158,7 +158,7 @@
                     <span>· {{ post.category_name }}</span>
                     {% endif %}
                 </div>
-                <p class="post-excerpt">{{ (post.content|striptags|truncate(200))|highlight(query) }}</p>
+                <p class="post-excerpt">{{ (post.excerpt|default(''))|highlight(query) }}</p>
             </article>
         </a>
         {% endfor %}

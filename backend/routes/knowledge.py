@@ -60,6 +60,15 @@ def _is_manager():
     return session.get('role') in ('admin', 'editor')
 
 
+def _attach_kb_excerpts(docs, limit=120):
+    from backend.utils.text import make_excerpt
+    for doc in docs or []:
+        if isinstance(doc, dict):
+            doc['excerpt'] = make_excerpt(doc.get('content'), limit,
+                                         content_format=doc.get('content_format'))
+    return docs
+
+
 def _can_edit_doc(doc):
     """文档编辑权限：作者本人或管理员/编辑。"""
     if not doc:
@@ -106,6 +115,7 @@ def index():
     recent_docs = get_recent_knowledge_docs(limit=10, include_drafts=True,
                                             viewer_id=session.get('user_id'),
                                             viewer_role=session.get('role'))
+    _attach_kb_excerpts(recent_docs)
     tree_docs = get_knowledge_docs_for_tree(session.get('user_id'), session.get('role'))
     return render_template('knowledge/index.html', tree=tree, tree_docs=tree_docs, recent_docs=recent_docs,
                            can_manage=_is_manager())
@@ -124,6 +134,7 @@ def view_category(category_id):
     docs = get_knowledge_docs_by_category(category_id, include_subcategories=False, include_drafts=True,
                                           viewer_id=session.get('user_id'), viewer_role=session.get('role'))
 
+    _attach_kb_excerpts(docs)
     for sub in subcategories:
         sub['doc_count'] = get_doc_count_by_category(sub['id'])
 
@@ -501,6 +512,7 @@ def all_documents():
         per_page = 50
     result = get_all_knowledge_docs(session.get('user_id'), session.get('role'),
                                     scope=scope, page=page, per_page=per_page)
+    _attach_kb_excerpts(result.get('posts'))
     tree = get_category_tree('knowledge')
     return render_template('knowledge/documents.html', scope=scope, tree=tree,
                            tree_docs=get_knowledge_docs_for_tree(session.get('user_id'), session.get('role')),

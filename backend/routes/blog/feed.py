@@ -7,7 +7,7 @@ from backend.models import (
     get_popular_tags, sanitize_posts_for_viewer,
 )
 
-from . import blog_bp, logger, get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
+from . import blog_bp, logger, get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, attach_post_excerpts, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
 
 
 def _sanitize_for_viewer(posts):
@@ -211,7 +211,7 @@ def archive():
 
         cursor.execute(query, params + [per_page, offset])
         posts = cursor.fetchall()
-        posts = _sanitize_for_viewer(posts)
+        posts = attach_post_excerpts(_sanitize_for_viewer(posts))
 
         # 生成标题
         title = "文章归档"
@@ -344,7 +344,7 @@ def view_tag(tag_id):
 
     posts_data = get_posts_by_tag(tag_id, include_drafts=False, page=page, per_page=per_page,
                                   **_viewer_scope())
-    posts_data['posts'] = _sanitize_for_viewer(posts_data['posts'])
+    posts_data['posts'] = attach_post_excerpts(_sanitize_for_viewer(posts_data['posts']))
 
     # 计算分页信息
     start_item = (posts_data['page'] - 1) * posts_data['per_page'] + 1
@@ -396,7 +396,7 @@ def view_author(author_id):
     posts_data = get_posts_by_author(author_id, include_drafts=False,
                                      page=page, per_page=per_page,
                                      **_viewer_scope())
-    posts_data['posts'] = _sanitize_for_viewer(posts_data['posts'])
+    posts_data['posts'] = attach_post_excerpts(_sanitize_for_viewer(posts_data['posts']))
 
     # 计算分页信息
     start_item = (posts_data['page'] - 1) * posts_data['per_page'] + 1

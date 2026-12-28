@@ -5,14 +5,72 @@
 """
 
 import re
+from html.parser import HTMLParser
 
 __all__ = [
     'strip_html_tags',
     'truncate_text',
+    'make_excerpt',
     'auto_title',
     'heuristic_summary',
     'escape_like',
 ]
+
+_BLOCK_TAGS = {
+    'address', 'article', 'aside', 'blockquote', 'br', 'caption', 'center',
+    'dd', 'details', 'div', 'dl', 'dt', 'figcaption', 'figure', 'footer',
+    'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr',
+    'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table',
+    'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
+}
+_SKIP_TAGS = {'script', 'style', 'select', 'noscript', 'template'}
+
+
+class _PlainTextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self._skip_stack = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _SKIP_TAGS:
+            self._skip_stack.append(tag)
+            return
+        if not self._skip_stack and tag in _BLOCK_TAGS:
+            self.parts.append(' ')
+
+    def handle_startendtag(self, tag, attrs):
+        if not self._skip_stack and tag in _BLOCK_TAGS:
+            self.parts.append(' ')
+
+    def handle_endtag(self, tag):
+        if tag in self._skip_stack:
+            for i in range(len(self._skip_stack) - 1, -1, -1):
+                if self._skip_stack[i] == tag:
+                    del self._skip_stack[i:]
+                    break
+            return
+        if not self._skip_stack and tag in _BLOCK_TAGS:
+            self.parts.append(' ')
+
+    def handle_data(self, data):
+        if not self._skip_stack:
+            self.parts.append(data)
+
+
+def _html_to_plain_text(html_content):
+    parser = _PlainTextExtractor()
+    parser.feed(str(html_content or ''))
+    parser.close()
+    return re.sub(r'\s+', ' ', ''.join(parser.parts)).strip()
+
+
+def _strip_markdown_syntax(text):
+    text = re.sub(r'(?m)^[ \t]*(?:```|~~~)[^\n]*(?:\n|$)', ' ', text)
+    text = re.sub(r'!\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+\.[ \t]+)', '', text)
+    return text.replace('**', '').replace('`', '')
 
 
 def escape_like(value):
@@ -25,39 +83,25 @@ def escape_like(value):
 
 
 def strip_html_tags(html_content):
-    """移除 HTML 标签与常见实体，返回压缩空白后的纯文本。"""
+    """移除 HTML 标签并解码一次实体，返回压缩空白后的纯文本。"""
     if not html_content:
         return ""
+    return _html_to_plain_text(html_content)
 
-    # 移除 script/style 标签及其内容
-    html_content = re.sub(r'<script[^>]*?>.*?</script>', '', html_content, flags=re.DOTALL | re.IGNORECASE)
-    html_content = re.sub(r'<style[^>]*?>.*?</style>', '', html_content, flags=re.DOTALL | re.IGNORECASE)
 
-    # 替换 HTML 标签
-    html_content = re.sub(r'<[^>]+>', '', html_content)
+def make_excerpt(content, max_length=160, content_format='html'):
+    """生成统一的纯文本摘要：去标签、解码实体、压缩空白并截断。
 
-    # 替换 HTML 实体
-    html_entities = {
-        '&nbsp;': ' ',
-        '&lt;': '<',
-        '&gt;': '>',
-        '&amp;': '&',
-        '&quot;': '"',
-        '&apos;': "'",
-        '&copy;': '©',
-        '&reg;': '®',
-        '&mdash;': '—',
-        '&ndash;': '–',
-        '&hellip;': '…',
-        '&#39;': "'",
-        '&#34;': '"',
-    }
-    for entity, char in html_entities.items():
-        html_content = html_content.replace(entity, char)
-
-    # 清理多余的空白
-    html_content = re.sub(r'\s+', ' ', html_content)
-    return html_content.strip()
+    不调用 Markdown 渲染与 bleach（列表批量生成成本可控），Markdown 只做
+    轻量标记清理后再走 HTML 解析，因此 HTML 内嵌标签和 ``&nbsp;`` 都能正确处理。
+    """
+    if not content or max_length <= 0:
+        return ''
+    raw = str(content)[:max(max_length * 40, 4000)]
+    if str(content_format or '').strip().lower() == 'markdown':
+        raw = _strip_markdown_syntax(raw)
+    text = _html_to_plain_text(raw)
+    return text[:max_length]
 
 
 def truncate_text(text, max_length=200, suffix='...'):

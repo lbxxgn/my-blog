@@ -9,7 +9,7 @@ import hmac
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from .db import get_db_context, _safe_replace_post_fts, _safe_delete_post_fts
-from .utils import truncate_text
+from backend.utils.text import make_excerpt
 from .revisions import create_post_revision, cleanup_post_relations
 
 __all__ = [
@@ -641,18 +641,9 @@ def get_posts_by_author(author_id, include_drafts=False, page=1, per_page=20, po
             'total_pages': (total_count + per_page - 1) // per_page if total_count > 0 else 1
         }
 
-def get_post_excerpt(post_content, max_length=200):
-    """
-    获取文章摘要（清理HTML并截断）
-
-    Args:
-        post_content: 文章内容
-        max_length: 摘要最大长度
-
-    Returns:
-        str: 文章摘要
-    """
-    return truncate_text(post_content, max_length)
+def get_post_excerpt(post_content, max_length=200, content_format='html'):
+    """获取文章摘要（统一纯文本处理并截断）"""
+    return make_excerpt(post_content, max_length, content_format=content_format)
 
 def post_listing_visibility(post, user_id=None, role=None):
     """判断查看者在列表/摘要场景下对某文章的可见程度。

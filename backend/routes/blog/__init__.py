@@ -219,10 +219,20 @@ def extract_post_image_urls(content, limit=9, use_optimized=True, size='medium')
     return image_urls
 
 
-def extract_post_excerpt(content, limit=160):
-    text_content = HTML_TAG_PATTERN.sub(' ', str(content or ''))
-    normalized = WHITESPACE_PATTERN.sub(' ', text_content).strip()
-    return normalized[:limit]
+def extract_post_excerpt(content, limit=160, content_format='html'):
+    from backend.utils.text import make_excerpt
+    return make_excerpt(content, limit, content_format=content_format)
+
+
+def attach_post_excerpts(posts, limit=160):
+    """在查看者脱敏后为列表文章附上统一纯文本摘要（原地更新 dict 列表）。"""
+    for post in posts or []:
+        if isinstance(post, dict):
+            post['excerpt'] = extract_post_excerpt(
+                post.get('content'), limit=limit,
+                content_format=post.get('content_format'),
+            )
+    return posts
 
 
 def _srcset_candidate(url):
@@ -469,7 +479,11 @@ def build_post_card_payload(post):
     post_dict['image_urls'] = image_urls
     post_dict['image_count'] = len(image_urls)
     post_dict['mobile_image_layout'] = determine_mobile_image_layout(len(image_urls))
-    post_dict['excerpt'] = extract_post_excerpt(post_dict.get('content'))
+    post_dict['excerpt'] = extract_post_excerpt(
+        post_dict.get('content'),
+        limit=160,
+        content_format=post_dict.get('content_format'),
+    )
     return post_dict
 
 

@@ -38,7 +38,7 @@
                     <time>{{ (doc.updated_at|localtime)[:10] if doc.updated_at else (doc.created_at|localtime)[:10] }}</time>
                     {% if not doc.is_published %}<span class="kb-draft-badge">草稿</span>{% endif %}
                 </div>
-                <p class="kb-doc-excerpt">{{ doc.content|striptags|truncate(120) }}</p>
+                <p class="kb-doc-excerpt">{{ doc.excerpt }}</p>
             </a>
             {% endfor %}
         </div>

@@ -222,7 +222,7 @@ def api_search_all():
     """
     q = request.args.get('q', '').strip()
     limit = _search_limit(6, 50)
-    return jsonify(unified_search(session['user_id'], q, limit))
+    return jsonify(unified_search(session['user_id'], q, limit, user_role=session.get('role')))
 
 
 @api_bp.route('/search/semantic')

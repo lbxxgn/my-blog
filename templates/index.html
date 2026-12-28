@@ -48,13 +48,7 @@
                                         {% endif %}
                                         <time datetime="{{ post.created_at }}">{{ (post.created_at|localtime)[:10] }}</time>
                                     </div>
-                                    <div class="post-excerpt">
-                                        {% if post.type == 'note' %}
-                                            {{ post.content|striptags|truncate(80) }}
-                                        {% else %}
-                                            {{ post.excerpt|default(post.content|striptags)|truncate(100) }}
-                                        {% endif %}
-                                    </div>
+                                    <div class="post-excerpt">{{ post.excerpt }}</div>
                                 </div>
                                 {% if post.image_urls and post.type != 'note' %}
                                 <div class="post-card-media post-card-media--{{ post.mobile_image_layout }} post-card-media--count-{{ post.image_count }}">

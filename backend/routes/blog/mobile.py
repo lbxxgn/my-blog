@@ -39,7 +39,12 @@ def mobile_my_posts():
     return jsonify({
         'success': True,
         'tab': tab,
-        'posts': [serialize_post_for_json(post) for post in posts],
+        'posts': [
+            dict(serialize_post_for_json(post),
+                 excerpt=extract_post_excerpt(post.get('content'), limit=100,
+                                              content_format=post.get('content_format')))
+            for post in posts
+        ],
         'page': page,
         'total': total,
         'total_pages': total_pages

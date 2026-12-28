@@ -7,7 +7,7 @@ from backend.models import (
     search_knowledge_docs,
 )
 
-from . import blog_bp, logger, get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
+from . import blog_bp, logger, get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, attach_post_excerpts, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
 
 
 @blog_bp.route('/search')
@@ -46,12 +46,13 @@ def search():
     elif source == 'all' and user_id:
         posts_data = search_posts(query, include_drafts=False, page=page, per_page=per_page,
                                   post_type_filter='blog')
-        posts_data['posts'] = sanitize_posts_for_viewer(
-            posts_data['posts'], user_id, session.get('role'))
+        posts_data['posts'] = attach_post_excerpts(sanitize_posts_for_viewer(
+            posts_data['posts'], user_id, session.get('role')), limit=200)
         kb_results = search_knowledge_docs(
             query, viewer_id=user_id, viewer_role=session.get('role'),
             page=1, per_page=20,
         )
+        attach_post_excerpts(kb_results.get('posts'), limit=200)
         from backend.routes.search_helpers import search_cards_and_annotations
         extra = search_cards_and_annotations(user_id, query, limit=20)
         card_results = extra['cards']
@@ -60,8 +61,8 @@ def search():
         post_type_filter = 'blog' if source == 'blog' else 'all'
         posts_data = search_posts(query, include_drafts=False, page=page, per_page=per_page,
                                   post_type_filter=post_type_filter)
-        posts_data['posts'] = sanitize_posts_for_viewer(
-            posts_data['posts'], user_id, session.get('role'))
+        posts_data['posts'] = attach_post_excerpts(sanitize_posts_for_viewer(
+            posts_data['posts'], user_id, session.get('role')), limit=200)
 
     # 计算分页信息
     start_item = (posts_data['page'] - 1) * posts_data['per_page'] + 1

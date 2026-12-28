@@ -302,7 +302,7 @@
 
         const excerpt = document.createElement('div');
         excerpt.className = 'post-excerpt';
-        excerpt.textContent = post.excerpt || truncateContent(post.content, post.type === 'note' ? 80 : 100);
+        excerpt.textContent = typeof post.excerpt === 'string' ? post.excerpt : truncateContent(post.content, 160);
         content.appendChild(excerpt);
 
         article.appendChild(content);
@@ -355,8 +355,10 @@
 
     function truncateContent(content, maxLength) {
         if (!content) return '';
-        // 移除 HTML 标签
-        const text = String(content).replace(/<[^>]+>/g, '');
+        const stripped = String(content).replace(/<[^>]+>/g, ' ');
+        const decoder = document.createElement('textarea');
+        decoder.innerHTML = stripped;
+        const text = decoder.value.replace(/\s+/g, ' ').trim();
         if (text.length <= maxLength) return text;
         return text.substring(0, maxLength) + '...';
     }
