@@ -103,8 +103,8 @@ tests/
     └── test_pwa_and_health.py     # 健康检查、manifest、Service Worker、404
 ```
 
-当前共有 **1367** 个单元/集成测试，外加 **26** 个浏览器 E2E 用例（默认跳过，需 `E2E=1` 开启）：
-`pytest --collect-only -q` 共收集 **1393** 个用例。
+当前（2026-12 基线）共有 **1504** 个非 e2e 单元/集成测试，外加 **26** 个浏览器 E2E 用例（默认跳过，需 `E2E=1` 开启）：
+`pytest --collect-only -q` 共收集 **1530** 个 pytest 用例（后续新增以实时输出为准）。
 
 ## 运行测试
 
@@ -218,7 +218,7 @@ def test_something(client, test_admin_user):
 - ✅ 浏览器扩展 API
 - ✅ 安全（CSRF、XSS、速率限制、CSP、Cookie）
 
-更完整的测试运行说明见 [docs/testing.md](../docs/testing.md)。
+更完整的测试运行说明见 [docs/development/testing.md](../docs/development/testing.md)。
 
 ## 持续集成
 

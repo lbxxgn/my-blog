@@ -1,8 +1,38 @@
 # Simple Blog 启动指南
 
-**版本**: 3.1
-**更新日期**: 2026-11-19
+**版本**: 3.2（2026-12 更新环境变量与后台线程说明）
 **Python 要求**: 3.11+（推荐）
+**前端构建要求**: Node.js 22+（`.nvmrc`，知识库 React 编辑器需要）
+
+---
+
+## 现行补充：完整环境变量与后台线程开关
+
+下面这份表与仓库根目录 `.env.example` 及 `backend/app.py` 对齐，作为后文详细说明的补充速查：
+
+| 环境变量 | 默认值 | 作用说明 |
+|---|---|---|
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / 无 | 首次初始化管理员账号密码；建库后改密码请走后台或改密页，改 `.env` 不覆盖已有账号 |
+| `SECRET_KEY` | 无（生产必须设置强随机值） | Flask Session 签名密钥，生产必须更换 |
+| `DEBUG` | `False` | 生产必须为 `False`；开启 DEBUG 时 Flask reloader 父进程不起后台线程 |
+| `PORT` / `HOST` | `5001` / `0.0.0.0` | 仅 `python backend/app.py` 直接启动生效；gunicorn 用 `--bind` 控制 |
+| `DATABASE_URL` | `sqlite:///db/simple_blog.db` | SQLite 路径（所有进程/cron 应指向同一绝对路径或一致的相对目录） |
+| `AUTO_MIGRATE` | 非 DEBUG 默认 `True` | 启动时自动执行未应用的数据库迁移 |
+| `BACKGROUND_WORKERS_DISABLED` | 未设置（即启动） | 设为 `1` 关闭全部内嵌后台线程（任务队列 worker、自动备份、智能体调度器）；外部 cron 模式使用 |
+| `AGENT_SCHEDULER_ENABLED` | `1` | 仅控制智能体定时调度线程（提醒/简报/周期任务/主动接话）；设 `0` 关闭它而保留任务队列 worker |
+| `FORCE_HTTPS` | `False` | 通过 HTTPS 访问时设为 `True`（Secure Cookie 与部分安全上下文） |
+| `TRUST_PROXY_HEADERS` | `False` | 在 Nginx 等反代后设为 `True` 恢复真实 IP/协议；应用端口不可直接暴露公网 |
+| `PASSKEY_RP_NAME` / `PASSKEY_RP_ID` / `PASSKEY_ALLOWED_ORIGINS` | 自动推导 | Passkey 域名配置（RP ID 不能是 IP） |
+| `REMEMBER_DEVICE_DAYS` | `90` | 受信任设备保持登录天数 |
+| `AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL` | `dashscope` / `qwen-turbo` | 仅用户未在后台单独配置时使用的全局兜底默认值；API Key 仍在 `/admin/ai/configure` 填 |
+| `AI_REQUEST_TIMEOUT` / `AI_REQUEST_MAX_RETRIES` | `60` / `1` | 模型 HTTP 请求超时秒数与最大重试次数 |
+| `AI_ALLOW_PRIVATE_BASE_URLS` | `False` | 是否允许模型 Base URL 指向私网/回环（自建本地模型用；防 SSRF） |
+| `MAX_IMAGE_BYTES` / `MAX_IMAGE_DIMENSION` | 50MB / 8192px | 单图上传字节上限与最大边长（防解压炸弹）；全局请求上限另为 100MB |
+| `IMAGE_OPTIMIZATION_WORKERS` | `4` | 图片压缩/多尺寸生成线程池大小（1～16） |
+| `BACKUP_SCHEDULE_ENABLED` / `BACKUP_INTERVAL_DAYS` / `BACKUP_RETENTION_COUNT` | `True` / `7` / `5` | 自动全量备份开关、间隔天数、保留份数 |
+| `BACKUP_SCHEDULER_CHECK_MINUTES` / `BACKUP_DIR` / `BACKUP_MAX_RESTORE_MB` | `60` / `backups/` / `4096` | 备份检查周期、目录与恢复大小上限 |
+| `BACKUP_RESTART_COMMAND` | 空 | 恢复备份后执行的自动重启命令（如 `systemctl restart simple-blog`） |
+| `EXPORT_DIR` / `LOG_DIR` / `LOG_CLEANUP_ON_STARTUP` | `exports/` / `logs/` / `True` | 导出目录、日志目录与启动时旧日志清理 |
 
 ---
 
@@ -176,7 +206,7 @@ python3 -m backend.migrations status  # 查看已应用版本
 
 日志按天轮转为 `*.log.YYYY-MM-DD`；启动时自动清理过期文件，也可手动执行
 `python -m flask --app backend/app.py prune-logs [--dry-run]`。保留天数可用
-`LOG_RETENTION_<NAME>_DAYS` 环境变量覆盖，详见 `docs/ARCHITECTURE.md`。
+`LOG_RETENTION_<NAME>_DAYS` 环境变量覆盖，详见 `docs/architecture/overview.md` 与 `docs/architecture/data-model-and-migrations.md`。
 
 ---
 
@@ -258,7 +288,7 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ```
 
-> 仓库提供了示例 [`simple-blog.service.example`](../deploy/systemd/simple-blog.service.example)，或使用 `scripts/install-service.sh` 交互式生成。
+> 仓库提供了示例 [`simple-blog.service.example`](../../deploy/systemd/simple-blog.service.example)，或使用 `scripts/install-service.sh` 交互式生成。
 
 3. **启动和管理服务**
 ```bash

@@ -9,6 +9,6 @@
 建议优先阅读：
 
 - [文档中心](../../README.md)
-- [启动指南](../../startup.md)
-- [部署指南](../../DEPLOYMENT.md)
-- [测试说明](../../testing.md)
+- [启动指南](../../admin/startup-and-config.md)
+- [部署指南](../../admin/deployment.md)
+- [测试说明](../../development/testing.md)

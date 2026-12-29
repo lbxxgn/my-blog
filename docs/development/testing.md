@@ -1,5 +1,40 @@
 # 测试文档
 
+> **测试体系现状（2026-12 补充）**：下方历史文件清单保留用于按功能模块查找测试文件。当前测试体系由四部分组成：
+>
+> 1. **pytest 后端单元与集成测试**：`1500+` 项（非 e2e），使用 `tests/conftest.py` 的 `temp_db` 隔离临时库（session 级 `schema_template` 由 `init_db() + 全部迁移` 生成，每用例复制成新 SQLite 文件，**绝不触碰 `db/` 真实数据库**）。
+> 2. **真实 Chrome 浏览器 E2E**：`tests/e2e/` 共 **26 项**，不依赖 Playwright 库，直接用 `tests/e2e/harness.py` 通过 Chrome DevTools Protocol（CDP）驱动本机 Chrome/Chromium。默认 skip，需显式 `E2E=1` 运行。
+> 3. **前端 vitest 测试**：`frontend/src/lib/api.test.ts`（含统一副驾驶 `runAgentCopilot`）、`frontend/src/hooks/useAutoSave.test.tsx`（草稿冲突与保存）、`frontend/src/components/AiPanel.test.tsx`（副驾驶交互与提案应用）等。
+> 4. **智能体评测基线**：`scripts/eval_companion.py`（离线确定性基线 27 项 + `--live` 真实模型黄金集，见 [智能体评测手册](evaluation.md)）。
+
+## 🚀 CI 与本地门禁速查
+
+仓库 CI 配置在 `.github/workflows/ci.yml`（`push` 与 `pull_request` 触发，`contents: read` 最小权限，同分支并发自动取消旧任务），共 4 个并行/依赖任务：
+
+| CI Job | 执行内容 | 本地对应命令 |
+|---|---|---|
+| `backend` | Python 3.11 + 装依赖 → `./scripts/build-frontend.sh`（先生成 Vite manifest，部分后端模板测试依赖它）→ `make check` | `make check`（= `make lint` + `make css-check` + `pytest tests/ -q`；不带 `E2E=1` 时 e2e 自动 skip） |
+| `frontend` | Node（按 `.nvmrc`）→ `cd frontend && npm ci` → `npm test` → `npm run build`（`tsc && vite build`）→ 断言 `static/frontend/.vite/manifest.json` 存在 | `cd frontend && npm ci && npm test && npm run build` |
+| `e2e` | `needs: [backend, frontend]`，先构建前端，装 Chrome 环境 → `pytest tests/e2e -q`（workflow 内设置 `E2E=1`） | `E2E=1 .venv/bin/python -m pytest tests/e2e -q` |
+| `audit` | `pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940`（依赖漏洞扫描；对 Pillow 某条暂不涉及本项目的 `ImageMath` 漏洞 advisory 暂时豁免，升级修复版后应移除） | `python -m pip install pip-audit && pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940` |
+
+常用本地命令：
+
+```bash
+make lint          # compileall + ruff check backend tests scripts（全目录，不只改动的文件）
+make css-check     # 检查所有 CSS 无重复选择器
+make test          # pytest tests/ -q（默认非 E2E）
+make test-unit / test-integration / test-images
+E2E=1 .venv/bin/python -m pytest tests/e2e -q   # 本机装有 Chrome 时跑真实浏览器 E2E
+
+# 只想跳过 e2e 目录跑非 e2e 全量（适合后台长任务）：
+.venv/bin/python -m pytest --ignore=tests/e2e -m "not e2e" -q
+```
+
+> **本机代理 Fake-IP 注意事项**：若开发机开了 TUN 代理把外部域名解析到 `198.18.x.x`（保留段 IP），涉及 `validate_ai_base_url` 校验外部域名的少数测试（如 `test_ai_providers.py` 中默认 OpenAI Base URL 校验、`test_embeddings_client.py` 默认 Base URL 校验）会在本机因「解析到保留/内网地址」抛 `UnsafeBaseUrlError`；GitHub Actions 公网 DNS 下这些测试正常 PASS。可用 `--deselect` 在本机排查其他功能时跳过它们。
+
+---
+
 ## 📊 测试覆盖情况
 
 ### 现有测试文件
@@ -100,7 +135,7 @@
 | `e2e/test_personal_features.py` | 回顾页、统一搜索、快速笔记与卡片 API |
 | `e2e/test_pwa_and_health.py` | 健康检查、manifest、Service Worker、404（共 26 个用例，默认跳过） |
 
-**当前测试总数**: 1367 个单元/集成测试，外加 26 个浏览器 E2E 用例；`pytest --collect-only -q` 共收集 **1393** 个用例。
+**当前测试总数**: 1504 个非 e2e 单元/集成测试，外加 26 个浏览器 E2E 用例；`pytest --collect-only -q` 共收集 **1530** 个 pytest 用例（后续新增用例会变化，以实时输出为准）。
 
 ### 已覆盖的功能模块
 
@@ -283,4 +318,4 @@ pip list | grep pytest
 
 - [pytest文档](https://docs.pytest.org/)
 - [Flask测试文档](https://flask.palletsprojects.com/)
-- [项目API文档](api-documentation.md)
+- [项目API文档](../architecture/api-reference.md)

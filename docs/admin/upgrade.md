@@ -1,8 +1,21 @@
 # Simple Blog 升级指南
 
+> **阅读前请注意（2026-12）**：下文「新增与变更文件清单」「更新日志」等部分是历史上某个版本的快照，保留用于理解当时的变更；**当前升级请以通用步骤 + 数据库迁移状态为准**，不要按旧文件清单手工拷文件。
+>
+> 当前版本升级到最新代码时的必做四步：
+> 1. **备份数据库**（后台 `/admin/backup` 或 `cp` 停服后的库文件）；
+> 2. `./scripts/upgrade.sh`（或 `git pull`）拉取最新代码并装依赖；
+> 3. **构建前端**：`./scripts/build-frontend.sh`（只要涉及知识库编辑器源码就必须跑）；
+> 4. **迁移与重启**：`.venv/bin/python -m backend.migrations`（当前最新版本 `039_agent_vision_copilot`），然后重启服务并访问 `/readyz` 验证。
+>
+> 智能体迁移（`033`–`039`）特别注意：
+> - 若你从 `035` 以前直接升上来，中间包含 `036` 统一 FTS 索引（已支持 `trigram` 缺失自动降级）和 `037` `posts_fts` 触发器修复重建；
+> - `038` 会删除旧的 `idx_companion_conversation_general` 单自由对话唯一索引，启用多话题对话；
+> - 若服务器使用外部 cron 跑周期任务/提醒，升级后确认 `scripts/agent_scheduler.py` 可正常执行并处理好 `AGENT_SCHEDULER_ENABLED` 开关（见 [个人智能体运维手册](personal-agent-ops.md)）。
+
 ## 📋 概述
 
-本指南说明如何从旧版本升级 Simple Blog 到当前实现版本。当前版本包含以下主要能力：
+本指南说明如何从旧版本升级 Simple Blog。历史上包含的主要能力里程碑（后续版本持续叠加，最新完整清单见 [功能清单](../user-guide/feature-catalog.md)）：
 
 1. **多角色访问控制** - admin/editor/author 权限体系
 2. **文章类型与分类** - 支持 post/knowledge 等类型
@@ -479,7 +492,7 @@ tail -f logs/error.log
    - README.md - 项目总体说明
    - docs/ - 详细技术文档
    - docs/QUICKSTART.md - 快速启动指南
-   - docs/DEPLOYMENT.md - 部署指南
+   - docs/admin/deployment.md - 部署指南
 
 4. **回滚**
    ```bash

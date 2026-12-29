@@ -1,4 +1,7 @@
-# Passkey 操作手册
+# Passkey 使用与设备管理手册
+
+> 使用前提：Passkey（WebAuthn）要求 **HTTPS**（本地开发可用 `http://localhost`），且 **RP ID 必须是域名、不能是 IP 地址**。
+> 如果你的服务器只能用「IP + 自签证书」访问（例如大陆云未备案域名场景），Passkey 不可用，请继续用账号密码登录；HTTPS 部署方案见 [自签 HTTPS 运维手册](../admin/https-self-signed.md) 与 [部署指南](../admin/deployment.md)。
 
 ## 这是什么
 
