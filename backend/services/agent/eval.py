@@ -16,7 +16,7 @@ from backend.models import (
     supersede_agent_memory,
     update_companion_settings,
 )
-from backend.models.agent_platform import get_goal, list_journal_entries
+from backend.models.agent_platform import get_goal
 from backend.models.db import get_db_context
 from backend.services.agent.context import get_profile_snapshot
 from backend.services.agent.search import get_full_document, get_timeline, search_records
@@ -357,8 +357,6 @@ def run_live_eval(user_id, limit=None, provider=None):
             if expect_tools:
                 # memory tool actions 记录 action 名 save/update 等，也接受对应名
                 called_actions = {a.get('action') for a in tool_actions}
-                tool_audit_names = set()
-                mapped_called = set(called_actions) | set(expect_tools)
                 has_tool = False
                 if 'save_memory' in expect_tools and 'save' in called_actions:
                     has_tool = True

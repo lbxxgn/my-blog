@@ -85,7 +85,6 @@ def _empty_journal_streak(user_id, today):
 
 
 def _call_text_briefing(user_id, role, prompt, system_prompt, max_tokens=900, provider=None):
-    from backend.ai_services.companion_understanding import merge_usage
     t0 = time.monotonic()
     prov = resolve_role_provider(user_id, role, provider=provider)
     res = prov.generate_text(
@@ -119,7 +118,7 @@ def generate_agent_briefing(user_id, kind, provider=None, push=True, save_to_cha
         otd = _on_this_day(user_id, today)
         otd_text = '\n'.join(f"- {yr}年《{t}》" for t, _u, yr in otd) or '（无）'
         if not y_entries and not goals_text.startswith('-') and not reminders_text.startswith('-') and not otd:
-            text = f"早。昨天没有留下速记，手上也没有排定的提醒。今天只想推进一件事的话，哪件最值当？"
+            text = "早。昨天没有留下速记，手上也没有排定的提醒。今天只想推进一件事的话，哪件最值当？"
             usage = {'model': '(template)'}
         else:
             prompt = f"""请写一条不超过 180 字的早间简报（口语、像熟悉的朋友，不喊口号）。
@@ -151,7 +150,7 @@ def generate_agent_briefing(user_id, kind, provider=None, push=True, save_to_cha
         streak = _empty_journal_streak(user_id, today)
         if not e_entries:
             if streak >= 3:
-                text = f"这几天都没来得及留记录，完全不催你。等你想起来的时候，随口说一句就行：今天什么值得记住、什么消耗了你、明天最重要的一件事是什么？"
+                text = "这几天都没来得及留记录，完全不催你。等你想起来的时候，随口说一句就行：今天什么值得记住、什么消耗了你、明天最重要的一件事是什么？"
             else:
                 text = "今天还没留日常记录。想补三句短的吗：\n1. 今天有什么值得记住的小事？\n2. 什么最消耗你？\n3. 明天最重要的一件事是什么？"
             usage = {'model': '(template)'}
