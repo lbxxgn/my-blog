@@ -236,6 +236,46 @@ def test_no_unit_falls_back_to_nohup_branch(upgrade_env):
                 flask_log.write_bytes(before)
 
 
+def test_sh_invocation_reexecs_with_bash(upgrade_env, tmp_path):
+    """用 sh 执行 upgrade.sh / verify_upgrade.sh 应在解析 bash 专有语法前自动改用 bash。"""
+    env, fake = upgrade_env
+    bin_dir = Path(env['PATH'].split(os.pathsep)[0])
+    real_bash = shutil.which('bash') or '/bin/bash'
+    bash_stub = bin_dir / 'bash'
+    bash_stub.write_text(
+        f'#!{real_bash}\necho "REEXEC:$0:$@" >> "$FAKE_DIR/reexec.log"\nexit 0\n',
+        encoding='utf-8',
+    )
+    bash_stub.chmod(0o755)
+
+    shells = ['/bin/sh']
+    if Path('/bin/dash').exists():
+        shells.append('/bin/dash')
+
+    for name in ('upgrade.sh', 'verify_upgrade.sh'):
+        src = PROJECT_ROOT / 'scripts' / name
+        dst = tmp_path / name
+        dst.write_text(src.read_text(encoding='utf-8'), encoding='utf-8')
+
+        for sh_bin in shells:
+            if (fake / 'reexec.log').exists():
+                (fake / 'reexec.log').unlink()
+
+            proc = subprocess.run([sh_bin, str(dst), '--flag'], env=env, capture_output=True, text=True, timeout=10)
+            assert proc.returncode == 0, proc.stderr
+            log = (fake / 'reexec.log').read_text(encoding='utf-8')
+            assert log.strip() == f'REEXEC:{bash_stub}:{dst} --flag'
+
+        if name == 'upgrade.sh':
+            (fake / 'reexec.log').unlink()
+            proc2 = subprocess.run(
+                [real_bash, '-c', f'source {shlex.quote(str(dst))} && echo SOURCED_OK'],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            assert 'SOURCED_OK' in proc2.stdout, proc2.stderr
+            assert not (fake / 'reexec.log').exists()
+
+
 def test_cleanup_old_upgrade_backups_keeps_latest_n(upgrade_env):
     env, fake = upgrade_env
     proj = fake / 'proj'

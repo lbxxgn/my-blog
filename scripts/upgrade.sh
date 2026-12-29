@@ -13,8 +13,17 @@
 # 使用方法:
 #   chmod +x upgrade.sh
 #   ./upgrade.sh
+#   bash upgrade.sh
 #
 ###############################################################################
+
+# 误用 sh 执行时自动交回 bash（脚本含数组、进程替换等 bash 专有语法；/bin/sh 为 bash 时也会进入 posix 模式）
+if [ -z "${BASH_VERSION:-}" ]; then
+    exec bash "$0" "$@"
+fi
+case ":${SHELLOPTS:-}:" in
+    *:posix:*) exec bash "$0" "$@" ;;
+esac
 
 set -e  # 遇到错误立即退出
 

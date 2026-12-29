@@ -6,8 +6,16 @@
 # 使用方法:
 #   chmod +x verify_upgrade.sh
 #   ./verify_upgrade.sh
+#   bash verify_upgrade.sh
 #
 ###############################################################################
+
+if [ -z "${BASH_VERSION:-}" ]; then
+    exec bash "$0" "$@"
+fi
+case ":${SHELLOPTS:-}:" in
+    *:posix:*) exec bash "$0" "$@" ;;
+esac
 
 # 颜色定义
 RED='\033[0;31m'
