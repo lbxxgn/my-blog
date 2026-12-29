@@ -16,7 +16,7 @@
 
 | 脚本 | 用途与用法 |
 |---|---|
-| `scripts/upgrade.sh` | 一键升级：备份、拉取/安装依赖、构建前端、跑数据库迁移等 |
+| `scripts/upgrade.sh` | 一键升级：备份、安装依赖、构建前端、跑数据库迁移、重启与校验（**不执行 `git pull`**，需先手动拉取代码） |
 | `scripts/verify_upgrade.sh` | 升级后校验（健康检查、关键端点与迁移状态检查） |
 | `scripts/rollback.sh` | 版本回滚（回退代码与恢复升级前备份） |
 
@@ -62,23 +62,28 @@
 
 | 命令 / 脚本 | 用途 |
 |---|---|
-| `make lint` | `compileall -q backend tests scripts` + `ruff check backend tests scripts`（检查全目录） |
+| `make lint` | `compileall -q backend tests scripts extensions` + `ruff check backend tests scripts extensions` + 全部 `.sh` 的 `bash -n` |
 | `make css-check` / `scripts/css_clean.py` | 检查 CSS 重复选择器；不带 `--check` 运行可用于格式化与合并重复规则（`--dry-run` 预览） |
+| `make js-check` | 对 `static/js/`（不含 vendor）、扩展 JS 与 `static/sw.js` 执行 `node --check`（已纳入 `make check`） |
+| `make extension-check` | 执行 `scripts/sync-extensions.sh --check`（只读比对）并校验扩展/PWA manifest JSON（已纳入 `make check`） |
 | `scripts/a11y_check.py` | 无障碍巡检脚本（自动读 `.env` 管理员账号登录巡检页面；退出码恒为 0 供人工看报告，不是 CI 阻断卡口）。用法：`python scripts/a11y_check.py [base_url]` |
-| `scripts/sync-extensions.sh` | 把浏览器扩展权威源码（`extensions/browser/` 的 `popup/`、`content/`、`background/`）同步到 Safari 扩展目录，保持两端逻辑一致 |
+| `scripts/sync-extensions.sh` | 把浏览器扩展权威源码（`extensions/browser/` 的 `popup/`、`content/`、`background/`）同步到 Safari 扩展目录；`--check` 只检查不写文件 |
 | `scripts/diagnostics/api_perf_check.py` | API 性能诊断检查（详见 `scripts/diagnostics/README.md`） |
 
 ## 八、扩展目录自带的辅助脚本
 
-- `extensions/browser/generate-api-key.py`：在命令行为指定用户名生成/获取扩展调用用的 API Key（写入数据库 `api_keys` 表）。
+- `extensions/browser/generate-api-key.py`：为指定用户生成新的扩展 API Key（写入 `api_keys` 哈希）。支持 `--username <名>`、位置参数或省略参数交互输入；可从任意目录运行，数据库遵循 `.env` / `DATABASE_URL`。推荐直接使用 Flask CLI `generate-api-key`（见下节）。
 - `extensions/browser/setup-test.sh` 与 `TESTING.md`：浏览器扩展本地加载与功能测试辅助（详见 `extensions/browser/README.md`）。
 
 ## 九、Flask CLI 命令（不是脚本文件，但常配 cron 使用）
 
 通过 `.venv/bin/flask --app backend.app <command>` 调用（注册在 `backend/bootstrap/cli.py`）：
 
+- `flask --app backend.app init`：初始化数据库并创建初始管理员；
+- `flask --app backend.app generate-api-key --username <用户名>`：为活跃用户生成 API Key（明文仅输出一次，数据库仅存哈希）；
 - `flask --app backend.app weekly-review`：生成每周回顾（供 cron 定期执行，如每周一）；
-- `flask --app backend.app companion-proactive`：触发一次伴侣低频主动回看检查（在外部调度器尚未覆盖或单独验证时使用）。
+- `flask --app backend.app companion-proactive`：触发一次伴侣低频主动回看检查（在外部调度器尚未覆盖或单独验证时使用）；
+- `flask --app backend.app prune-logs [--dry-run]`：按保留策略清理过期日志。
 
 ## 十、迁移、旧清理脚本注意事项
 

@@ -35,10 +35,13 @@ Chrome Extension (Manifest V3) for quick content capture and web page annotation
 1. Make sure the backend server is running at `http://localhost:5001`
 2. Generate an API key:
    ```bash
-   cd extensions/browser
-   python3 generate-api-key.py
-   # enter your username (e.g. admin)
+   # 在仓库根目录执行（脚本也支持在任意目录用绝对路径调用）
+   python3 extensions/browser/generate-api-key.py --username admin
+
+   # 或使用 Flask CLI（需已激活 .venv）：
+   flask --app backend.app generate-api-key --username admin
    ```
+   数据库位置遵循 `.env` / `DATABASE_URL`，不会按当前目录猜测。兼容脚本不带参数运行时会交互式询问用户名。
 3. Click the extension icon in toolbar
 4. Click settings (gear icon ⚙️)
 5. Enter your API Key
@@ -306,11 +309,13 @@ extensions/browser/
 │   ├── icon16.png         # 16x16 icon
 │   ├── icon48.png         # 48x48 icon
 │   └── icon128.png        # 128x128 icon
-├── generate-api-key.py    # Utility to generate API keys
-├── setup-test.sh          # Verification script
+├── generate-api-key.py    # Dev-only API key helper (wrapper around backend service; not used at runtime)
+├── setup-test.sh          # Dev-only verification script (works from any cwd)
 ├── TESTING.md             # Testing guide
 └── README.md              # This file
 ```
+
+Manual selection test fixture lives outside the extension runtime directory at `tests/visual/extension-test.html`. To use it, run `python3 -m http.server 8000` from the repository root and open `http://127.0.0.1:8000/tests/visual/extension-test.html` in Chrome with the unpacked extension loaded (not via `file://`).
 
 ### Key Implementation Details
 
@@ -386,7 +391,7 @@ pytest tests/test_security.py -v
 **Cause:** Invalid API key.
 
 **Solutions:**
-1. Regenerate API key: `python3 generate-api-key.py`
+1. Regenerate API key (from the repository root): `python3 extensions/browser/generate-api-key.py --username <your-username>` (or `flask --app backend.app generate-api-key --username <your-username>`)
 2. Update in extension settings
 3. Try again
 

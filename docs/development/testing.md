@@ -13,7 +13,7 @@
 
 | CI Job | 执行内容 | 本地对应命令 |
 |---|---|---|
-| `backend` | Python 3.11 + 装依赖 → `./scripts/build-frontend.sh`（先生成 Vite manifest，部分后端模板测试依赖它）→ `make check` | `make check`（= `make lint` + `make css-check` + `pytest tests/ -q`；不带 `E2E=1` 时 e2e 自动 skip） |
+| `backend` | Python 3.11 + 装依赖 → `./scripts/build-frontend.sh`（先生成 Vite manifest，部分后端模板测试依赖它）→ `make check` | `make check`（= `lint` + `css-check` + `js-check` + `extension-check` + `pytest tests/ -q`；不带 `E2E=1` 时 e2e 自动 skip） |
 | `frontend` | Node（按 `.nvmrc`）→ `cd frontend && npm ci` → `npm test` → `npm run build`（`tsc && vite build`）→ 断言 `static/frontend/.vite/manifest.json` 存在 | `cd frontend && npm ci && npm test && npm run build` |
 | `e2e` | `needs: [backend, frontend]`，先构建前端，装 Chrome 环境 → `pytest tests/e2e -q`（workflow 内设置 `E2E=1`） | `E2E=1 .venv/bin/python -m pytest tests/e2e -q` |
 | `audit` | `pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940`（依赖漏洞扫描；对 Pillow 某条暂不涉及本项目的 `ImageMath` 漏洞 advisory 暂时豁免，升级修复版后应移除） | `python -m pip install pip-audit && pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940` |
@@ -21,7 +21,7 @@
 常用本地命令：
 
 ```bash
-make lint          # compileall + ruff check backend tests scripts（全目录，不只改动的文件）
+make lint          # compileall + ruff check（backend tests scripts extensions）+ bash -n（全量 .sh）
 make css-check     # 检查所有 CSS 无重复选择器
 make test          # pytest tests/ -q（默认非 E2E）
 make test-unit / test-integration / test-images

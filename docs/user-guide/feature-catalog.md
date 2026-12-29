@@ -259,7 +259,7 @@
 | 手机收到推送 | 配置 Server酱 SendKey / Telegram Token+chat_id / Webhook 并发测试 | `/agent` →「智能体设置」→「定时简报与手机推送」 |
 | 定时周期任务/提醒到点自动跑 | Web 进程内嵌调度器开启，或 cron 每分钟跑 `scripts/agent_scheduler.py --once --drain` | 默认随服务启动自动开启（`AGENT_SCHEDULER_ENABLED=1`） |
 | Passkey 免密登录 / PWA 安装 / 网页录音 | **HTTPS**（Passkey 还需**域名**而非裸 IP） | 参考 [部署指南](../admin/deployment.md) 与 [自签 HTTPS 手册](../admin/https-self-signed.md) |
-| 浏览器 / Safari 扩展采集 | 生成 API Key 并在扩展设置中填入站点地址与 Key | `python extensions/browser/generate-api-key.py` |
+| 浏览器 / Safari 扩展采集 | 生成 API Key 并在扩展设置中填入站点地址与 Key | `.venv/bin/flask --app backend.app generate-api-key --username <用户名>`（或 `python3 extensions/browser/generate-api-key.py --username <用户名>`） |
 
 ## 附三：最常用的页面入口速查
 

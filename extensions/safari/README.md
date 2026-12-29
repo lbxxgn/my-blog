@@ -43,12 +43,13 @@ iOS 上安装稍微复杂一些，需要：
 
 ### 生成 API 密钥
 
-在 `extensions/browser/` 目录下运行（Safari 与 Chrome 共用同一套 API 密钥）：
+在仓库根目录运行（Safari 与 Chrome 共用同一套 API 密钥；也可从任意目录用脚本绝对路径运行）：
 
 ```bash
-cd extensions/browser
-python3 generate-api-key.py
-# 输入你的用户名（如 admin）
+python3 extensions/browser/generate-api-key.py --username admin
+
+# 或使用 Flask CLI（需已激活 .venv）：
+flask --app backend.app generate-api-key --username admin
 ```
 
 ### 配置扩展

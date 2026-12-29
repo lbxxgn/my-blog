@@ -75,6 +75,22 @@ python -m backend.migrations          # 应用所有未执行迁移
 python -m backend.migrations status   # 查看迁移状态
 ```
 
+## 生成扩展 API Key
+
+推荐使用 Flask CLI（数据库连接遵循 `.env` 与 `DATABASE_URL`）：
+
+```bash
+.venv/bin/flask --app backend.app generate-api-key --username admin
+```
+
+也可使用兼容入口（支持 `--username`、位置参数或交互输入，可从任意工作目录运行）：
+
+```bash
+python3 extensions/browser/generate-api-key.py --username admin
+```
+
+明文密钥仅显示一次，数据库只保存 SHA-256 哈希。
+
 ## 配置说明
 
 所有配置项在 `backend/config.py` 中：

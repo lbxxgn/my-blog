@@ -33,7 +33,7 @@
 - **后端**：Python 3.11+、Flask 3.1、SQLite（WAL + FTS5）+ 版本化迁移运行器、Jinja2、Bleach、Pillow、OpenAI SDK（兼容 DashScope / DeepSeek / 自定义 OpenAI 兼容接口）
 - **传统前端**：Jinja2 + Vanilla JS（IIFE 模块）+ Quill 2（自托管于 `static/vendor/quill/`）
 - **知识库编辑器前端**：React 19.3 + Vite 8 + BlockNote 0.55 + Mantine 9（产物在 `static/frontend/`，不入 git）
-- **测试与质量**：pytest（1504 项非 e2e + 26 项 Chrome CDP E2E）、vitest（前端单测）、ruff + compileall（`make lint`）、CSS 重复选择器检查（`make css-check`）、`pip-audit`、离线/在线智能体评测脚本
+- **测试与质量**：pytest（非 e2e 单元/集成测试 + `tests/e2e/` Chrome CDP E2E）、vitest（前端单测）、ruff + compileall + Shell 语法检查（`make lint`）、CSS 重复选择器检查（`make css-check`）、传统/扩展 JS 语法检查（`make js-check`）、扩展同步与清单检查（`make extension-check`）、`pip-audit`、离线/在线智能体评测脚本
 
 ## 🚀 快速开始
 
@@ -120,12 +120,14 @@ my-blog/
 ## 🧪 开发与测试
 
 ```bash
-# 完整检查（lint + css-check + pytest，CI backend 同标准）
+# 完整检查（lint + css-check + js-check + extension-check + pytest，CI backend 同标准）
 make check
 
-# 单独运行 lint / CSS 检查
+# 单独运行各项静态检查
 make lint
 make css-check
+make js-check
+make extension-check
 
 # 测试（详见 docs/development/testing.md）
 make test-unit          # 排除 integration 与 e2e

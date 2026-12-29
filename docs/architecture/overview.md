@@ -664,14 +664,16 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `admin_bp` | `/admin` | 管理后台 | `/admin`, `/admin/new`, `/admin/edit/<id>`, `/admin/users/*`, `/admin/import/*`, `/admin/export/*` |
 | `api_bp` | `/api` | REST API | `/api/posts`, `/api/share/qrcode`, `/api/image/original-url` |
 | `ai_bp` | `/admin/ai` | AI 功能 | `/admin/ai/generate-tags`, `/admin/ai/generate-summary`, `/admin/ai/recommend-posts`, `/admin/ai/continue-writing`, `/admin/ai/organize-content`, `/admin/ai/configure`, `/admin/ai/catalog`, `/admin/ai/catalog/providers`, `/admin/ai/catalog/models`, `/admin/ai/test`, `/admin/ai/history` |
-| `knowledge_base_bp` | `/knowledge_base` | 插件 API（旧） | `/knowledge_base/api/plugin/submit`, `/knowledge_base/api/plugin/sync-annotations`, `/knowledge_base/api/plugin/annotations`, `/knowledge_base/api/cards/*` |
+| `knowledge_base_bp` | `/knowledge_base` | 浏览器扩展插件 API 与卡片 API（现行线上前缀，不可改名；另含少量旧页面重定向） | `/knowledge_base/api/plugin/validate`, `/knowledge_base/api/plugin/submit`, `/knowledge_base/api/cards/*` |
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
 | `review_bp` | 无 | 回顾与统计 | `/review`, `/api/review/today`, `/api/review/activity`, `/api/review/weekly` |
 | `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/agent-memories*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
-| `agent_bp` | 无（自带完整路径） | 日常随记、语音转写、目标/提醒、周期任务、确认发布、模型偏好、简报、周期审计与编辑器副驾驶 | `/agent`, `/api/agent/overview`, `/api/agent/journal*`, `/api/agent/transcribe`, `/api/agent/voice`, `/api/agent/goals*`, `/api/agent/reminders*`, `/api/agent/tasks*`, `/api/agent/preferences`, `/api/agent/briefings/run`, `/api/agent/confirmations/<token>/execute`（以及 PR #66 的 `/api/agent/copilot`） |
+| `agent_bp` | 无（自带完整路径） | 日常随记、语音转写、目标/提醒、周期任务、确认发布、模型偏好、简报、周期审计与编辑器副驾驶 | `/agent`, `/api/agent/overview`, `/api/agent/journal*`, `/api/agent/transcribe`, `/api/agent/voice`, `/api/agent/goals*`, `/api/agent/reminders*`, `/api/agent/tasks*`, `/api/agent/preferences`, `/api/agent/briefings/run`, `/api/agent/confirmations/<token>/execute`, `/api/agent/copilot` |
 | `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/*`, `/api/cards/*`（内部转发到 knowledge_base 视图） |
-| `mobile_bp` | `/mobile` | 移动端 | `/mobile/upload`, `/mobile/my-posts` |
+| `mobile_bp` | `/mobile` | 移动端上传（API Key 认证；实现位于 `admin/media.py`） | `/mobile/upload` |
+
+> `/mobile/my-posts` 属于 `blog_bp`（见 `routes/blog/mobile.py`），使用登录会话而非 `mobile_bp` 的 API Key 认证。
 
 健康检查端点（不属于任何蓝图）：`GET /healthz`（存活）、`GET /readyz`（就绪，含数据库探测）。
 
@@ -1094,7 +1096,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前为 `000_baseline` 至 `032_remove_custom_provider`（共 33 个）。`000_baseline` 在新建空库时创建基础表，复用 `init_db()`；`018_companion` 创建伴侣基础表，`019_companion_phase2` 增加连续对话来源、记忆事件和月度回顾，`020_companion_phase3` 新增完整画像与决策卡表，`021_companion_understanding` 实现深度理解引擎，`022_companion_living_map` 增加相处规则、误读笔记、回路/独特结果、长期问题、盲评与低频主动回看字段，`023_companion_voice` 增加人设/思考档位/专用模型，`024_companion_agent_memory` 增加 Agentic 记忆与审计表，`025_companion_memory_evolution` 增加效用计数、整理快照回滚与状态表，`026_companion_user_profile` 增加称呼与关于我资料卡，`027_companion_profile_sources` 增加画像材料统计，`028_companion_legacy_cleanup` 清理旧版候选记忆并重建断言表，`029_user_ai_providers` 曾新增用户多供应商密钥表，`030_ai_provider_api_key` 为 `ai_providers` 增加加密 `api_key` 列，`031_drop_user_ai_providers` 移除冗余的 `user_ai_providers` 表使密钥统一挂在供应商上，`032_remove_custom_provider` 移除内置「自定义 (OpenAI 兼容)」供应商种子（内置供应商仅保留阿里百炼与 DeepSeek，其它 OpenAI 兼容服务通过「新增供应商」添加）。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前注册版本为 `000_baseline` 至 `039_agent_vision_copilot`（共 40 个，`MIGRATIONS` 注册表以代码为准）。各版本详细变更、FTS 与回滚说明统一维护在 [数据库模型与迁移手册](data-model-and-migrations.md)，此处不再重复维护逐版本清单。
 
 ```bash
 # 应用所有待执行迁移

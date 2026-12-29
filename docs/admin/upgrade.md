@@ -4,7 +4,7 @@
 >
 > 当前版本升级到最新代码时的必做四步：
 > 1. **备份数据库**（后台 `/admin/backup` 或 `cp` 停服后的库文件）；
-> 2. `./scripts/upgrade.sh`（或 `git pull`）拉取最新代码并装依赖；
+> 2. 先手动 `git pull` 拉取最新代码，再执行 `./scripts/upgrade.sh` 安装依赖、构建与迁移（脚本本身**不执行 `git pull`**）；
 > 3. **构建前端**：`./scripts/build-frontend.sh`（只要涉及知识库编辑器源码就必须跑）；
 > 4. **迁移与重启**：`.venv/bin/python -m backend.migrations`（当前最新版本 `039_agent_vision_copilot`），然后重启服务并访问 `/readyz` 验证。
 >
