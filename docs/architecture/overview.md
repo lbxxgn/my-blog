@@ -87,160 +87,49 @@ Simple Blog 是一个基于 Flask 的现代化博客系统，采用模块化蓝�
 
 ```
 my-blog/
-│
-├── backend/                      # 后端代码
-│   ├── __init__.py              # 后端包标记
-│   ├── app.py                   # create_app() 工厂、蓝图注册、Vite 清单读取、CLI
-│   ├── config.py                # 配置管理（唯一配置入口）
-│   ├── logger.py                # 日志系统
-│   ├── auth_decorators.py       # 登录与权限装饰器
-│   ├── image_cleanup_tool.py    # 图片清理工具
-│   ├── db_check.py              # 数据库完整性检查
-│   ├── export.py                # 数据导出
-│   ├── import_blog.py           # 博客导入
-│   ├── import_posts.py          # 文章导入
-│   │
-│   ├── models/                  # 数据模型层（按领域拆分）
-│   │   ├── db.py               # 连接/上下文/分页/建表初始化/FTS
-│   │   ├── posts.py            # 文章 CRUD/搜索/访问控制
-│   │   ├── categories.py       # 博客分类
-│   │   ├── knowledge.py        # 知识库分类树/文档/沉淀
-│   │   ├── tags.py             # 标签
-│   │   ├── comments.py         # 评论与图片优化记录
-│   │   ├── users.py            # 用户/Passkey/AI 配置/API Key
-│   │   ├── cards.py            # 卡片与标注
-│   │   ├── companion/          # 伴侣设置、线索、完整画像、对话、决策卡与月度回顾（settings/memories/conversations/reviews/profile/decisions）
-│   │   ├── companion_understanding/ # 证据观察、反证假设、正式断言、排除与回填模型（common/exclusions/assertions/observations/hypotheses/runs）
-│   │   ├── companion_living.py # 相处规则、AI 误读笔记、长期问题与主动回看频控
-│   │   ├── companion_memory/   # 跨会话 Agentic 记忆、变更审计与自进化状态（common/crud/style/recall/rollback/feedback）
-│   │   ├── embeddings.py       # 向量存取与相似度检索（带进程内缓存）
-│   │   ├── revisions.py        # 文章/文档修订历史与回收站辅助
-│   │   ├── ai_catalog.py       # AI 提供商与模型目录（站点级）
-│   │   ├── site_settings.py    # 站点级键值配置（站点图标版本等）
-│   │   ├── utils.py            # HTML 清理与文本截断
-│   │   ├── draft.py            # 草稿模型
-│   │   └── __init__.py         # 聚合各领域模块的 __all__，对外唯一入口
-│   │
-│   ├── routes/                  # 路由模块（蓝图）
-│   │   ├── __init__.py         # 蓝图导出
-│   │   ├── auth.py             # 认证路由（登录/Passkey）
-│   │   ├── blog/               # 博客公开路由（feed / post_detail / search / mobile）
-│   │   ├── admin/              # 管理后台路由 + 移动端上传蓝图
-│   │   ├── api.py              # RESTful API
-│   │   ├── ai/                 # AI 功能路由（config / generation / organize / mentor）
-│   │   ├── companion/          # companion_bp：页面与设置、对话与记忆、深度理解、相处规则、决策回顾（blueprint/pages/chat/understanding/living/decisions）
-│   │   ├── knowledge_base.py   # 旧版插件 API（页面已重定向到 knowledge）
-│   │   ├── knowledge.py        # 新版知识空间
-│   │   ├── drafts.py           # 草稿同步路由
-│   │   ├── review.py           # 回顾页 / 每周回顾
-│   │   └── legacy.py           # 旧客户端路径兼容（/new、/api/plugin/*、/api/cards/*）
-│   │
-│   ├── services/                # 服务层
-│   │   ├── backup.py           # 全量备份/恢复
-│   │   ├── task_queue.py       # SQLite 持久化后台任务队列
-│   │   ├── companion.py        # 伴侣记忆提取、范围控制、相关检索与对话编排
-│   │   ├── companion_review.py # 伴侣月度自我理解回顾
-│   │   ├── companion_understanding/ # 正文分离、观察细读、反证检索、对话证据包与回填（evidence/observation/hypothesis/deep_chat）
-│   │   ├── companion_profile.py # 人读的完整画像小册子（不进模型对话上下文）、段落依据与版本
-│   │   ├── companion_living/   # 议程/跨概念检索、盲评隔离上下文、误读自检与低频主动引擎（signals/context/proactive）
-│   │   ├── companion_decision.py # 决策卡盲评对照分析、本人选择与结果回看里程碑
-│   │   ├── companion_memory/   # Agentic 记忆、反思审计与 Dreaming 整理/回滚（tools/retrieval/reflection/feedback）
-│   │   ├── companion_dream.py  # 记忆大整理（Dreaming）与批次快照回滚
-│   │   └── weekly_review.py    # 每周回顾生成
-│   │
-│   ├── ai_services/            # AI 服务层
-│   │   ├── tag_generator.py    # 标签生成服务
-│   │   ├── card_merger.py      # AI 卡片合并
-│   │   ├── companion/          # 伴侣对话、完整画像、决策分析与结果回看提示词（common/prompts/extraction/chat/reviews/decisions）
-│   │   ├── companion_understanding/ # 噪声细读、假设提案、反证、重排与证据约束回应（prompts/common/analysis/chat）
-│   │   ├── base.py             # 提供商抽象基类
-│   │   ├── openai_compatible.py # OpenAI 兼容 API 共享实现
-│   │   ├── dashscope_provider.py
-│   │   ├── deepseek_provider.py
-│   │   ├── custom_provider.py
-│   │   ├── embeddings.py       # Embedding 服务封装
-│   │   ├── provider_defaults.py # 各提供商默认模型
-│   │   └── url_guard.py        # AI Base URL SSRF 校验
-│   │
-│   ├── utils/                  # 工具函数
-│   │   ├── asset_version.py    # 静态资源版本管理
-│   │   ├── hdr.py              # HDR 照片 gain map 处理
-│   │   ├── image_cleanup.py    # 图片清理逻辑
-│   │   ├── image_upload.py     # 图片上传统一校验与落盘
-│   │   ├── media_paths.py      # 媒体相对路径/绝对路径转换
-│   │   ├── password.py         # 密码强度校验
-│   │   ├── secret_box.py       # API Key 对称加密
-│   │   ├── site_icon.py        # 站点图标处理
-│   │   ├── sqlite_schema.py    # 幂等 schema 变更助手
-│   │   ├── markdown_renderer.py # 内容渲染（markdown / html 分流）
-│   │   ├── template_helpers.py # 模板辅助函数（static_file/vite_asset）
-│   │   ├── text.py             # 文本工具
-│   │   └── timezone.py         # 本地时区工具
-│   │
-│   ├── tasks/                  # 后台任务
-│   │   ├── image_optimization_task.py  # 图片优化线程池
-│   │   ├── companion_task.py           # 伴侣记忆提取任务
-│   │   ├── companion_understanding_task.py # 伴侣观察/回填/画像/月度等持久化任务
-│   │   └── embedding_task.py           # Embedding 任务（生产走持久化队列）
-│   │
-│   └── migrations/             # 版本化数据库迁移（000 baseline ~ 029）
-│       ├── __init__.py         # 迁移运行器（schema_migrations 版本表）
-│       ├── __main__.py         # python -m backend.migrations [status]
-│       └── migrate_*.py        # 各版本迁移
-│
-├── frontend/                    # 新版知识库编辑器（React + Vite）
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── tsconfig.json
-│   ├── index.html               # 本地开发挂载页（npm run dev）
-│   └── src/
-│
-├── templates/                   # Jinja2 模板
-│   ├── base.html                # 基础模板
-│   ├── index.html               # 首页
-│   ├── post.html                # 文章详情
-│   ├── login.html               # 登录页
-│   ├── change_password.html     # 修改密码 / Passkey 管理
-│   ├── admin/                   # 管理后台模板
-│   └── knowledge/               # 知识空间模板
-│
-├── static/                      # 静态资源
-│   ├── css/                    # 样式文件（含 editor-page.css / post-page.css）
-│   ├── js/                     # 传统 JavaScript
-│   ├── vendor/                 # 第三方库（Quill 等）
-│   ├── uploads/                # 用户上传内容（不入库）
-│   ├── manifest.json           # 传统静态资源清单
-│   └── frontend/               # Vite 构建产物（不入库，npm run build 生成）
-│       └── .vite/manifest.json
-│
-├── db/                          # 数据库目录（运行时自动创建，不入库）
-│   └── simple_blog.db          # SQLite 数据库
-│
-├── logs/                        # 日志目录（运行时自动创建，不入库；backups/、exports/ 同理）
-│
-├── extensions/                  # 浏览器扩展
-│   ├── browser/                 # Chrome / Chromium 扩展（Manifest V3，共享代码权威源）
-│   └── safari/                  # Safari 扩展
-│
-├── deploy/                      # 部署配置模板
-│   ├── nginx/                   # Nginx 配置模板
-│   └── systemd/                 # systemd service 模板
-│
-├── tests/                       # 单元/集成测试 + tests/e2e/ 浏览器 E2E
-├── scripts/                     # 项目脚本与诊断工具
-│   ├── start.sh
-│   ├── build-frontend.sh       # 前端构建（依赖变化才 npm ci）
-│   ├── install-service.sh
-│   ├── upgrade.sh
-│   ├── rollback.sh
-│   ├── verify_upgrade.sh
-│   ├── backup.sh
-│   ├── generate_manifest.py
-│   └── diagnostics/
-│
-├── .github/workflows/           # CI（backend / frontend / e2e / audit）
-├── docs/                        # 文档（含 DEPLOYMENT.md、QUICKSTART.md）
-└── requirements.txt             # Python 依赖
+├── backend/                        # Flask 后端（模块化单体；分层依赖 routes → services → models）
+│   ├── app.py                      # create_app() 工厂、模块级 app 与内嵌 worker 启动判断
+│   ├── config.py / logger.py / auth_decorators.py
+│   ├── bootstrap/                  # 启动装配：admin_user / assets / blueprints / cli / config / errors / filters / health / icons / security
+│   ├── migrations/                 # 版本化迁移 000_baseline～039_agent_vision_copilot、运行器 __init__.py 与 __main__.py
+│   ├── models/                     # 数据模型层（__init__.py 聚合各模块 __all__）
+│   │   ├── db.py / posts.py / users.py / cards.py / knowledge.py / draft.py / embeddings.py 等
+│   │   └── companion/              # 伴侣设置/对话/画像/决策/回顾与 living.py（相处规则等）
+│   ├── routes/                     # HTTP 蓝图层（包 __init__.py 只注册蓝图与子模块，不定义业务函数）
+│   │   ├── admin/                  # admin_bp（/admin）与 mobile_bp（/mobile/upload）
+│   │   ├── blog/                   # blog_bp：feed.py / post_detail.py / search.py / mobile.py
+│   │   ├── ai/                     # ai_bp（/admin/ai）：config / generation / organize / mentor / catalog
+│   │   ├── companion/              # companion_bp：blueprint / pages / chat / understanding / living / decisions
+│   │   ├── knowledge_base/         # knowledge_base_bp（/knowledge_base）：plugin.py / cards.py / pages.py / _shared.py
+│   │   ├── knowledge.py            # /knowledge 知识库空间
+│   │   ├── agent.py                # /agent 与 /api/agent/*
+│   │   └── api.py / auth.py / drafts.py / review.py / legacy.py
+│   ├── services/                   # 业务逻辑与编排
+│   │   ├── companion/              # 伴侣域统一包
+│   │   │   ├── conversation.py     # 单篇/通用对话与内容编排（原 services/companion.py）
+│   │   │   ├── review.py / profile.py / user_profile.py / decision.py / dream.py
+│   │   │   ├── memory/             # Agentic 记忆（retrieval / reflection / tools / feedback）
+│   │   │   ├── understanding/      # 证据、观察、假设、深度对话（evidence / observation / hypothesis / deep_chat）
+│   │   │   ├── living/             # 相处规则与主动接话（signals / context / proactive）
+│   │   │   └── llm/                # 伴侣模型侧提示词与 LLM 调用（原 ai_services/companion*、companion_memory.py）
+│   │   ├── agent/                  # 智能体平台（autonomy / briefings / context / copilot / eval / models / scheduler / search / tools / vision / webfetch）
+│   │   ├── transfer/               # export.py / import_posts.py / netease.py（导入导出实现）
+│   │   ├── task_queue.py           # TASK_HANDLERS 注册表、租约/重试与 worker
+│   │   └── post_media.py / web_search.py / post_ai.py / weekly_review.py / backup.py / db_maintenance.py / media_cleanup.py / api_keys.py / card_merger.py
+│   ├── tasks/                      # 后台任务实现（embedding_task / image_optimization_task / companion_*_task）
+│   ├── ai_services/                # 模型与推理适配（base / openai_compatible / dashscope / deepseek / custom、provider_defaults、tag_generator、embeddings、asr、url_guard、structured_prompt）
+│   ├── integrations/               # 外部协议适配（mcp.py：MCP JSON-RPC stdio 实现）
+│   ├── utils/                      # 工具（image_processor.py、image_upload.py、image_cleanup.py、media_paths.py、hdr.py、markdown_renderer.py 等）
+│   └── export.py 等 5 个 .py        # 直接 CLI 兼容包装，无业务函数定义
+├── frontend/                       # 知识库 BlockNote 编辑器源码（React 19 + Vite 8，输出 static/frontend）
+├── templates/                      # Jinja2 模板（admin/、knowledge/ 子目录）
+├── static/                         # 传统 css/js、vendor/quill、PWA sw.js、uploads/（不入 git）、frontend/（构建产物）
+├── extensions/                     # browser（共享代码权威源）与 safari 扩展（脚本同步，CI 只读校验）
+├── deploy/                         # nginx/ 与 systemd/ 配置模板
+├── scripts/                        # 构建、部署升级、备份回滚、MCP/调度入口、评测与 diagnostics/
+├── tests/                          # pytest（architecture/ services/ tooling/ 与领域测试）+ tests/e2e/ Chrome E2E + tests/visual/ 手动页
+├── docs/                           # 文档中心（user-guide/、admin/、architecture/、development/、backlog/、archive/）
+└── requirements.txt / pyproject.toml / Makefile / pytest.ini
 ```
 
 ---

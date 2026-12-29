@@ -252,7 +252,7 @@ class TestMergeCards:
         assert response.status_code == 400
 
     def test_permission_error_maps_to_403(self, client, test_user, temp_db, monkeypatch):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import cards as kb_routes
 
         monkeypatch.setattr(kb_routes, 'merge_cards_to_post',
                             lambda *a, **k: (_ for _ in ()).throw(PermissionError('not yours')))
@@ -264,8 +264,9 @@ class TestMergeCards:
         assert response.status_code == 403
         assert response.get_json()['error'] == 'not yours'
 
+
     def test_value_error_maps_to_400(self, client, test_user, temp_db, monkeypatch):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import cards as kb_routes
 
         monkeypatch.setattr(kb_routes, 'merge_cards_to_post',
                             lambda *a, **k: (_ for _ in ()).throw(ValueError('empty cards')))
@@ -274,8 +275,9 @@ class TestMergeCards:
         assert client.post('/knowledge_base/api/cards/merge',
                            json={'card_ids': [1]}).status_code == 400
 
+
     def test_unexpected_error_returns_500(self, client, test_user, temp_db, monkeypatch):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import cards as kb_routes
 
         monkeypatch.setattr(kb_routes, 'merge_cards_to_post',
                             lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom')))
@@ -283,6 +285,7 @@ class TestMergeCards:
 
         assert client.post('/knowledge_base/api/cards/merge',
                            json={'card_ids': [1]}).status_code == 500
+
 
     def test_create_post_from_cards(self, client, test_user, temp_db):
         first = _card(test_user['id'], title='A', content='alpha')
@@ -442,7 +445,7 @@ class TestAiMergeCards:
     def test_success_moves_post_into_knowledge_category(
         self, client, test_user, temp_db, monkeypatch
     ):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import cards as kb_routes
 
         card_id = _card(test_user['id'])
         category_id = create_kb_category('AI Merge Cat')
@@ -462,8 +465,9 @@ class TestAiMergeCards:
         assert body['tokens_used'] == 77
         assert get_post_by_id(post_id)['category_id'] == category_id
 
+
     def test_merge_exception_returns_500(self, client, test_user, temp_db, monkeypatch):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import cards as kb_routes
 
         card_id = _card(test_user['id'])
         category_id = create_kb_category('AI Merge Error Cat')
@@ -478,6 +482,7 @@ class TestAiMergeCards:
         })
 
         assert response.status_code == 500
+
 
 
 class TestPluginAnnotationReads:
@@ -568,7 +573,7 @@ class TestCreateCardEndpoint:
 class TestQuickNoteErrors:
 
     def test_json_creation_failure_returns_500(self, client, test_user, temp_db, monkeypatch):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import pages as kb_routes
 
         monkeypatch.setattr(kb_routes, 'create_post',
                             lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
@@ -578,8 +583,9 @@ class TestQuickNoteErrors:
 
         assert response.status_code == 500
 
+
     def test_form_creation_failure_redirects(self, client, test_user, temp_db, monkeypatch):
-        from backend.routes import knowledge_base as kb_routes
+        from backend.routes.knowledge_base import pages as kb_routes
 
         monkeypatch.setattr(kb_routes, 'create_post',
                             lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
@@ -589,6 +595,7 @@ class TestQuickNoteErrors:
                                data={'content': 'body'})
 
         assert response.status_code == 302
+
 
 
 class TestConvertCardToPost:

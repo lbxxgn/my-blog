@@ -35,7 +35,7 @@
 | 脚本 | 用途与关键参数 |
 |---|---|
 | `scripts/agent_scheduler.py` | 外部定时器入口（cron/systemd timer 每分钟调用）。脚本内部自设 `BACKGROUND_WORKERS_DISABLED=1` 并加载 `.env`。参数：`--once`（扫一轮后退出）、`--drain`（扫后同步排空可执行队列任务）、`--interval N`（常驻模式间隔秒数，默认 60）。示例：`cd 项目目录 && .venv/bin/python scripts/agent_scheduler.py --once --drain` |
-| `scripts/mcp_server.py` | 以 stdio JSON-RPC（MCP 协议）把个人智能体工具暴露给外部桌面 AI 客户端。参数：`--user-id N`（指定用户身份，默认首个管理员）、`--read-only`（只开放只读检索/全文/时间线/列表工具与 `recall_memory`） |
+| `scripts/mcp_server.py` | MCP stdio 入口薄包装（协议与工具分发实现位于 `backend/integrations/mcp.py`，脚本路径保持不变以兼容 Claude/Cursor 配置）。参数：`--user-id N`、`--read-only` |
 | `scripts/eval_companion.py` | 智能体评测 CLI：默认离线确定性基线（免费、临时库、不调 LLM）；加 `--live` 跑 30 题真实模型黄金集。参数：`--user-id`、`--limit`、`--in-place`（默认快照副本隔离）、`--output 文件.json`、`--fail-under 0.8`。详见 [评测手册](evaluation.md) |
 
 ## 五、备份与运维 Shell / Python
@@ -45,7 +45,7 @@
 | `scripts/backup.sh` | 命令行手动执行全量备份（配合后台「自动备份」机制，产物默认在 `backups/`） |
 | `scripts/deploy_image_optimization.sh` | 部署图片优化相关变更（服务与依赖检查） |
 | `scripts/regenerate_optimized_images.py` | 重新生成历史图片的多尺寸 WebP 优化版本 |
-| `backend/image_cleanup_tool.py` | 检查/清理失效或无引用图片记录；强烈建议先 `--dry-run` 预览（清理工具内置数据库备份机制），见 [backend/README.md](../../backend/README.md) |
+| `python -m backend.services.media_cleanup`（兼容入口 `backend/image_cleanup_tool.py`） | 检查/清理失效或无引用图片记录；强烈建议先 `--dry-run` 预览（内置数据库备份），逻辑位于 `backend/services/media_cleanup.py`，见 [backend/README.md](../../backend/README.md) |
 
 ## 六、HTTPS 与证书运维
 

@@ -158,7 +158,7 @@ class TestUnifiedSearch:
 @pytest.mark.usefixtures('client')
 class TestExportImport:
     def test_json_export_contains_full_fields(self, temp_db, test_user, tmp_path):
-        import backend.export as export
+        import backend.services.transfer.export as export
         from backend.models import create_post
         create_post('Full fields', 'body', True, None, test_user['id'], access_level='private',
                     post_type='knowledge', content_format='markdown')
@@ -171,7 +171,7 @@ class TestExportImport:
 
     def test_dry_run_import_does_not_write(self, temp_db, test_user, tmp_path):
         from backend.models import create_post, get_db_connection
-        from backend.import_posts import import_from_json
+        from backend.services.transfer.import_posts import import_from_json
         create_post('Existing post', 'body', True, None, test_user['id'])
         payload = {'posts': [{
             'title': 'Preview only', 'content': 'body', 'is_published': 1,
@@ -188,7 +188,7 @@ class TestExportImport:
         assert count == 0
 
     def test_full_export_zip_contains_json_and_images(self, temp_db, test_user, tmp_path, monkeypatch):
-        import backend.export as export
+        import backend.services.transfer.export as export
         from backend.models import create_post
         uploads = tmp_path / 'static' / 'uploads' / 'images'
         uploads.mkdir(parents=True)

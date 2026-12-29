@@ -3,7 +3,7 @@ import pytest
 import json
 import sqlite3
 from unittest.mock import patch
-import backend.import_posts as import_posts
+import backend.services.transfer.import_posts as import_posts
 
 
 
@@ -112,7 +112,7 @@ class TestImportFromJson:
         conn.commit()
         conn.close()
 
-        with patch('backend.import_posts.get_db_context') as mock_get_ctx:
+        with patch('backend.services.transfer.import_posts.get_db_context') as mock_get_ctx:
             conn = sqlite3.connect(str(db_path))
             conn.row_factory = sqlite3.Row
             mock_get_ctx.return_value.__enter__.return_value = conn
@@ -192,7 +192,7 @@ This is the content.''')
         conn.commit()
         conn.close()
 
-        with patch('backend.import_posts.get_db_context') as mock_get_ctx:
+        with patch('backend.services.transfer.import_posts.get_db_context') as mock_get_ctx:
             conn = sqlite3.connect(str(db_path))
             conn.row_factory = sqlite3.Row
             mock_get_ctx.return_value.__enter__.return_value = conn

@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-import backend.export as export_module
+import backend.services.transfer.export as export_module
 from backend.models import create_post, get_category_by_name
 from backend.routes.admin import import_export as import_export_routes
 

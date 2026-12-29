@@ -1,7 +1,7 @@
 """Tests for database check and repair tool"""
 import sqlite3
 from unittest.mock import patch
-import backend.db_check as db_check
+import backend.services.db_maintenance as db_check
 
 # Import the module under test
 

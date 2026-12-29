@@ -37,7 +37,7 @@ def upload_image():
         return jsonify({'success': False, 'error': str(exc)}), exc.status
 
     try:
-        from backend.image_processor import get_image_hash
+        from backend.utils.image_processor import get_image_hash
         from backend.tasks.image_optimization_task import queue_image_optimization
 
         image_hash = get_image_hash(str(stored.path))

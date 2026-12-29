@@ -132,7 +132,7 @@
 
 ## 五、对外暴露 MCP 工具给桌面客户端
 
-`scripts/mcp_server.py` 把 `TOOL_REGISTRY` 里的工具通过 stdio JSON-RPC（MCP 协议）暴露给 Claude Desktop、Cursor 等外部 MCP 客户端。
+`scripts/mcp_server.py` 把 `TOOL_REGISTRY` 里的工具通过 stdio JSON-RPC（MCP 协议）暴露给 Claude Desktop、Cursor 等外部 MCP 客户端（脚本为兼容入口，协议实现位于 `backend/integrations/mcp.py`）。
 
 - 参数：
   - `--user-id <int>`：以哪个系统用户身份读写数据（默认取首个管理员/用户；**务必指定你自己的账号 ID**）。

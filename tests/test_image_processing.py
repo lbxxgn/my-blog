@@ -300,7 +300,7 @@ class TestImageSizes:
 
     def test_image_sizes_include_feed(self):
         """测试IMAGE_SIZES包含feed尺寸"""
-        from backend.image_processor import IMAGE_SIZES
+        from backend.utils.image_processor import IMAGE_SIZES
 
         assert 'feed' in IMAGE_SIZES
         # 按宽度分档：feed 只规定目标宽度上限
@@ -308,7 +308,7 @@ class TestImageSizes:
 
     def test_all_required_sizes_exist(self):
         """测试所有必需的图片尺寸都存在"""
-        from backend.image_processor import IMAGE_SIZES
+        from backend.utils.image_processor import IMAGE_SIZES
 
         required_sizes = ['thumbnail', 'medium', 'large', 'feed']
         for size in required_sizes:
@@ -318,7 +318,7 @@ class TestImageSizes:
 
     def test_portrait_image_scales_by_width(self):
         """竖图按宽度分档，不再被高度外框压窄"""
-        from backend.image_processor import resize_to_size
+        from backend.utils.image_processor import resize_to_size
 
         img = Image.new('RGB', (1170, 2532))
         scaled = resize_to_size(img, 720)
@@ -330,7 +330,7 @@ class TestImageSizes:
 
     def test_small_image_is_not_upscaled(self):
         """小图不会被放大到档位宽度"""
-        from backend.image_processor import resize_to_size
+        from backend.utils.image_processor import resize_to_size
 
         img = Image.new('RGB', (320, 200))
         scaled = resize_to_size(img, 1920)
@@ -338,7 +338,7 @@ class TestImageSizes:
 
     def test_generate_image_sizes_keeps_portrait_width(self, tmp_path):
         """生成优化图时，竖图 medium 宽度应达到目标宽度"""
-        from backend.image_processor import generate_image_sizes
+        from backend.utils.image_processor import generate_image_sizes
 
         source = tmp_path / '20260101_abcd1234.png'
         Image.new('RGB', (1170, 2532), (200, 220, 240)).save(source, 'PNG')

@@ -28,11 +28,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PIL import Image  # noqa: E402
 
-from backend.image_processor import (  # noqa: E402
-    IMAGE_SIZES,
-    generate_image_sizes,
-    resize_to_size,
-)
+from backend.utils.image_processor import IMAGE_SIZES  # noqa: F401
+from backend.utils.image_processor import generate_image_sizes  # noqa: F401
+from backend.utils.image_processor import resize_to_size  # noqa: F401
 from backend.models import get_db_context  # noqa: E402
 
 UPLOADS_DIR = PROJECT_ROOT / 'static' / 'uploads'
