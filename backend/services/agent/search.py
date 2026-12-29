@@ -51,25 +51,68 @@ def _viewer_role(user_id):
     return user.get('role') if user else None
 
 
+_FTS_MODE_CACHE = {'mode': None, 'ts': 0.0}
+
+
+def _get_agent_fts_mode():
+    """读取 agent_search_fts 实际使用的分词模式：trigram / unicode61 / none（30s 缓存）。"""
+    import time
+    now = time.monotonic()
+    if _FTS_MODE_CACHE['mode'] is not None and now - _FTS_MODE_CACHE['ts'] < 30:
+        return _FTS_MODE_CACHE['mode']
+    try:
+        with get_db_context() as conn:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='agent_search_fts'"
+            ).fetchone()
+        if not row:
+            mode = 'none'
+        elif 'trigram' in (row['sql'] or ''):
+            mode = 'trigram'
+        else:
+            mode = 'unicode61'
+    except Exception:
+        mode = 'none'
+    _FTS_MODE_CACHE['mode'] = mode
+    _FTS_MODE_CACHE['ts'] = now
+    return mode
+
+
+def _spread_select(items, n):
+    """从有序列表里均匀抽样 n 个（长查询时兼顾首尾，而不是只取开头几个词）。"""
+    if len(items) <= n:
+        return list(items)
+    out = []
+    for i in range(n):
+        item = items[int(i * len(items) / n)]
+        if item not in out:
+            out.append(item)
+    for item in items:
+        if len(out) >= n:
+            break
+        if item not in out:
+            out.append(item)
+    return out
+
+
 def _query_terms(query):
     text = str(query or '')
-    latin = [w.lower() for w in re.findall(r'[A-Za-z][A-Za-z0-9_.+-]{1,}', text)]
+    latin = []
+    for w in re.findall(r'[A-Za-z][A-Za-z0-9_.+-]{1,}', text):
+        wl = w.lower()
+        if wl not in latin:
+            latin.append(wl)
     cjk_full = []
     cjk_bigrams = []
     for seq in re.findall(r'[一-龥]{2,}', text):
-        if len(seq) <= 6 and seq not in cjk_full:
+        if len(seq) <= 4 and seq not in cjk_full and seq not in _STOP_BIGRAMS:
             cjk_full.append(seq)
-        if len(seq) > 6:
-            # 长句只取分词窗口避免把整句话当一个词
-            for i in range(0, min(len(seq), 30) - 1, 2):
-                bg = seq[i:i + 2]
-                if bg not in _STOP_BIGRAMS and bg not in cjk_bigrams:
-                    cjk_bigrams.append(bg)
-        else:
-            for i in range(len(seq) - 1):
-                bg = seq[i:i + 2]
-                if bg not in _STOP_BIGRAMS and bg not in cjk_bigrams:
-                    cjk_bigrams.append(bg)
+        # 所有中文串都做滑窗 bigram，供降级模式的 LIKE 子串召回使用
+        limit_len = len(seq) if len(seq) <= 40 else 40
+        for i in range(limit_len - 1):
+            bg = seq[i:i + 2]
+            if bg not in _STOP_BIGRAMS and bg not in cjk_bigrams:
+                cjk_bigrams.append(bg)
 
     # FTS trigram 词项需 >=3 字符；长中文串切 3 字窗口做 OR 召回
     fts_terms = []
@@ -94,11 +137,12 @@ def _query_terms(query):
         if len(w) >= 3 and w not in fts_terms:
             fts_terms.append(w)
 
+    # LIKE 模式优先用 2 字 bigram（子串匹配最不容易漏），短词和拉丁词补充
     like_terms = []
-    for t in cjk_full + sorted(cjk_bigrams, key=len, reverse=True) + latin:
+    for t in _spread_select(cjk_bigrams, 8) + cjk_full[:4] + latin[:6]:
         if t and t not in like_terms and t not in _STOP_BIGRAMS:
             like_terms.append(t)
-    return fts_terms[:16], like_terms[:12]
+    return fts_terms[:16], like_terms[:14]
 
 
 def _rowid_to_ref(rowid):
@@ -110,11 +154,24 @@ def _rowid_to_ref(rowid):
     return ('post', rid)
 
 
-def _fts_candidate_refs(fts_terms, limit=80):
-    if not fts_terms:
+def _fts_candidate_refs(query, fts_terms, limit=80):
+    mode = _get_agent_fts_mode()
+    if mode == 'none':
         return []
-    safe_terms = [t.replace('"', '').strip() for t in fts_terms if t.strip()]
-    safe_terms = [t for t in safe_terms if len(t) >= 3]
+    text = str(query or '')
+    if mode == 'trigram':
+        raw_terms = fts_terms
+        min_len = 3
+    else:
+        # unicode61 只对完整拉丁单词做 MATCH 才有意义；中文召回交给 bigram LIKE 通道
+        raw_terms = re.findall(r'[A-Za-z][A-Za-z0-9_.+-]{1,}', text) + re.findall(r'[一-龥]{2,10}', text)[:8]
+        min_len = 2
+    safe_terms = []
+    for t in raw_terms:
+        cleaned = str(t).replace('"', '').strip()
+        if len(cleaned) >= min_len and cleaned not in safe_terms:
+            safe_terms.append(cleaned)
+    safe_terms = safe_terms[:16]
     if not safe_terms:
         return []
     match_query = ' OR '.join(f'"{t}"' for t in safe_terms)
@@ -127,29 +184,31 @@ def _fts_candidate_refs(fts_terms, limit=80):
             ).fetchall()
         return [_rowid_to_ref(r['rowid']) for r in rows]
     except Exception as exc:
-        logger.info('agent_search_fts trigram 检索跳过: %s', exc)
+        logger.info('agent_search_fts(%s) 检索跳过: %s', mode, exc)
+        _FTS_MODE_CACHE['ts'] = 0.0
         return []
 
 
-def _like_candidate_refs(like_terms, scopes=ALL_SCOPES, per_source=30):
+def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
     from backend.utils.text import escape_like
-    terms = [t for t in like_terms if len(t) >= 2][:6]
-    if not terms:
+    terms = [t for t in like_terms if len(t) >= 2][:10]
+    if not terms or not user_id:
         return []
     refs = []
     patterns = [f'%{escape_like(t)}%' for t in terms]
     try:
         with get_db_context() as conn:
-            if 'blog' in scopes or 'knowledge' in scopes:
+            allowed_types = ['blog' if s == 'blog' else 'knowledge' for s in scopes if s in ('blog', 'knowledge')]
+            if allowed_types:
                 conds = ' OR '.join("(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')" for _ in terms)
                 params = []
                 for p in patterns:
                     params.extend([p, p])
-                allowed_types = ['blog' if s == 'blog' else 'knowledge' for s in scopes if s in ('blog', 'knowledge')]
-                type_filter = 'post_type IN (%s)' % ','.join('?' for _ in allowed_types)
+                ph_types = ','.join('?' for _ in allowed_types)
                 rows = conn.execute(
-                    f'SELECT id FROM posts WHERE deleted_at IS NULL AND {type_filter} AND ({conds}) ORDER BY created_at DESC LIMIT ?',
-                    [*allowed_types, *params, per_source * 2],
+                    f'SELECT id FROM posts WHERE author_id = ? AND deleted_at IS NULL AND post_type IN ({ph_types}) '
+                    f'AND ({conds}) ORDER BY created_at DESC LIMIT ?',
+                    [user_id, *allowed_types, *params, per_source * 2],
                 ).fetchall()
                 refs.extend(('post', r['id']) for r in rows)
 
@@ -159,8 +218,8 @@ def _like_candidate_refs(like_terms, scopes=ALL_SCOPES, per_source=30):
                 for p in patterns:
                     jparams.extend([p, p])
                 jrows = conn.execute(
-                    f'SELECT id FROM journal_entries WHERE {jconds} ORDER BY entry_date DESC LIMIT ?',
-                    [*jparams, per_source],
+                    f'SELECT id FROM journal_entries WHERE user_id = ? AND ({jconds}) ORDER BY entry_date DESC LIMIT ?',
+                    [user_id, *jparams, per_source],
                 ).fetchall()
                 refs.extend(('journal', r['id']) for r in jrows)
 
@@ -170,8 +229,8 @@ def _like_candidate_refs(like_terms, scopes=ALL_SCOPES, per_source=30):
                 for p in patterns:
                     cparams.extend([p, p])
                 crows = conn.execute(
-                    f'SELECT id FROM cards WHERE {cconds} ORDER BY created_at DESC LIMIT ?',
-                    [*cparams, per_source],
+                    f'SELECT id FROM cards WHERE user_id = ? AND ({cconds}) ORDER BY created_at DESC LIMIT ?',
+                    [user_id, *cparams, per_source],
                 ).fetchall()
                 refs.extend(('card', r['id']) for r in crows)
     except Exception as exc:
@@ -348,10 +407,11 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
 def _lexical_coverage(like_terms, item):
     text = (item.get('title') or '') + '\n' + (item.get('_clean') or item.get('snippet') or '')
     low = text.lower()
-    if not like_terms:
+    terms = [t for t in like_terms[:10] if t]
+    if not terms:
         return 0.0
-    hit = sum(1 for t in like_terms if t.lower() in low)
-    return hit / len(like_terms)
+    hit = sum(1 for t in terms if t.lower() in low)
+    return hit / max(1, min(len(terms), 5))
 
 
 def _snippet_around_terms(text, like_terms, max_chars=450):
@@ -427,8 +487,8 @@ def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
         viewer_role = _viewer_role(user_id)
 
     fts_terms, like_terms = _query_terms(query)
-    fts_refs = _fts_candidate_refs(fts_terms, limit=80)
-    like_refs = _like_candidate_refs(like_terms, scopes=clean_scopes, per_source=30)
+    fts_refs = _fts_candidate_refs(query, fts_terms, limit=80)
+    like_refs = _like_candidate_refs(user_id, like_terms, scopes=clean_scopes, per_source=50)
     cand_refs = list(dict.fromkeys(fts_refs + like_refs))
     items = _hydrate_refs(cand_refs, user_id, clean_scopes, start_date, end_date, viewer_role,
                           companion_scope=companion_scope)
