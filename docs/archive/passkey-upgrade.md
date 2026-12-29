@@ -10,8 +10,8 @@
 
 适用入口：
 
-- [登录页](../templates/login.html)
-- [修改密码页 / 快捷登录管理](../templates/change_password.html)
+- [登录页](../../templates/login.html)
+- [修改密码页 / 快捷登录管理](../../templates/change_password.html)
 
 ---
 
@@ -25,7 +25,7 @@
 webauthn>=2.7,<3.0
 ```
 
-见 [requirements.txt](../requirements.txt)
+见 [requirements.txt](../../requirements.txt)
 
 ### 数据库变更
 
@@ -49,11 +49,11 @@ CREATE TABLE IF NOT EXISTS user_passkeys (
 );
 ```
 
-初始化逻辑见 [backend/models/db.py](../backend/models/db.py)
+初始化逻辑见 [backend/models/db.py](../../backend/models/db.py)
 
 ### 新增接口
 
-见 [backend/routes/auth.py](../backend/routes/auth.py)：
+见 [backend/routes/auth.py](../../backend/routes/auth.py)：
 
 - `POST /passkeys/register/begin`
 - `POST /passkeys/register/finish`
@@ -91,7 +91,7 @@ export PASSKEY_RP_ID="your-domain.com"
 export PASSKEY_ALLOWED_ORIGINS="https://your-domain.com"
 ```
 
-相关配置见 [backend/config.py](../backend/config.py)
+相关配置见 [backend/config.py](../../backend/config.py)
 
 ### 4. 重启服务
 

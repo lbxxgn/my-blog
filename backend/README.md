@@ -89,10 +89,11 @@ python -m backend.migrations status   # 查看迁移状态
 
 ## 相关文档
 
-- [完整 API 文档](../docs/api-documentation.md)
-- [架构说明](../docs/ARCHITECTURE.md)
-- [快速启动指南](../docs/QUICKSTART.md)
-- [部署指南](../docs/DEPLOYMENT.md)
+- [完整 API 文档](../docs/architecture/api-reference.md)（含个人伴侣与 `/api/agent/*` 智能体接口）
+- [总体架构](../docs/architecture/overview.md) 与 [个人智能体技术架构](../docs/architecture/ai-agent-architecture.md)
+- [数据库模型与迁移](../docs/architecture/data-model-and-migrations.md)
+- [快速升级速查](../docs/admin/quick-upgrade.md) 与 [部署指南](../docs/admin/deployment.md)
+- [个人智能体运维手册](../docs/admin/personal-agent-ops.md)
 
 ## 注意事项
 

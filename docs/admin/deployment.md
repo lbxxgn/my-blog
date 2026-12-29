@@ -2,13 +2,22 @@
 
 完整的部署和升级指南，涵盖 systemd 服务配置和远程服务器管理。
 
+> **2026-12 现行版本部署必读补充**（下方详细步骤依然适用，先读完这 5 条可避开新功能最常见坑）：
+> 1. **必须构建前端产物**：知识库 React 编辑器（BlockNote）构建产物 `static/frontend/` **不入 git**。代码部署/拉取后务必执行 `./scripts/build-frontend.sh`（需 Node 22+），生成 `static/frontend/.vite/manifest.json` 后知识库编辑器才能打开。
+> 2. **数据库迁移**：代码已更新至迁移 **`039_agent_vision_copilot`**。非 DEBUG 环境默认 `AUTO_MIGRATE=True` 启动自动跑迁移；手动检查/执行：`.venv/bin/python -m backend.migrations status` 和 `.venv/bin/python -m backend.migrations`。生产操作前请先备份数据库。
+> 3. **SQLite 分词器自动降级**：统一检索索引 `036` 自动检测 `trigram`，不支持时自动降级 `unicode61`（连 FTS5 都没有则退到 LIKE+向量），服务器 SQLite 老也能正常部署迁移。
+> 4. **后台调度与 worker**：Web 进程默认内嵌启动任务队列 worker、自动备份检查线程与**智能体调度器**（每分钟扫描提醒、简报、自定义周期任务与低频主动接话）。若用外部 cron 跑 `scripts/agent_scheduler.py --once --drain`，请设置 `AGENT_SCHEDULER_ENABLED=0`（避免重复扫描，虽然任务本身有原子占位幂等保护）；`BACKGROUND_WORKERS_DISABLED=1` 会关闭全部内嵌后台线程。
+> 5. **AI 密钥在数据库不在 `.env`**：模型 API Key 在后台 `/admin/ai/configure` 配置并加密存到数据库；定时任务要跑起来除了配置 AI，还要确认伴侣功能开关已在 `/admin/companion` 打开。
+>
+> 配套阅读：[个人智能体运维手册](personal-agent-ops.md)、[升级指南](upgrade.md)、[通用故障排查手册](troubleshooting.md)、[HTTPS 运维手册](https-self-signed.md)。
+
 ---
 
 ## 📑 目录
 
 - [快速开始](#快速开始)
 - [首次部署](#首次部署)
-- [Systemd 服务管理](#systemd服务管理)
+- [Systemd 服务管理](#systemd-服务管理)
 - [远程服务器升级](#远程服务器升级)
 - [故障排查](#故障排查)
 - [安全配置](#安全配置)
@@ -206,7 +215,7 @@ PrivateTmp=true
 WantedBy=multi-user.target
 ```
 
-> **提示**：仓库提供了示例 [`simple-blog.service.example`](../deploy/systemd/simple-blog.service.example)，可复制后按注释替换路径/用户后使用；也可用 `sudo ./scripts/install-service.sh` 交互式生成。默认示例以专用用户 `simpleblog` 运行，`install-service.sh` 默认以 `root` 运行，请统一成非 root 用户更安全。
+> **提示**：仓库提供了示例 [`simple-blog.service.example`](../../deploy/systemd/simple-blog.service.example)，可复制后按注释替换路径/用户后使用；也可用 `sudo ./scripts/install-service.sh` 交互式生成。默认示例以专用用户 `simpleblog` 运行，`install-service.sh` 默认以 `root` 运行，请统一成非 root 用户更安全。
 
 安装并启动服务：
 
@@ -548,13 +557,13 @@ server {
 }
 ```
 
-> 上方为最小示例。仓库 [`deploy/nginx/nginx.conf.example`](../deploy/nginx/nginx.conf.example) 是一份完整生产配置，已包含 `client_max_body_size 100m`（对齐 `MAX_CONTENT_LENGTH` 图片上传限制）、AI 接口读写超时、gzip、安全头、upstream keepalive 等，并通过 `nginx -t` 语法校验。部署时以其为基础替换 `YOUR_HOST`、`/path/to/my-blog`、证书路径即可。
+> 上方为最小示例。仓库 [`deploy/nginx/nginx.conf.example`](../../deploy/nginx/nginx.conf.example) 是一份完整生产配置，已包含 `client_max_body_size 100m`（对齐 `MAX_CONTENT_LENGTH` 图片上传限制）、AI 接口读写超时、gzip、安全头、upstream keepalive 等，并通过 `nginx -t` 语法校验。部署时以其为基础替换 `YOUR_HOST`、`/path/to/my-blog`、证书路径即可。
 
 > **反向代理必备**：Nginx 后部署时请在 `.env` 设置 `TRUST_PROXY_HEADERS=True`，否则限流和审计日志拿到的都是 `127.0.0.1`。仅在应用端口不直接暴露公网时启用。
 
-> 无域名 / 无证书、仅用公网 IP 通过 80 端口访问？用 [`nginx-http.conf.example`](../deploy/nginx/nginx-http.conf.example)（最简 HTTP 版，已去 HTTPS/证书/gzip/安全头，只保留 mime 类型、100MB 上传、AI 超时）。注意 HTTP 下 Passkey 不可用。
+> 无域名 / 无证书、仅用公网 IP 通过 80 端口访问？用 [`nginx-http.conf.example`](../../deploy/nginx/nginx-http.conf.example)（最简 HTTP 版，已去 HTTPS/证书/gzip/安全头，只保留 mime 类型、100MB 上传、AI 超时）。注意 HTTP 下 Passkey 不可用。
 
-> 大陆云服务器想用「IP + 自签证书」提供 HTTPS？用 [`nginx-ssl-selfsigned.conf.example`](../deploy/nginx/nginx-ssl-selfsigned.conf.example)（`server_name _;` + 自签证书，见下方「方案 B」）。
+> 大陆云服务器想用「IP + 自签证书」提供 HTTPS？用 [`nginx-ssl-selfsigned.conf.example`](../../deploy/nginx/nginx-ssl-selfsigned.conf.example)（`server_name _;` + 自签证书，见下方「方案 B」）。
 
 #### 无域名 HTTPS（sslip.io + Let's Encrypt，免域名免备案）
 
@@ -626,7 +635,7 @@ sudo ./scripts/setup-https-selfsigned.sh
 # sudo PUBLIC_IP=1.2.3.4 CERT_DIR=/etc/ssl/my-blog DAYS=3650 ./scripts/setup-https-selfsigned.sh
 ```
 
-Nginx 用 [`nginx-ssl-selfsigned.conf.example`](../deploy/nginx/nginx-ssl-selfsigned.conf.example)（`server_name _;`，证书指向 `/etc/ssl/my-blog/server-fullchain.pem` 与 `server.key`），`.env` 只需：
+Nginx 用 [`nginx-ssl-selfsigned.conf.example`](../../deploy/nginx/nginx-ssl-selfsigned.conf.example)（`server_name _;`，证书指向 `/etc/ssl/my-blog/server-fullchain.pem` 与 `server.key`），`.env` 只需：
 
 ```ini
 FORCE_HTTPS=True
@@ -783,9 +792,9 @@ sudo systemctl start simple-blog
    ```
 
 3. **查看相关文档**
-   - [API 文档](api-documentation.md)
-   - [快速启动指南](QUICKSTART.md)
-   - [启动指南](startup.md)
+   - [API 文档](../architecture/api-reference.md)
+   - [快速启动指南](quick-upgrade.md)
+   - [启动指南](startup-and-config.md)
    - [升级指南](upgrade.md)
 
 ---

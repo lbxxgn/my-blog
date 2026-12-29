@@ -144,9 +144,11 @@ sudo ./scripts/cleanup-https-sslip.sh
 ## 📚 使用文档
 
 详细使用方法请参考：
-- [部署指南](../docs/DEPLOYMENT.md)
-- [启动指南](../docs/startup.md)
-- [升级指南](../docs/upgrade.md)
+- [脚本与工具链索引](../docs/development/scripts-guide.md)（含新增的 `agent_scheduler.py`、`mcp_server.py`、`eval_companion.py` 等）
+- [部署指南](../docs/admin/deployment.md)
+- [启动与配置指南](../docs/admin/startup-and-config.md)
+- [升级指南](../docs/admin/upgrade.md)
+- [个人智能体运维手册](../docs/admin/personal-agent-ops.md)（外部定时器 cron 配置）
 
 ## ⚠️ 注意事项
 

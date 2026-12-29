@@ -1,5 +1,14 @@
 # Simple Blog 架构文档
 
+> **架构文档导读（2026-12 更新）**：本文为系统级架构总览（早期版本基础模块说明仍保留供参考）。个人智能体平台、统一日常随记、记忆自进化、多模态看图和编辑器副驾驶是近几轮新增的核心能力，相关深入专题已拆成独立文档，建议配合阅读：
+>
+> - **[个人智能体与伴侣技术架构](ai-agent-architecture.md)**——对话主链路、工具循环与 SSE 真流式、记忆分层、检索网关、视觉看图、编辑器副驾驶（本篇为核心）
+> - **[数据库模型与迁移手册](data-model-and-migrations.md)**——`posts` 统一多类型、`companion_*` / `agent_*` 表、部分唯一索引、迁移 `000`–`039` 与 FTS rowid 偏移
+> - **[后台任务队列与定时调度器](task-queue-and-scheduler.md)**——`background_tasks` 租约与优先级、去重日志语义、每分钟智能体 tick 四扫描块
+> - **[前端架构说明](frontend-architecture.md)**——Quill 与 BlockNote 双前端、`static_file` / `vite_asset`、统一副驾驶前后端契约、CSS 规范
+> - **[安全与权限模型](security-and-permissions.md)**——角色与装饰器、列表脱敏、伴侣隐私范围、SSRF 双保险、确认令牌
+> - **[API 参考](api-reference.md)**——REST 与 SSE 接口（文末新增个人智能体与伴侣完整章节）
+
 ## 目录
 
 - [系统概述](#系统概述)
@@ -636,6 +645,9 @@ app.register_blueprint(review_bp)
 # 个人成长伴侣（记忆 / 自我画像 / 单篇与连续对话 / 月度理解）
 app.register_blueprint(companion_bp)
 
+# 个人智能体平台与统一日常随记（注册前缀 ''，内部路由含 /agent 与 /api/agent/*）
+app.register_blueprint(agent_bp)
+
 # 旧客户端路径兼容蓝图（/new、/api/plugin/*、/api/cards/*）
 app.register_blueprint(legacy_bp)
 
@@ -657,6 +669,7 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
 | `review_bp` | 无 | 回顾与统计 | `/review`, `/api/review/today`, `/api/review/activity`, `/api/review/weekly` |
 | `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/agent-memories*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
+| `agent_bp` | 无（自带完整路径） | 日常随记、语音转写、目标/提醒、周期任务、确认发布、模型偏好、简报、周期审计与编辑器副驾驶 | `/agent`, `/api/agent/overview`, `/api/agent/journal*`, `/api/agent/transcribe`, `/api/agent/voice`, `/api/agent/goals*`, `/api/agent/reminders*`, `/api/agent/tasks*`, `/api/agent/preferences`, `/api/agent/briefings/run`, `/api/agent/confirmations/<token>/execute`（以及 PR #66 的 `/api/agent/copilot`） |
 | `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/*`, `/api/cards/*`（内部转发到 knowledge_base 视图） |
 | `mobile_bp` | `/mobile` | 移动端 | `/mobile/upload`, `/mobile/my-posts` |
 
@@ -691,12 +704,12 @@ app = create_app({'TESTING': True, 'DATABASE_URL': 'sqlite:///:memory:'})
 
 生产环境的异步任务写入 SQLite `background_tasks` 表，由每个进程内的 worker 抢占执行：
 
-- 入队：`backend/services/task_queue.py::enqueue(kind, payload, dedupe_key=...)`
-- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`
-- 去重：`dedupe_key` + 部分唯一索引（仅 `pending`/`running` 生效）
-- 重试：失败按指数退避，超过 `max_attempts` 置为 `failed`
-- 抢占：`BEGIN IMMEDIATE` + 条件更新，多 worker 只执行一次
-- 手工排空（测试/运维）：`run_pending_tasks(app)`
+- 入队：`backend/services/task_queue.py::enqueue(kind, payload, dedupe_key=..., priority=...)`
+- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`，以及智能体平台的 `agent_briefing`、`agent_reminder`、`agent_scheduled_task`
+- 去重：`dedupe_key` + 部分唯一索引（仅 `pending`/`running` 生效；重复入队返回 `None` 并只记 `DEBUG` 日志）
+- 优先级与租约回收：033 引入 `priority`（数值大先领）与 `running` 租约超时回收重排；失败按退避策略重试，超过 `max_attempts` 置为 `failed`
+- 定时调度：Web 进程默认内嵌 `agent-scheduler` 每分钟扫提醒、简报、自定义周期任务与低频主动接话（也可外部 cron 执行 `scripts/agent_scheduler.py --once --drain`）
+- 手工排空（测试/运维）：`run_pending_tasks(app)`；完整细节见 [任务队列与定时调度器](task-queue-and-scheduler.md)
 
 图片优化任务仍使用进程内线程池（状态持久化在 `optimized_images`，启动时会重新入队未完成任务）。
 
@@ -1073,7 +1086,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 环境变量配置
 
-核心配置项参考 [配置文档](../backend/config.py)。
+核心配置项参考 [配置文档](../../backend/config.py)。
 
 ---
 
@@ -1118,4 +1131,4 @@ sudo systemctl restart simple-blog
 
 ---
 
-本文档持续更新中。如有疑问，请参考 [API 文档](./api-documentation.md) 或 [部署指南](DEPLOYMENT.md)。
+本文档持续更新中。如有疑问，请参考 [API 文档](api-reference.md) 或 [部署指南](../admin/deployment.md)。

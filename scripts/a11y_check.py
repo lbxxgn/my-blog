@@ -12,7 +12,7 @@
 说明：
     - 需要登录的页面会用 .env 里的 ADMIN_USERNAME / ADMIN_PASSWORD 登录。
     - 退出码始终为 0（这是巡检而非卡口），结果用于人工判断。
-    - 已知遗留问题见 docs/engineering-backlog-2026-11.md 的 FE-12。
+    - 已知遗留问题见 docs/backlog/engineering-backlog-2026-11.md 的 FE-12。
 """
 from __future__ import annotations
 
