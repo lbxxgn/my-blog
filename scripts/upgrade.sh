@@ -72,6 +72,34 @@ create_backup_dir() {
     mkdir -p "$BACKUP_DIR"
 }
 
+# 每次升级都会整份复制 uploads，历史 upgrade_* 目录只进不出会快速吃满磁盘；
+# 默认只保留最新 5 个（可用 UPGRADE_BACKUP_RETENTION 覆盖，最少 1 个），当前 BACKUP_DIR 永不删除。
+cleanup_old_upgrade_backups() {
+    local keep="${UPGRADE_BACKUP_RETENTION:-5}"
+    if ! [[ "$keep" =~ ^[0-9]+$ ]] || [ "$keep" -lt 1 ]; then
+        keep=5
+    fi
+    local idx=0 dir
+    while IFS= read -r dir; do
+        idx=$((idx + 1))
+        if [ "$idx" -le "$keep" ]; then
+            continue
+        fi
+        case "$dir" in
+            "$PROJECT_ROOT"/backups/upgrade_*)
+                if [ -d "$dir" ] && [ "$dir" != "$BACKUP_DIR" ]; then
+                    if rm -rf -- "$dir"; then
+                        log "清理旧升级备份目录: $(basename "$dir")"
+                    else
+                        log_warning "清理旧升级备份失败: $dir"
+                    fi
+                fi
+                ;;
+        esac
+    done < <(ls -1dt "$PROJECT_ROOT"/backups/upgrade_* 2>/dev/null)
+    return 0
+}
+
 # 检查环境
 check_environment() {
     log "检查运行环境..."
@@ -494,6 +522,7 @@ EOF
     # 0. 创建备份目录（必须先创建，否则日志无法写入）
     mkdir -p "$BACKUP_DIR"
     touch "$LOG_FILE"
+    cleanup_old_upgrade_backups
 
     log "开始升级流程..."
     log "日志文件: $LOG_FILE"
