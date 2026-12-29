@@ -279,6 +279,13 @@
             title.appendChild(badge);
             title.appendChild(document.createTextNode(' '));
         }
+        if (post.access_level === 'private') {
+            const privateBadge = document.createElement('span');
+            privateBadge.className = 'note-badge';
+            privateBadge.textContent = '私密';
+            title.appendChild(privateBadge);
+            title.appendChild(document.createTextNode(' '));
+        }
         title.appendChild(document.createTextNode(post.title || ''));
         content.appendChild(title);
 

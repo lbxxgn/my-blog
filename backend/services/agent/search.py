@@ -10,7 +10,7 @@ from backend.models import (
     get_user_by_id,
     post_listing_visibility,
 )
-from backend.models.agent_platform import list_journal_entries
+from backend.services.agent.notes import list_unified_notes
 from backend.models.db import get_db_context
 from backend.utils.timezone import DEFAULT_FMT, local_to_utc, utc_to_local
 from backend.utils.text import strip_html_tags
@@ -272,7 +272,7 @@ def _post_to_item(row, user_id, viewer_role, query_terms):
     if visibility == 'hidden':
         return None
     post_type = post.get('post_type') or 'blog'
-    scope_key = 'knowledge' if post_type == 'knowledge' else 'blog'
+    scope_key = 'knowledge' if post_type == 'knowledge' else ('note' if (post.get('type') == 'note') else 'blog')
     item = {
         'id': post['id'],
         'source_type': scope_key,
@@ -321,51 +321,66 @@ def _card_to_item(row):
     }
 
 
-def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, companion_scope=True):
-    """按 scopes 与权限批量回表加载候选；只返回允许访问的结果，键为 ('post', id) 形式的内部 ref。"""
+def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, companion_scope=True, include_private_notes=False):
+    """按 scopes 与权限批量回表加载候选；只返回允许访问的结果。"""
     if not refs:
         return {}
     post_ids = sorted({rid for kind, rid in refs if kind == 'post'})
-    journal_ids = sorted({rid for kind, rid in refs if kind == 'journal'}) if 'journal' in scopes else []
+    want_note = 'journal' in scopes
+    want_blog = 'blog' in scopes
+    journal_ids = sorted({rid for kind, rid in refs if kind == 'journal'}) if want_note else []
     card_ids = sorted({rid for kind, rid in refs if kind == 'card'}) if 'card' in scopes else []
 
     start_utc, end_utc = _date_bounds_utc(start_date, end_date)
-    post_types = []
-    if 'blog' in scopes:
-        post_types.append('blog')
-    if 'knowledge' in scopes:
-        post_types.append('knowledge')
-
     items = {}
     with get_db_context() as conn:
-        if post_ids and post_types:
+        if post_ids:
             ph_ids = ','.join('?' for _ in post_ids)
-            conditions = [f'p.id IN ({ph_ids})', 'p.deleted_at IS NULL']
-            params = list(post_ids)
-            if companion_scope and post_types == ['blog']:
-                settings = get_companion_settings(user_id)
-                scope_cond, scope_params = build_companion_scope(user_id, settings, longterm=True, prefix='p.')
-                conditions.extend(scope_cond)
-                params.extend(scope_params)
+            conditions = []
+            params = []
+
+            def _add(cond, *vals):
+                conditions.append(cond)
+                params.extend(vals)
+
+            _add('p.deleted_at IS NULL')
+            if 'knowledge' in scopes and (want_blog or want_note):
+                _add('p.post_type IN (?, ?)', 'blog', 'knowledge')
+            elif 'knowledge' in scopes:
+                _add("p.post_type = 'knowledge'")
             else:
-                ph_types = ','.join('?' for _ in post_types)
-                conditions.append(f'p.post_type IN ({ph_types})')
-                params.extend(post_types)
+                _add("p.post_type = 'blog'")
+
+            if companion_scope and 'knowledge' not in scopes:
+                settings = get_companion_settings(user_id)
+                if include_private_notes:
+                    _add('p.author_id = ?', user_id)
+                    _add('NOT EXISTS (SELECT 1 FROM companion_excluded_posts cep WHERE cep.post_id = p.id AND cep.user_id = ?)', user_id)
+                else:
+                    scope_cond, scope_params = build_companion_scope(user_id, settings, longterm=True, prefix='p.')
+                    conditions.extend(scope_cond)
+                    params.extend(scope_params)
+
             if start_utc:
-                conditions.append('p.created_at >= ?')
-                params.append(start_utc)
+                _add('p.created_at >= ?', start_utc)
             if end_utc:
-                conditions.append('p.created_at < ?')
-                params.append(end_utc)
+                _add('p.created_at < ?', end_utc)
+            _add(f'p.id IN ({ph_ids})', *post_ids)
             rows = conn.execute(
                 f"SELECT p.* FROM posts p WHERE {' AND '.join(conditions)}", params,
             ).fetchall()
             for row in rows:
                 d = dict(row)
-                if not _doc_allowed(d, user_id, viewer_role):
-                    continue
                 item = _post_to_item(d, user_id, viewer_role, [])
-                if item:
+                if not item or not _doc_allowed(d, user_id, viewer_role):
+                    continue
+                sk = item['source_type']
+                ok_scope = (
+                    (sk == 'note' and (want_blog or want_note))
+                    or (sk == 'blog' and want_blog)
+                    or (sk == 'knowledge' and 'knowledge' in scopes)
+                )
+                if ok_scope:
                     items[('post', d['id'])] = item
 
         if journal_ids:
@@ -440,8 +455,10 @@ def _vector_search_refs(user_id, query, scopes, limit=60):
         if not config or not config.get('enabled') or not config.get('api_key'):
             return []
         vector = embed_text(str(query or '')[:2000], config)
-        type_map = {'blog': 'post', 'knowledge': 'doc', 'journal': 'journal', 'card': 'card'}
+        type_map = {'blog': 'post', 'knowledge': 'doc', 'card': 'card'}
         emb_types = [type_map[s] for s in scopes if s in type_map]
+        if 'journal' in scopes:
+            emb_types.extend(['journal', 'post'])
         matches = search_similar(
             vector, top_k=max(limit, 60), source_types=emb_types, model=config.get('model'))
         refs = []
@@ -463,7 +480,7 @@ def _vector_search_refs(user_id, query, scopes, limit=60):
 
 
 def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
-                   limit=8, viewer_role=None, companion_scope=True):
+                   limit=8, viewer_role=None, companion_scope=True, include_private_notes=False):
     """统一混合检索入口：关键词（trigram BM25 + LIKE）与向量 RRF 融合。
 
     所有候选在回表加载时按业务权限过滤；无命中返回 []（不拿最近记录凑数）。
@@ -491,7 +508,7 @@ def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
     like_refs = _like_candidate_refs(user_id, like_terms, scopes=clean_scopes, per_source=50)
     cand_refs = list(dict.fromkeys(fts_refs + like_refs))
     items = _hydrate_refs(cand_refs, user_id, clean_scopes, start_date, end_date, viewer_role,
-                          companion_scope=companion_scope)
+                          companion_scope=companion_scope, include_private_notes=include_private_notes)
 
     kw_ranked = []
     for idx, ref in enumerate(cand_refs):
@@ -509,7 +526,7 @@ def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
     vec_refs = _vector_search_refs(user_id, query, clean_scopes, limit=60)
     vec_hydrated = _hydrate_refs(
         [r for r in vec_refs if r not in items], user_id, clean_scopes, start_date,
-        end_date, viewer_role, companion_scope=companion_scope) if vec_refs else {}
+        end_date, viewer_role, companion_scope=companion_scope, include_private_notes=include_private_notes) if vec_refs else {}
     items.update(vec_hydrated)
     vec_refs_valid = [r for r in vec_refs if r in items][:60]
 
@@ -546,7 +563,7 @@ def get_timeline(user_id, start_date, end_date=None, limit=40, include_reminders
         viewer_role = _viewer_role(user_id)
     limit = min(max(int(limit or 40), 1), 100)
 
-    entries = list_journal_entries(user_id, start_date=start_date, end_date=end_date, limit=limit, desc=False)
+    entries = list_unified_notes(user_id, start_date=start_date, end_date=end_date, limit=limit, desc=False)
     timeline = []
     for entry in entries:
         text = entry.get('clean_text') or ''
@@ -554,17 +571,17 @@ def get_timeline(user_id, start_date, end_date=None, limit=40, include_reminders
         timeline.append({
             'date': entry['entry_date'],
             'time': time_label,
-            'source_type': 'journal',
+            'source_type': 'note' if entry.get('origin') == 'post' else 'journal',
             'id': entry['id'],
-            'title': f"{time_label} {entry['kind']}" + (f"｜{entry['mood']}" if entry.get('mood') else ''),
+            'title': f"{time_label} 随记" + (f"｜{entry['mood']}" if entry.get('mood') else ''),
             'snippet': text[:400],
-            'url': f"/agent?date={entry['entry_date']}#journal-{entry['id']}",
+            'url': entry.get('url') or f"/agent?date={entry['entry_date']}",
         })
 
     start_utc, end_utc = _date_bounds_utc(start_date, end_date)
     settings = get_companion_settings(user_id)
     scope_cond, scope_params = build_companion_scope(user_id, settings, longterm=False, prefix='p.')
-    conds = scope_cond + ['p.created_at >= ?', 'p.created_at < ?']
+    conds = scope_cond + ["COALESCE(p.type, 'post') != 'note'", 'p.created_at >= ?', 'p.created_at < ?']
     params = [*scope_params, start_utc, end_utc]
     with get_db_context() as conn:
         rows = conn.execute(

@@ -14,12 +14,12 @@ from backend.models import (
 )
 from backend.models.agent_platform import (
     list_goals,
-    list_journal_entries,
     record_agent_run,
     update_schedule_run,
 )
 from backend.services.agent.models import ROLE_CHAT, ROLE_REASON, resolve_role_provider
 from backend.services.agent.notify import send_user_notification
+from backend.services.agent.notes import list_unified_notes
 from backend.utils.timezone import DEFAULT_FMT, local_now, local_to_utc
 
 logger = logging.getLogger(__name__)
@@ -69,12 +69,12 @@ def _on_this_day(user_id, today):
 
 def _empty_journal_streak(user_id, today):
     """计算距离最近一次历史记录连续断档的天数；从未记过的新用户返回 0（不催更）。"""
-    with get_db_context() as conn:
-        row = conn.execute(
-            "SELECT MAX(entry_date) AS last_d FROM journal_entries WHERE user_id = ? AND entry_date < ?",
-            (user_id, today.isoformat()),
-        ).fetchone()
-    last_d = row['last_d'] if row else None
+    recent = list_unified_notes(
+        user_id, start_date=(today - timedelta(days=14)).isoformat(),
+        end_date=(today - timedelta(days=1)).isoformat(), limit=200, desc=True,
+    )
+    dates = sorted({e.get('entry_date') for e in recent if e.get('entry_date')}, reverse=True)
+    last_d = dates[0] if dates else None
     if not last_d:
         return 0
     try:
@@ -111,7 +111,7 @@ def generate_agent_briefing(user_id, kind, provider=None, push=True, save_to_cha
 
     if kind == 'morning':
         yesterday = (today - timedelta(days=1)).isoformat()
-        y_entries = list_journal_entries(user_id, start_date=yesterday, end_date=yesterday, limit=20)
+        y_entries = list_unified_notes(user_id, start_date=yesterday, end_date=yesterday, limit=20)
         y_lines = '\n'.join(f"- [{e['kind']}] {e['clean_text'][:200]}" for e in y_entries) or '（昨天没有日常速记）'
         goals_text = _goals_lines(user_id)
         reminders_text = _today_reminders_text(user_id, today)
@@ -146,7 +146,7 @@ def generate_agent_briefing(user_id, kind, provider=None, push=True, save_to_cha
         push_text = text
 
     elif kind == 'evening':
-        e_entries = list_journal_entries(user_id, start_date=today_str, end_date=today_str, limit=30)
+        e_entries = list_unified_notes(user_id, start_date=today_str, end_date=today_str, limit=30)
         streak = _empty_journal_streak(user_id, today)
         if not e_entries:
             if streak >= 3:
@@ -179,7 +179,7 @@ def generate_agent_briefing(user_id, kind, provider=None, push=True, save_to_cha
     else:  # weekly
         start_date = (today - timedelta(days=today.weekday())).isoformat()
         end_date = today_str
-        entries = list_journal_entries(user_id, start_date=start_date, end_date=end_date, limit=200)
+        entries = list_unified_notes(user_id, start_date=start_date, end_date=end_date, limit=200)
         goals_text = _goals_lines(user_id)
         tag_counter = Counter(t for e in entries for t in (e.get('tags') or []))
         mood_counter = Counter(e['mood'] for e in entries if e.get('mood'))

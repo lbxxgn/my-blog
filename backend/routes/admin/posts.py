@@ -239,6 +239,9 @@ def new_post():
         title = raw_title
         content = request.form.get('content')
         content_format = _normalize_content_format(request.form.get('content_format'))
+        note_type = request.form.get('type', 'post')
+        if note_type not in ('post', 'note'):
+            note_type = 'post'
         is_published = request.form.get('is_published') is not None
         category_id = request.form.get('category_id')
         if category_id == '':
@@ -298,14 +301,14 @@ def new_post():
         author_id = session.get('user_id')
 
         # 创建文章
-        post_id = create_post(title, content, is_published, category_id, author_id, access_level, access_password, content_format=content_format)
+        post_id = create_post(title, content, is_published, category_id, author_id, access_level, access_password, type=note_type, content_format=content_format)
         if post_id and publish_at:
             with get_db_context() as conn:
                 conn.execute('UPDATE posts SET publish_at = ? WHERE id = ?', (publish_at, post_id))
                 conn.commit()
 
         # 如果原标题为空，后台异步调用AI生成更好的标题（持久化任务队列）
-        if not raw_title and post_id:
+        if not raw_title and post_id and note_type != 'note':
             from backend.services.task_queue import enqueue
             enqueue('ai_title', {
                 'post_id': post_id,
@@ -341,6 +344,13 @@ def new_post():
         tag_names = _parse_tag_names(request.form.get('tags', ''))
         if tag_names and tag_names[0]:
             set_post_tags(post_id, tag_names)
+        if note_type == 'note' and post_id:
+            from backend.services.agent.notes import set_post_metadata
+            set_post_metadata(post_id, {
+                'kind': request.form.get('kind') or 'moment',
+                'mood': request.form.get('mood') or '',
+                'source': 'quick_note',
+            })
 
         if is_published:
             flash('文章发布成功', 'success')

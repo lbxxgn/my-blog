@@ -19,7 +19,6 @@ from backend.models import (
 from backend.models.agent_platform import (
     add_agent_reminder,
     get_agent_reminder,
-    list_journal_entries,
     update_agent_preferences,
 )
 from backend.models.db import get_db_context
@@ -73,10 +72,10 @@ class TestSearchGatewayAndTriggers:
         assert any(i['id'] == pid and i['source_type'] == 'blog' for i in r_post)
         r_doc = search_records(uid, '发酵温度 二十六度', scopes=['knowledge'], limit=5)
         assert any(i['id'] == doc_id and i['source_type'] == 'knowledge' for i in r_doc)
-        r_j = search_records(uid, '厨房 乡村面包 耳朵', scopes=['journal'], limit=5)
-        assert any(i['source_type'] == 'journal' and i['id'] == eid for i in r_j)
+        r_j = search_records(uid, '厨房 乡村面包 耳朵', scopes=['journal'], limit=5, include_private_notes=True)
+        assert any(i['source_type'] in ('journal', 'note') and i['id'] == eid for i in r_j)
         r_only_blog = search_records(uid, '乡村面包', scopes=['blog'], limit=5)
-        assert all(i['source_type'] == 'blog' for i in r_only_blog)
+        assert all(i['source_type'] in ('blog', 'note') for i in r_only_blog)
 
         # 删除后 FTS 触发器同步清除
         with get_db_context() as conn:
@@ -211,7 +210,8 @@ class TestAgentActionsAndChatTools:
 
         res2 = chat_general(uid, '记录一下今天傍晚散步看到晚霞特别好看', mode='chat', provider=_JournalToolProvider())
         assert any(a.get('action') == 'journal' for a in res2['tool_actions'])
-        entries = list_journal_entries(uid, limit=20)
+        from backend.services.agent.notes import list_unified_notes
+        entries = list_unified_notes(uid, limit=20)
         assert any('晚霞' in e['clean_text'] for e in entries)
         with get_db_context() as conn:
             row = conn.execute("SELECT payload FROM background_tasks WHERE kind='companion_memory_reflect' ORDER BY id DESC LIMIT 1").fetchone()
@@ -333,11 +333,12 @@ class TestVoiceJournalAndApiKey:
             raise RuntimeError('ASR service timeout')
         monkeypatch.setattr('backend.ai_services.asr.transcribe_audio', _boom)
         _login(client, test_user)
-        before = len(list_journal_entries(test_user['id'], limit=50))
+        from backend.services.agent.notes import list_unified_notes
+        before = len(list_unified_notes(test_user['id'], limit=50))
         resp = client.post('/api/agent/voice', data={'audio': (io.BytesIO(b'bad'), 'bad.webm')},
                            content_type='multipart/form-data')
         assert resp.status_code == 502 and '语音识别失败' in resp.get_json()['error']
-        assert len(list_journal_entries(test_user['id'], limit=50)) == before
+        assert len(list_unified_notes(test_user['id'], limit=50)) == before
 
     def test_api_key_can_write_journal_without_session(self, client, test_user):
         from backend.models.users import generate_api_key
@@ -345,7 +346,8 @@ class TestVoiceJournalAndApiKey:
         resp = client.post('/api/agent/journal', json={'content': '通过快捷指令 API Key 写入的一句记录。'},
                            headers={'X-API-Key': key})
         assert resp.status_code in (200, 201) and resp.get_json()['success'] is True
-        assert any('快捷指令' in e['clean_text'] for e in list_journal_entries(test_user['id'], limit=10))
+        from backend.services.agent.notes import list_unified_notes
+        assert any('快捷指令' in e['clean_text'] for e in list_unified_notes(test_user['id'], limit=10))
 
         bad = client.post('/api/agent/journal', json={'content': 'x'}, headers={'X-API-Key': 'invalid-key'})
         assert bad.status_code == 401

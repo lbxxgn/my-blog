@@ -37,6 +37,9 @@
                                         {% if post.type == 'note' %}
                                             <span class="note-badge">笔记</span>
                                         {% endif %}
+                                        {% if post.access_level == 'private' %}
+                                            <span class="note-badge">私密</span>
+                                        {% endif %}
                                         {{ post.title }}
                                     </h2>
                                     <div class="post-meta">
