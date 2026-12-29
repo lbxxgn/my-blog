@@ -70,7 +70,7 @@ def upgrade_env(tmp_path):
     real_sleep = shutil.which('sleep')
     nohup_fast_stub = f'''#!/usr/bin/env bash
 echo "NOHUP CALLED: $@" >> "$FAKE_DIR/nohup.log"
-exec {real_sleep} 0.05
+exec {real_sleep} 2
 '''
     scripts = {
         'systemctl': SYSTEMCTL_STUB,
@@ -188,7 +188,27 @@ def test_verify_rejects_orphan_port_owner_when_unit_failed(upgrade_env):
     (fake / 'active').write_text('0')
     (fake / 'port_pids').write_text('99999\n')
 
-    proc = run_functions(env, 'verify_upgrade; echo "RC=$?"')
+    proj = fake / 'proj'
+    (proj / 'static').mkdir(parents=True)
+    (proj / 'static' / 'manifest.json').write_text('{"x": 1}', encoding='utf-8')
+    for rel in (
+        'static/js/shortcuts.js',
+        'static/js/draft-sync.js',
+        'backend/models/draft.py',
+        'backend/routes/drafts.py',
+        'backend/tasks/image_optimization_task.py',
+    ):
+        p = proj / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch()
+
+    body = (
+        f'PROJECT_ROOT={shlex.quote(str(proj))}\n'
+        'export PROJECT_ROOT\n'
+        'python3() { echo 2; }\n'
+        'verify_upgrade; echo "RC=$?"'
+    )
+    proc = run_functions(env, body)
 
     assert 'RC=1' in proc.stdout, proc.stdout + proc.stderr
     assert 'systemd 服务未处于 active' in proc.stdout

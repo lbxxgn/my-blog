@@ -363,17 +363,19 @@ verify_upgrade() {
             log_info "✓ systemd 服务运行正常，端口5001监听中"
         else
             log_error "systemd 服务未处于 active 或端口5001未监听"
-            ((errors++))
+            errors=$((errors + 1))
         fi
     elif ! lsof -ti:5001 > /dev/null 2>&1; then
         log_error "应用未在端口5001运行"
-        ((errors++))
+        errors=$((errors + 1))
     else
         log_info "✓ 应用运行正常"
     fi
 
     # 2. 检查数据库表
-    source .venv/bin/activate
+    if [ -f .venv/bin/activate ]; then
+        source .venv/bin/activate
+    fi
     export DATABASE_URL="${DATABASE_URL:-sqlite:///db/simple_blog.db}"
 
     tables_exist=$(python3 -c "
@@ -395,21 +397,21 @@ print(count)
         log_info "✓ 数据库表已创建"
     else
         log_error "数据库表未正确创建"
-        ((errors++))
+        errors=$((errors + 1))
     fi
 
     # 3. 检查manifest文件
     if [ -f "$PROJECT_ROOT/static/manifest.json" ]; then
-        manifest_count=$(python3 -c "import json; print(len(json.load(open('static/manifest.json'))))" 2>/dev/null || echo "0")
+        manifest_count=$(python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))))" "$PROJECT_ROOT/static/manifest.json" 2>/dev/null || echo "0")
         if [ "$manifest_count" -gt 0 ]; then
             log_info "✓ Manifest已生成 ($manifest_count 个资源)"
         else
             log_error "Manifest文件为空或无效"
-            ((errors++))
+            errors=$((errors + 1))
         fi
     else
         log_error "Manifest文件不存在"
-        ((errors++))
+        errors=$((errors + 1))
     fi
 
     # 4. 检查静态资源可访问性
@@ -434,7 +436,7 @@ print(count)
             log_info "✓ $file"
         else
             log_error "✗ $file 缺失"
-            ((errors++))
+            errors=$((errors + 1))
         fi
     done
 
