@@ -88,6 +88,7 @@
                     <li><a href="{{ url_for('admin.admin_dashboard') }}">内容</a></li>
                     <li><a href="{{ url_for('knowledge.index') }}">知识库</a></li>
                     <li><a href="{{ url_for('review.review_page') }}">回顾</a></li>
+                    <li><a href="{{ url_for('agent.agent_page') }}" class="{% if request.path == '/agent' %}active{% endif %}">日常速记</a></li>
                     {% if session.get('role') == 'admin' %}
                     <li class="dropdown">
                         <button type="button" class="dropdown-toggle" aria-expanded="false">
@@ -113,6 +114,8 @@
                             <span class="user-icon">👤</span> <span class="dropdown-arrow">▼</span>
                         </button>
                         <ul class="dropdown-menu">
+                            <li><a href="{{ url_for('agent.agent_page') }}">日常速记与行动</a></li>
+                            <li><a href="{{ url_for('companion.companion_page') }}">和{{ companion_name }}聊聊</a></li>
                             <li><a href="{{ url_for('auth.change_password') }}">修改密码</a></li>
                             <li><a href="{{ url_for('auth.logout') }}">退出</a></li>
                         </ul>
@@ -142,6 +145,7 @@
                     </div>
                     <div class="admin-sidebar-group">
                         <span class="admin-sidebar-label">工具</span>
+                        <a href="{{ url_for('agent.agent_page') }}" class="{% if request.path == '/agent' %}active{% endif %}">日常速记与行动</a>
                         <a href="{{ url_for('knowledge.index') }}">知识库</a>
                         <a href="{{ url_for('review.review_page') }}">回顾</a>
                         <a href="{{ url_for('companion.companion_admin_page') }}" class="{% if request.path == '/admin/companion' %}active{% endif %}" {% if request.path == '/admin/companion' %}aria-current="page"{% endif %}>{{ companion_name }}设置</a>
