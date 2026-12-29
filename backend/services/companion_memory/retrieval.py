@@ -1,7 +1,10 @@
 """伴侣长期记忆：工具调用、向量检索、显式记忆指令、反思整理与回复反馈。 - retrieval"""
 
+import hashlib
 import logging
 import sqlite3
+import threading
+import time
 from backend.models import (
     get_memory_state,
     list_style_rules,
@@ -33,9 +36,42 @@ def _embed_with_model_name(user_id, text, model_name=''):
     return vector, (model_name or model)
 
 
+_QUERY_EMB_CACHE = {}
+_QUERY_EMB_LOCK = threading.Lock()
+_QUERY_EMB_TTL = 60.0
+
+
+def clear_query_embedding_cache():
+    with _QUERY_EMB_LOCK:
+        _QUERY_EMB_CACHE.clear()
+
+
+def _cached_query_embedding(user_id, text):
+    key_text = (text or '')[:1500]
+    if not key_text.strip():
+        return None, ''
+    cache_key = (user_id, hashlib.sha256(key_text.encode('utf-8')).hexdigest())
+    now = time.monotonic()
+    with _QUERY_EMB_LOCK:
+        hit = _QUERY_EMB_CACHE.get(cache_key)
+        if hit and hit[2] > now:
+            return hit[0], hit[1]
+    vector, model = _embed_memory_text(user_id, key_text)
+    if vector:
+        with _QUERY_EMB_LOCK:
+            if len(_QUERY_EMB_CACHE) >= 256:
+                expired = [k for k, v in _QUERY_EMB_CACHE.items() if v[2] <= now]
+                for k in expired:
+                    _QUERY_EMB_CACHE.pop(k, None)
+                if len(_QUERY_EMB_CACHE) >= 256:
+                    _QUERY_EMB_CACHE.pop(next(iter(_QUERY_EMB_CACHE)))
+            _QUERY_EMB_CACHE[cache_key] = (vector, model, now + _QUERY_EMB_TTL)
+    return vector, model
+
+
 def recall_relevant_memories(user_id, query, limit=10, categories=None, exclude_ids=None, include_history=False):
     """词法 + 可选向量 + 重要度 + 行为计数的混合召回（支持查历史时序版本）。"""
-    query_vector, _ = _embed_memory_text(user_id, query) if query else (None, '')
+    query_vector, _ = _cached_query_embedding(user_id, query) if query else (None, '')
     try:
         rows = recall_agent_memories(
             user_id, query, limit=limit, query_vector=query_vector,
@@ -61,7 +97,8 @@ def build_agent_memory_context(user_id, message, prior_user_context='', exclude_
     query = f'{prior_user_context}\n{message}'.strip() or message
     try:
         core_profile = (get_memory_state(user_id, 'core_profile', '') or '').strip()[:600]
-    except Exception:
+    except Exception as exc:
+        logger.warning('伴侣 core_profile 读取失败: user=%s error=%s', user_id, exc)
         core_profile = ''
 
     try:
@@ -78,7 +115,7 @@ def build_agent_memory_context(user_id, message, prior_user_context='', exclude_
             categories=['event'], exclude_ids=exclude_set,
         )
     except Exception as exc:
-        logger.info('伴侣记忆上下文读取跳过: %s', exc)
+        logger.warning('伴侣记忆上下文读取失败（本轮记忆注入将为空）: user=%s error=%s', user_id, exc)
         pinned_rows, sem_rows, ev_rows = [], [], []
 
     seen = set(exclude_set)
@@ -126,16 +163,6 @@ def build_agent_memory_context(user_id, message, prior_user_context='', exclude_
             text = f"{r['condition']}：{text}"
         style_lines.append(text)
 
-    implicit_lines = []
-    try:
-        from backend.models import list_companion_assertions
-        for a in list_companion_assertions(user_id, status='confirmed', limit=20):
-            text = (a.get('assertion_text') or '').strip()
-            if text and len(implicit_lines) < 2 and not any(text[:10] in ln for ln in style_lines):
-                implicit_lines.append(text[:120])
-    except Exception:
-        pass
-
     lines = []
     if core_profile:
         lines.append(
@@ -162,12 +189,6 @@ def build_agent_memory_context(user_id, message, prior_user_context='', exclude_
             + '\n'.join(f'- {ln}' for ln in style_lines)
         )
 
-    if implicit_lines:
-        lines.append(
-            '你平时从 TA 那里留意到的小习惯（是你自己的观察，不是 TA 下的指令）：\n'
-            + '\n'.join(f'- {ln}' for ln in implicit_lines)
-        )
-
     non_pinned_ids = [m['id'] for m in merged if not m.get('pinned')]
     if non_pinned_ids:
         try:
@@ -185,14 +206,6 @@ def build_agent_memory_context(user_id, message, prior_user_context='', exclude_
         }
         for m in examples
     ]
-    if style_examples:
-        ex_block = '\n'.join(
-            f"对方说：{e['user'][:80]}\n你当时这样回得挺好：{e['assistant'][:200]}"
-            for e in style_examples if e['user']
-        )
-        if ex_block:
-            lines.append('这两次回复的感觉对方挺受用，可以学那个劲儿（别照抄内容）：\n' + ex_block)
-
     return {
         'text': ('<agent_memories>\n' + '\n\n'.join(lines) + '\n</agent_memories>') if lines else '',
         'style_examples': style_examples,

@@ -11,15 +11,16 @@ from .common import (
     _clean,
     _int_ids,
     _json_dict,
-    _provider,
     _string_list,
     _think,
+    _json_mode,
 )
 
 
 def analyze_observation_chunk(user_id, post, author_chunk, context_only_text,
                               chunk_index, chunk_count, provider=None):
-    provider = _provider(user_id, provider)
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast', provider=provider)
     prompt = f"""请做“作者原文细读与噪声分离”。这是第 {chunk_index}/{chunk_count} 个正文片段，只从 author_text 中提取作者本人的明确表达或具体经历。
 
 记录标题：{post.get('title') or '未命名记录'}
@@ -69,7 +70,7 @@ context_only 中是引用或代码，只帮助理解上下文，绝不能把其�
         ),
         temperature=0.2,
         max_tokens=1800,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     source_class = data.get('source_class') if data.get('source_class') in SOURCE_CLASSES else 'mixed'
@@ -107,7 +108,8 @@ def _clean_loop_for_prompt(loop):
 
 
 def propose_hypothesis_updates(user_id, observations, existing_hypotheses, assertions, provider=None):
-    provider = _provider(user_id, provider)
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast', provider=provider)
     obs_text = '\n'.join(
         f"ID {item['id']}｜{item['observed_at']}｜{item['kind']}｜权重 {item['weight']:.2f}｜情境：{item['situation']}\n"
         f"  内容：{item['summary']}\n  原文：“{item['quote']}”"
@@ -189,7 +191,7 @@ def propose_hypothesis_updates(user_id, observations, existing_hypotheses, asser
         ),
         temperature=0.3,
         max_tokens=3200,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     allowed_obs = {item['id'] for item in observations}
@@ -274,7 +276,8 @@ def propose_hypothesis_updates(user_id, observations, existing_hypotheses, asser
 
 def classify_hypothesis_evidence(user_id, batch, provider=None):
     """batch: [{'hypothesis': dict, 'queries': [...], 'candidates': [...]}]"""
-    provider = _provider(user_id, provider)
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast', provider=provider)
     sections = []
     allowed = {}
     for group in batch:
@@ -325,7 +328,7 @@ def classify_hypothesis_evidence(user_id, batch, provider=None):
         ),
         temperature=0.2,
         max_tokens=3200,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     reviews = {}
@@ -365,7 +368,8 @@ def classify_hypothesis_evidence(user_id, batch, provider=None):
 
 
 def select_question_evidence(user_id, question, candidates, mode='understand', provider=None):
-    provider = _provider(user_id, provider)
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast', provider=provider)
     lines = '\n\n'.join(
         f"记录 ID {item['id']}｜日期 {item['observed_at']}｜标题：{item.get('title') or '未命名记录'}\n"
         f"作者原文候选片段：{item['snippet']}"
@@ -398,7 +402,7 @@ def select_question_evidence(user_id, question, candidates, mode='understand', p
         system_prompt='你负责个人对话前的证据筛选。宁可少选也不塞入无关回忆；只返回 JSON。',
         temperature=0.2,
         max_tokens=1400,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     allowed = {item['id']: item for item in candidates}

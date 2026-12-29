@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 def _provider_for_user(user_id, provider=None):
     if provider is not None:
         return provider
-    from backend.ai_services.companion import create_companion_provider
-    return create_companion_provider(user_id, use_chat_model=True)
+    from backend.services.agent.models import resolve_role_provider
+    return resolve_role_provider(user_id, 'reason', provider=None)
 
 
 def _apply_chat_model_override(provider, model_name):

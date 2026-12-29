@@ -35,6 +35,7 @@ def enqueue_companion_analysis(post_id, user_id=None):
             'companion_observe',
             {'user_id': user_id, 'post_id': post_id},
             dedupe_key=f'companion-observe:{user_id}:{post_id}',
+            priority=7,
         )
     except Exception as exc:
         logger.warning('伴侣深度观察任务入队失败: post=%s error=%s', post_id, exc)

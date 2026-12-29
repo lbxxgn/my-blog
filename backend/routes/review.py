@@ -198,6 +198,6 @@ def api_review_weekly_generate():
     _set_weekly_task(user_id, status='running', doc_id=None, url=None, error=None)
     week_key = local_now().strftime('%G-%V')
     from backend.services.task_queue import enqueue
-    enqueue('review_weekly', {'user_id': user_id}, dedupe_key=f'review:{user_id}:{week_key}')
+    enqueue('review_weekly', {'user_id': user_id}, dedupe_key=f'review:{user_id}:{week_key}', priority=3)
 
     return jsonify({'success': True, 'status': 'running'}), 202

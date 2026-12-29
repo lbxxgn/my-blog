@@ -1,7 +1,11 @@
 """个人伴侣的全屏对话、后台管理配置与私密 API。 - chat"""
 
+import json
+import queue
+import threading
+
 import logging
-from flask import jsonify, request, session
+from flask import Response, current_app, jsonify, request, session, stream_with_context
 from backend.auth_decorators import login_required
 from backend.logger import log_error
 from backend.models import (
@@ -250,3 +254,79 @@ def api_companion_general_chat():
         log_error(exc, context='个人伴侣连续对话失败', user_id=user_id)
         return jsonify({'success': False, 'error': '伴侣暂时无法回应，请稍后重试'}), 500
     return jsonify({'success': True, **result})
+
+
+@companion_bp.route('/api/companion/chat/stream', methods=['POST'])
+@login_required
+def api_companion_chat_stream():
+    """SSE 流式对话：事件格式 data: {"type": "status|delta|done|error", ...}\n\n。"""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    user_id = session['user_id']
+    post_id = data.get('post_id')
+    if post_id is not None and (isinstance(post_id, bool) or not isinstance(post_id, int) or post_id <= 0):
+        return jsonify({'success': False, 'error': '无效的记录 ID'}), 400
+    message = str(data.get('message') or '')
+    mode = data.get('mode') or 'understand'
+    compact = bool(data.get('compact'))
+    blind = bool(data.get('blind'))
+    if mode not in ('chat', 'understand', 'clarify', 'perspective', 'decision'):
+        return jsonify({'success': False, 'error': '不支持的交流方式'}), 400
+    if len(message.strip()) > 4000:
+        return jsonify({'success': False, 'error': '这条消息不能超过 4000 字'}), 400
+    if not get_companion_settings(user_id)['enabled']:
+        return jsonify({'success': False, 'error': '请先在伴侣设置中开启功能'}), 400
+
+    app = current_app._get_current_object()
+    events = queue.Queue()
+
+    def on_event(ev):
+        events.put(ev)
+
+    def worker():
+        with app.app_context():
+            try:
+                if post_id:
+                    result = chat_about_post(
+                        user_id, post_id, message=message, mode=mode, blind=blind, on_event=on_event)
+                else:
+                    result = chat_general(
+                        user_id, message=message, mode=mode, compact=compact, blind=blind, on_event=on_event)
+                events.put({'type': 'done', 'data': result})
+            except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
+                events.put({'type': 'error', 'error': str(exc)})
+            except Exception as exc:
+                logger.warning('SSE 对话流执行失败: %s', exc)
+                events.put({'type': 'error', 'error': '伴侣暂时无法回应，请稍后重试'})
+
+    thread = threading.Thread(target=worker, name=f'companion-sse-{user_id}', daemon=True)
+    thread.start()
+
+    def stream():
+        yield ': connected\n\n'
+        while True:
+            try:
+                item = events.get(timeout=25)
+            except queue.Empty:
+                yield ': keepalive\n\n'
+                if not thread.is_alive():
+                    break
+                continue
+            etype = item.get('type')
+            if etype == 'done':
+                yield 'data: ' + json.dumps({'type': 'done', 'result': item['data']}, ensure_ascii=False) + '\n\n'
+                break
+            if etype == 'error':
+                yield 'data: ' + json.dumps({'type': 'error', 'error': item.get('error')}, ensure_ascii=False) + '\n\n'
+                break
+            yield 'data: ' + json.dumps(item, ensure_ascii=False) + '\n\n'
+
+    return Response(
+        stream_with_context(stream()),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache, no-transform',
+            'X-Accel-Buffering': 'no',
+        },
+    )

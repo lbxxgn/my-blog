@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 _worker_lock = threading.Lock()
 _worker_thread = None
 _WORKER_ID = f'{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}'
+# 默认 15 分钟租约（大于 gunicorn --timeout 300s，避免存活长任务被重复领取）
+LEASE_TIMEOUT_SECONDS = int(os.environ.get('TASK_LEASE_TIMEOUT_SECONDS', '900'))
 
 
 def _utcnow_naive():
@@ -29,17 +31,17 @@ def _now_sql():
     return _utcnow_naive().strftime('%Y-%m-%d %H:%M:%S')
 
 
-def enqueue(kind, payload, dedupe_key=None, delay_seconds=0, max_attempts=3):
+def enqueue(kind, payload, dedupe_key=None, delay_seconds=0, max_attempts=3, priority=5):
     """写入任务；重复 dedupe_key 返回 None。表不存在时返回 None。"""
     run_after = (_utcnow_naive() + timedelta(seconds=delay_seconds)).strftime('%Y-%m-%d %H:%M:%S')
     try:
         with get_db_context() as conn:
             cur = conn.execute(
                 '''
-                INSERT INTO background_tasks (kind, dedupe_key, payload, max_attempts, run_after)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO background_tasks (kind, dedupe_key, payload, max_attempts, run_after, priority)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ''',
-                (kind, dedupe_key, json.dumps(payload, ensure_ascii=False), max_attempts, run_after),
+                (kind, dedupe_key, json.dumps(payload, ensure_ascii=False), max_attempts, run_after, int(priority)),
             )
             return cur.lastrowid
     except Exception as e:
@@ -47,14 +49,35 @@ def enqueue(kind, payload, dedupe_key=None, delay_seconds=0, max_attempts=3):
         return None
 
 
+def _reclaim_stale_running(conn):
+    """回收租约超时的 running 任务；未超重试上限的重新排队，其余标记 failed 释放去重键。"""
+    now = _now_sql()
+    cutoff = (_utcnow_naive() - timedelta(seconds=LEASE_TIMEOUT_SECONDS)).strftime('%Y-%m-%d %H:%M:%S')
+    conn.execute(
+        '''UPDATE background_tasks
+           SET status='failed', last_error='任务租约超时且已达最大重试次数',
+               locked_at=NULL, locked_by=NULL, updated_at=?
+           WHERE status='running' AND locked_at < ? AND attempts >= max_attempts''',
+        (now, cutoff),
+    )
+    conn.execute(
+        '''UPDATE background_tasks
+           SET status='pending', run_after=?, last_error='任务租约超时，重新排队',
+               locked_at=NULL, locked_by=NULL, updated_at=?
+           WHERE status='running' AND locked_at < ? AND attempts < max_attempts''',
+        (now, now, cutoff),
+    )
+
+
 def _claim_next():
     with get_db_context() as conn:
         conn.execute('BEGIN IMMEDIATE')
+        _reclaim_stale_running(conn)
         row = conn.execute(
             '''
             SELECT * FROM background_tasks
-            WHERE status = 'pending' AND run_after <= ?
-            ORDER BY id LIMIT 1
+            WHERE status = 'pending' AND run_after <= ? AND attempts < max_attempts
+            ORDER BY priority DESC, run_after ASC, id ASC LIMIT 1
             ''',
             (_now_sql(),),
         ).fetchone()
@@ -81,7 +104,7 @@ def _finish(task, error=None):
     with get_db_context() as conn:
         if error is None:
             conn.execute(
-                "UPDATE background_tasks SET status='done', last_error=NULL, updated_at=? WHERE id=?",
+                "UPDATE background_tasks SET status='done', last_error=NULL, locked_at=NULL, locked_by=NULL, updated_at=? WHERE id=?",
                 (_now_sql(), task['id']),
             )
             return
@@ -89,7 +112,7 @@ def _finish(task, error=None):
         max_attempts = task['max_attempts']
         if attempts >= max_attempts:
             conn.execute(
-                "UPDATE background_tasks SET status='failed', last_error=?, updated_at=? WHERE id=?",
+                "UPDATE background_tasks SET status='failed', last_error=?, locked_at=NULL, locked_by=NULL, updated_at=? WHERE id=?",
                 (str(error)[:2000], _now_sql(), task['id']),
             )
         else:
@@ -97,7 +120,7 @@ def _finish(task, error=None):
             run_after = (_utcnow_naive() + timedelta(seconds=delay)).strftime('%Y-%m-%d %H:%M:%S')
             conn.execute(
                 '''UPDATE background_tasks
-                   SET status='pending', last_error=?, run_after=?, updated_at=?
+                   SET status='pending', last_error=?, run_after=?, locked_at=NULL, locked_by=NULL, updated_at=?
                    WHERE id=?''',
                 (str(error)[:2000], run_after, _now_sql(), task['id']),
             )
@@ -140,10 +163,17 @@ def _run_task(app, task):
         from backend.services.companion_memory import run_memory_reflection_task
         run_memory_reflection_task(
             payload['user_id'], payload.get('user_message', ''),
-            payload.get('assistant_reply', ''), payload.get('conversation_id'))
+            payload.get('assistant_reply', ''), payload.get('conversation_id'),
+            prior_tool_actions=payload.get('prior_tool_actions'))
     elif kind == 'companion_memory_dream':
         from backend.services.companion_dream import run_memory_dream_task
         run_memory_dream_task(payload['user_id'])
+    elif kind == 'agent_briefing':
+        from backend.services.agent.briefings import run_scheduled_briefing_task
+        run_scheduled_briefing_task(payload['user_id'], payload['kind'], payload.get('run_key'))
+    elif kind == 'agent_reminder':
+        from backend.services.agent.notify import dispatch_reminder_by_id
+        dispatch_reminder_by_id(payload['reminder_id'])
     else:
         raise ValueError(f'unknown task kind: {kind}')
 

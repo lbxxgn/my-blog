@@ -38,6 +38,28 @@ def _ai_configured(user_id):
     return bool(config and config.get('ai_tag_generation_enabled') and config.get('ai_api_key'))
 
 
+def _pending_migration_versions():
+    """返回尚未执行的数据库迁移版本号；无法查询时不误判为待迁移。"""
+    try:
+        from backend.migrations import MIGRATIONS
+        from backend.models import get_db_context
+        with get_db_context() as conn:
+            applied = {row[0] for row in conn.execute('SELECT version FROM schema_migrations').fetchall()}
+    except Exception as exc:
+        logger.warning('查询数据库迁移状态失败: %s', exc)
+        return []
+    return [item[0] for item in MIGRATIONS if item[0] not in applied]
+
+
+def _fallback_profile(user_id):
+    return {
+        'user_id': user_id, 'status': 'unavailable', 'content': '', 'content_html': '',
+        'sources': [], 'source_count': 0, 'decision_count': 0, 'memory_count': 0,
+        'profile_card_count': 0, 'is_stale': False, 'paragraphs': [],
+        'change_summary': [], 'error': None, 'updated_at': None, 'material_summary': '',
+    }
+
+
 def _review_for_page(review):
     review = dict(review)
     review['content_html'] = (
@@ -60,14 +82,25 @@ def companion_page():
             selected_post = get_companion_post(user_id, post_id, settings=settings)
         except CompanionContentError as exc:
             flash(str(exc), 'error')
+    pending_migrations = _pending_migration_versions()
+    if pending_migrations:
+        profile = _fallback_profile(user_id)
+        hypotheses = []
+        profile_versions = []
+        selected_post = None
+    else:
+        profile = profile_payload(user_id)
+        hypotheses = list_companion_hypotheses(
+            user_id, statuses=['supported', 'confirmed', 'contested'], limit=30)
+        profile_versions = list_companion_profile_versions(user_id, limit=6)
     return render_template(
         'companion.html',
         settings=settings,
         selected_post=selected_post,
-        profile=profile_payload(user_id),
-        hypotheses=list_companion_hypotheses(
-            user_id, statuses=['supported', 'confirmed', 'contested'], limit=30),
-        profile_versions=list_companion_profile_versions(user_id, limit=6),
+        profile=profile,
+        hypotheses=hypotheses,
+        profile_versions=profile_versions,
+        migration_pending=pending_migrations,
         ai_configured=_ai_configured(user_id),
     )
 
@@ -77,6 +110,20 @@ def companion_page():
 def companion_admin_page():
     """管理后台中的伴侣配置、原始线索纠正与理解维护。"""
     user_id = session['user_id']
+    pending_migrations = _pending_migration_versions()
+    if pending_migrations:
+        return render_template(
+            'admin/companion.html',
+            settings=get_companion_settings(user_id),
+            profile=_fallback_profile(user_id),
+            reviews=[],
+            current_period=current_companion_period(),
+            ai_configured=_ai_configured(user_id),
+            categories=get_all_categories(post_type='blog', only_with_posts=True, space='blog'),
+            tags=get_all_tags(post_type='blog'),
+            assertions=[], hypotheses=[], profile_versions=[],
+            migration_pending=pending_migrations,
+        )
     return render_template(
         'admin/companion.html',
         settings=get_companion_settings(user_id),
@@ -90,6 +137,7 @@ def companion_admin_page():
         hypotheses=list_companion_hypotheses(
             user_id, statuses=['supported', 'confirmed', 'contested'], limit=30),
         profile_versions=list_companion_profile_versions(user_id, limit=6),
+        migration_pending=[],
     )
 
 
@@ -103,7 +151,7 @@ def api_companion_settings():
     for key in ('excluded_category_ids', 'excluded_tag_ids'):
         if key in data and not isinstance(data[key], list):
             return jsonify({'success': False, 'error': f'{key} 应为 ID 数组'}), 400
-    for key in ('persona_prompt', 'chat_thinking_level', 'chat_model', 'preferred_name', 'about_user'):
+    for key in ('persona_prompt', 'chat_thinking_level', 'chat_model', 'fast_model', 'reason_model', 'preferred_name', 'about_user'):
         if key in data and not isinstance(data[key], str):
             return jsonify({'success': False, 'error': f'{key} 应为字符串'}), 400
     try:
@@ -118,6 +166,8 @@ def api_companion_settings():
             persona_prompt=data.get('persona_prompt', current.get('persona_prompt', '')),
             chat_thinking_level=data.get('chat_thinking_level', current.get('chat_thinking_level', 'auto')),
             chat_model=data.get('chat_model', current.get('chat_model', '')),
+            fast_model=data.get('fast_model', current.get('fast_model', '')),
+            reason_model=data.get('reason_model', current.get('reason_model', '')),
             preferred_name=data.get('preferred_name', current.get('preferred_name', '')),
             about_user=data.get('about_user', current.get('about_user', '')),
         )

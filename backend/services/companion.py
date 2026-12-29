@@ -102,7 +102,7 @@ def conversation_payload(user_id, post_id, limit=100):
     }
 
 
-def chat_about_post(user_id, post_id, message='', mode='understand', provider=None, blind=False):
+def chat_about_post(user_id, post_id, message='', mode='understand', provider=None, blind=False, on_event=None):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
@@ -110,7 +110,7 @@ def chat_about_post(user_id, post_id, message='', mode='understand', provider=No
     post = get_companion_post(user_id, post_id, settings=settings)
     try:
         return run_deep_chat(
-            user_id, message, mode=mode, provider=provider, post=post, compact=False, blind=bool(blind))
+            user_id, message, mode=mode, provider=provider, post=post, compact=False, blind=bool(blind), on_event=on_event)
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc
 
@@ -155,7 +155,7 @@ def find_related_records(user_id, query, exclude_post_id=None, limit=4):
         config = get_embedding_config(user_id)
         if config and config.get('enabled') and config.get('api_key'):
             vector = embed_text((query or '')[:2000], config)
-            matches = search_similar(vector, top_k=max(limit * 4, 12), source_types=['post'])
+            matches = search_similar(vector, top_k=max(limit * 4, 12), source_types=['post'], model=config.get('model'))
             for _source_type, post_id, score in matches:
                 if post_id in seen:
                     continue
@@ -215,12 +215,12 @@ def _decision_history_context(user_id, limit=6):
     return '\n'.join(lines)
 
 
-def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False):
+def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False, on_event=None):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
     try:
         return run_deep_chat(
-            user_id, message, mode=mode, provider=provider, compact=bool(compact), blind=bool(blind))
+            user_id, message, mode=mode, provider=provider, compact=bool(compact), blind=bool(blind), on_event=on_event)
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc

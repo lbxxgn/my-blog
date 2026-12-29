@@ -46,6 +46,8 @@ def get_companion_settings(user_id):
         'persona_prompt': '',
         'chat_thinking_level': 'auto',
         'chat_model': '',
+        'fast_model': '',
+        'reason_model': '',
         'preferred_name': '',
         'about_user': '',
     }
@@ -74,6 +76,8 @@ def get_companion_settings(user_id):
         thinking_level if thinking_level in ('auto', 'off', 'low', 'high', 'max') else 'auto')
     result['persona_prompt'] = (row['persona_prompt'] or '') if 'persona_prompt' in keys else ''
     result['chat_model'] = (row['chat_model'] or '').strip() if 'chat_model' in keys else ''
+    result['fast_model'] = (row['fast_model'] or '').strip() if 'fast_model' in keys else ''
+    result['reason_model'] = (row['reason_model'] or '').strip() if 'reason_model' in keys else ''
     result['preferred_name'] = (row['preferred_name'] or '').strip() if 'preferred_name' in keys else ''
     result['about_user'] = (row['about_user'] or '') if 'about_user' in keys else ''
     return result
@@ -83,7 +87,8 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
                               include_unpublished=False, excluded_category_ids=None,
                               excluded_tag_ids=None, proactive_enabled=None,
                               persona_prompt=None, chat_thinking_level=None, chat_model=None,
-                              preferred_name=None, about_user=None):
+                              preferred_name=None, about_user=None,
+                              fast_model=None, reason_model=None):
     current = get_companion_settings(user_id)
     excluded_categories = _int_list(
         current['excluded_category_ids'] if excluded_category_ids is None else excluded_category_ids)
@@ -101,11 +106,12 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
         if level not in ('auto', 'off', 'low', 'high', 'max'):
             raise ValueError('无效的思考强度档位')
         extra_updates['chat_thinking_level'] = level
-    if chat_model is not None:
-        model_name = str(chat_model).strip()
-        if len(model_name) > 120 or any(ch in model_name for ch in '\n\r'):
-            raise ValueError('模型名称格式不正确')
-        extra_updates['chat_model'] = model_name
+    for model_key, model_value in (('chat_model', chat_model), ('fast_model', fast_model), ('reason_model', reason_model)):
+        if model_value is not None:
+            model_name = str(model_value).strip()
+            if len(model_name) > 120 or any(ch in model_name for ch in '\n\r'):
+                raise ValueError('模型名称格式不正确')
+            extra_updates[model_key] = model_name
     if preferred_name is not None:
         name = str(preferred_name).strip()
         if len(name) > 30 or any(ch in name for ch in '\n\r'):
@@ -154,11 +160,12 @@ def build_companion_scope(user_id, settings, longterm=False, prefix=''):
         raise ValueError('无效的 SQL 表别名')
     column = lambda name: f'{prefix}{name}'
     conditions = [
+        f"{column('author_id')} = ?",
         f"{column('post_type')} = 'blog'",
         f"{column('type')} IN ('post', 'note')",
         f'{column("deleted_at")} IS NULL',
     ]
-    params = []
+    params = [user_id]
     if not settings.get('include_unpublished'):
         conditions.append(f'{column("is_published")} = 1')
     if not settings.get('include_private'):

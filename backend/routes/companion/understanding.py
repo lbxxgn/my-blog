@@ -256,5 +256,6 @@ def api_companion_noise_reinclude(post_id):
         'companion_observe',
         {'user_id': session['user_id'], 'post_id': post_id},
         dedupe_key=f'companion-observe:{session["user_id"]}:{post_id}',
+        priority=7,
     )
     return jsonify({'success': True}), 202

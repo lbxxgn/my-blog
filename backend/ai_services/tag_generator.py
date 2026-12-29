@@ -391,7 +391,8 @@ class TagGenerator:
         title: str,
         content: str,
         user_config: Dict[str, Any],
-        continuation_length: int = 500
+        continuation_length: int = 500,
+        author_context: Optional[str] = None
     ) -> Optional[Dict[str, any]]:
         """
         Continue writing from where the content left off
@@ -420,11 +421,18 @@ class TagGenerator:
             base_url = user_config.get('ai_base_url')
             llm_provider = cls.create_provider(provider, api_key, model, base_url=base_url)
 
-            result = llm_provider.continue_writing(
-                title=title,
-                content=content,
-                continuation_length=continuation_length
-            )
+            call_kwargs = {
+                'title': title, 'content': content,
+                'continuation_length': continuation_length,
+            }
+            if author_context:
+                call_kwargs['author_context'] = author_context
+            try:
+                result = llm_provider.continue_writing(**call_kwargs)
+            except TypeError:
+                result = llm_provider.continue_writing(
+                    title=title, content=content, continuation_length=continuation_length)
+
 
             return result
 

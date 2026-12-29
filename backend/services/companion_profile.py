@@ -52,6 +52,11 @@ def profile_payload(user_id):
     if profile.get('decision_count'):
         parts.append(f"{profile['decision_count']} 段选择")
     profile['material_summary'] = '、'.join(parts)
+    try:
+        from backend.services.agent.context import get_profile_snapshot
+        profile['snapshot_text'] = get_profile_snapshot(user_id)
+    except Exception:
+        profile['snapshot_text'] = ''
     return profile
 
 
@@ -194,6 +199,7 @@ def request_profile_update(user_id):
         'companion_profile',
         {'user_id': user_id},
         dedupe_key=f'companion-profile:{user_id}',
+        priority=4,
     )
     if not task_id:
         expedite_profile_task(user_id)

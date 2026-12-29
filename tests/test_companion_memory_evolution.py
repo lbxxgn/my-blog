@@ -267,8 +267,10 @@ def test_main_chat_loop_exposes_only_readonly_recall_tool(test_user):
         'persona_prompt': '',
     }
     payload, _ = generate_deep_chat_response(uid, sections, mode='chat', provider=provider)
-    assert [t['function']['name'] for t in provider.calls[0]['tools']] == ['recall_memory']
-    assert len(CHAT_MEMORY_TOOL_SPECS) == 1
+    assert [t['function']['name'] for t in provider.calls[0]['tools']] == [
+        'recall_memory', 'save_memory', 'update_memory', 'forget_memory',
+    ]
+    assert len(CHAT_MEMORY_TOOL_SPECS) == 4
     assert executor_names == ['recall_memory']
     assert provider.calls[0]['tools'] and len(provider.calls) == 2  # 只读一次即出答案，无写工具多余往返
     assert payload['reply'] == '想起来了，你老家是西宁嘛。'

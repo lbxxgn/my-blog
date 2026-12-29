@@ -23,22 +23,32 @@ __all__ = [
 ]
 
 
+def _has_posts_fts_triggers(cursor):
+    row = cursor.execute(
+        "SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'trigger' AND name IN ('posts_ai', 'posts_ad', 'posts_au')"
+    ).fetchone()
+    return bool(row and (row[0] if not isinstance(row, sqlite3.Row) else row['c']) == 3)
+
+
 def _safe_replace_post_fts(cursor, post_id, title, content):
-    """Best-effort FTS sync that does not block the primary post write path."""
+    """Best-effort FTS sync：有标准触发器时由触发器增量维护；无触发器时用官方 rebuild 命令兜底。
+
+    注意 posts_fts 是外部内容表（content='posts'），不能直接 `DELETE FROM posts_fts`。
+    """
     try:
-        cursor.execute('DELETE FROM posts_fts WHERE rowid = ?', (post_id,))
-        cursor.execute(
-            'INSERT INTO posts_fts(rowid, title, content) VALUES (?, ?, ?)',
-            (post_id, title, content)
-        )
+        if _has_posts_fts_triggers(cursor):
+            return
+        cursor.execute("INSERT INTO posts_fts(posts_fts) VALUES('rebuild')")
     except sqlite3.DatabaseError as exc:
         logger.warning('Skipping posts_fts sync for post %s: %s', post_id, exc)
 
 
 def _safe_delete_post_fts(cursor, post_id):
-    """Best-effort FTS cleanup for environments with a damaged FTS index."""
+    """Best-effort FTS cleanup；外部内容表使用 rebuild 而非普通 DELETE。"""
     try:
-        cursor.execute('DELETE FROM posts_fts WHERE rowid = ?', (post_id,))
+        if _has_posts_fts_triggers(cursor):
+            return
+        cursor.execute("INSERT INTO posts_fts(posts_fts) VALUES('rebuild')")
     except sqlite3.DatabaseError as exc:
         logger.warning('Skipping posts_fts delete for post %s: %s', post_id, exc)
 
@@ -446,14 +456,8 @@ def rebuild_fts_index():
     cursor = conn.cursor()
 
     try:
-        # Clear existing FTS data
-        cursor.execute('DELETE FROM posts_fts')
-
-        # Repopulate FTS index
-        cursor.execute('''
-            INSERT INTO posts_fts(rowid, title, content)
-            SELECT id, title, content FROM posts
-        ''')
+        # 外部内容 FTS5 使用官方 rebuild 命令清空并从 posts 重建（与触发器兼容，不会重复插入）
+        cursor.execute("INSERT INTO posts_fts(posts_fts) VALUES('rebuild')")
 
         conn.commit()
         return True

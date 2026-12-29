@@ -35,6 +35,10 @@ def mentor_comment():
     user_ai_config = get_user_ai_config(user_id)
 
     try:
+        from backend.utils.text import strip_html_tags
+        from backend.services.agent.context import build_editor_ai_context
+        clean_body = strip_html_tags(content)[:12000]
+        author_ctx = build_editor_ai_context(user_id, query_text=f'{title}\n{clean_body[:800]}')
         result = _run_structured_prompt(
             user_ai_config,
             system_prompt=(
@@ -59,7 +63,8 @@ def mentor_comment():
 文章标题：{title or '（无标题）'}
 
 文章内容：
-{content[:4000]}
+{clean_body}
+{author_ctx}
 """,
             max_tokens=700,
             temperature=0.9

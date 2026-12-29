@@ -311,7 +311,7 @@ def new_post():
                 'post_id': post_id,
                 'content': content[:3000],
                 'user_id': author_id,
-            }, dedupe_key=f'ai_title:{post_id}')
+            }, dedupe_key=f'ai_title:{post_id}', priority=8)
 
         # 更新AI历史记录
         try:
@@ -444,7 +444,7 @@ def edit_post(post_id):
                 'post_id': post_id,
                 'content': content[:3000],
                 'user_id': session.get('user_id'),
-            }, dedupe_key=f'ai_title:{post_id}')
+            }, dedupe_key=f'ai_title:{post_id}', priority=8)
 
         # 更新标签
         if tag_names and tag_names[0]:

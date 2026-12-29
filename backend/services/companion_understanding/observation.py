@@ -150,6 +150,7 @@ def schedule_consolidation(user_id, delay_seconds=120, expedite=False):
     task_id = enqueue(
         'companion_consolidate', {'user_id': user_id}, dedupe_key=key,
         delay_seconds=delay_seconds,
+        priority=4,
     )
     if expedite:
         with get_db_context() as conn:
@@ -250,7 +251,7 @@ def start_backfill_run(user_id, days=90):
         run = get_companion_understanding_run(user_id, run['id'])
         return run, True
     from backend.services.task_queue import enqueue
-    enqueue('companion_backfill_batch', {'run_id': run['id']}, dedupe_key=None)
+    enqueue('companion_backfill_batch', {'run_id': run['id']}, dedupe_key=None, priority=1)
     return run, True
 
 
@@ -293,7 +294,7 @@ def process_backfill_batch(run_id, batch_size=5):
     update_companion_understanding_run(run_id, {'cursor_id': examined_cursor})
     add_companion_run_progress(
         run_id, processed=processed, noise=noise, failed=failed, observations=observations)
-    enqueue('companion_backfill_batch', {'run_id': run_id}, dedupe_key=None)
+    enqueue('companion_backfill_batch', {'run_id': run_id}, dedupe_key=None, priority=1)
     return {'done': False, 'processed': processed, 'failed': failed}
 
 

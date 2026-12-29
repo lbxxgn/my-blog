@@ -294,12 +294,15 @@ def continue_writing():
         return jsonify({'success': False, 'error': '内容不能为空'}), 400
 
     try:
-        result = TagGenerator.continue_writing(
-            title=title,
-            content=content,
-            user_config=user_ai_config,
-            continuation_length=continuation_length
+        from backend.services.agent.context import build_editor_ai_context
+        author_ctx = build_editor_ai_context(user_id, query_text=f'{title}\n{content[-1500:]}')
+        cw_kwargs = dict(
+            title=title, content=content,
+            user_config=user_ai_config, continuation_length=continuation_length,
         )
+        if author_ctx:
+            cw_kwargs['author_context'] = author_ctx
+        result = TagGenerator.continue_writing(**cw_kwargs)
 
         if not result:
             return jsonify({'success': False, 'error': 'AI功能未启用'}), 400
@@ -352,9 +355,33 @@ def recommend_posts():
         return jsonify({'success': False, 'error': '标题和内容不能为空'}), 400
 
     try:
-        # Get all published posts
-        all_posts_data = get_all_posts(include_drafts=False)
+        # 先用统一检索预筛最相关候选（FTS/向量 RRF），再交给模型精选；检索为空时回退原列表
+        from backend.utils.text import strip_html_tags
+        from backend.services.agent.search import search_records
+        all_posts_data = get_all_posts(include_drafts=False, per_page=60)
         all_posts = all_posts_data.get('posts', [])
+        try:
+            hits = search_records(
+                user_id, f'{title} {strip_html_tags(content)[:400]}',
+                scopes=('blog',), limit=30, companion_scope=False,
+            )
+            hit_ids = [h['id'] for h in hits if h.get('id') and h['id'] != post_id]
+            if hit_ids:
+                from backend.models import get_post_by_id
+                by_id = {p['id']: p for p in all_posts}
+                ordered = []
+                for hid in hit_ids:
+                    if hid not in by_id:
+                        row = get_post_by_id(hid)
+                        if row:
+                            by_id[hid] = dict(row)
+                    if hid in by_id:
+                        ordered.append(by_id[hid])
+                seen_ids = {p['id'] for p in ordered}
+                ordered.extend(p for p in all_posts if p['id'] not in seen_ids)
+                all_posts = ordered
+        except Exception as exc:
+            logger.info('相关文章检索预筛跳过，使用默认候选: %s', exc)
 
         result = TagGenerator.recommend_related_posts(
             current_post_id=post_id,

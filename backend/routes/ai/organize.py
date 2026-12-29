@@ -10,6 +10,7 @@ from backend.models import (
 )
 from backend.auth_decorators import login_required
 from backend.logger import api_internal_error
+from backend.utils.text import strip_html_tags
 
 
 
@@ -65,7 +66,7 @@ def organize_content():
 可选分类：{', '.join(category_names) if category_names else '无'}
 当前标题：{title or '（未填写）'}
 内容：
-{content[:3000]}
+{strip_html_tags(content)[:8000]}
 """,
             max_tokens=450,
             temperature=0.2
@@ -163,9 +164,9 @@ def restructure_content():
 文章标题（仅供参考，不要输出）：{title or '（无标题）'}
 
 原文：
-{content[:6000]}
+{content[:20000]}
 """,
-            max_tokens=3000,
+            max_tokens=max(3000, min(12000, int(len(content) * 1.1)) + 500),
             temperature=0.4
         )
     except Exception as e:

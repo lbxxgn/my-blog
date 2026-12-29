@@ -64,7 +64,7 @@ def request_monthly_review(user_id, period=None):
         enqueue(
             'companion_monthly',
             {'user_id': user_id, 'period': period},
-            dedupe_key=f'companion-monthly:{user_id}:{period}',
+            dedupe_key=f'companion-monthly:{user_id}:{period}', priority=2,
         )
     return review, requested
 

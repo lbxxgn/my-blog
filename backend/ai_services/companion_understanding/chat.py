@@ -10,6 +10,7 @@ from .common import (
     _string_list,
     _think,
     merge_usage,
+    _json_mode,
 )
 from .prompts import (
     CHAT_RESPONSE_MARKER,
@@ -17,7 +18,6 @@ from .prompts import (
     MEMORY_TOOLS_GUIDE,
     _COMPANION_STYLE_GUIDE,
     _MODE_GUIDE,
-    _VOICE_EXAMPLES,
 )
 
 
@@ -31,11 +31,11 @@ def _merge_chat_turns(turns):
         content = str(item.get('content') or '').strip()
         if role not in ('user', 'assistant') or not content:
             continue
-        limit = 700 if role == 'user' else 450
+        limit = 1200 if role == 'user' else 900
         if len(content) > limit:
             content = content[:limit] + '…'
         if merged and merged[-1]['role'] == role:
-            merged[-1]['content'] = (merged[-1]['content'] + '\n' + content)[:limit + 50]
+            merged[-1]['content'] = (merged[-1]['content'] + '\n' + content)[:limit]
         else:
             merged.append({'role': role, 'content': content})
     # 历史在生成前读取，通常以“上一句 assistant 回复”结尾，后面正好接本轮 user，角色自然交替。
@@ -81,8 +81,7 @@ def _resolve_chat_thinking(override, mode, agenda_key=''):
     return 'low' if mode == 'decision' or agenda_key == 'solve' else 'off'
 
 
-def generate_deep_chat_response(user_id, sections, mode='understand', compact=False, provider=None):
-    """自然人格 + 真实多轮消息生成。默认输出纯文本（不要求 JSON，不做引号重试）。"""
+def _prepare_deep_chat_request(user_id, sections, mode='understand', compact=False, provider=None):
     explicit_provider = provider
     chat_model_override = (sections.get('chat_model') or '').strip()
     if explicit_provider is None and chat_model_override:
@@ -97,9 +96,12 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
 
     persona = (sections.get('persona_prompt') or '').strip()
     system_parts = [persona or DEFAULT_COMPANION_PERSONA, _COMPANION_STYLE_GUIDE]
+    snapshot = (sections.get('profile_snapshot') or '').strip()
     about_user = (sections.get('about_user') or '').strip()
     if about_user:
         system_parts.append(about_user)
+    if snapshot:
+        system_parts.append('以下是你目前了解的关于对方的事实摘要（动态更新，细节不硬念）：\n<profile_snapshot>\n' + snapshot + '\n</profile_snapshot>')
     system_prompt = '\n\n'.join(system_parts)
 
     history_turns = _merge_chat_turns(sections.get('history_turns') or [])
@@ -112,13 +114,15 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
     turn_notes.append('本轮回答策略：' + _chat_turn_guide(current_message, mode, compact, agenda_key))
     if sections.get('blind_mode'):
         turn_notes.append('本轮附加参考：背景里有一段独立盲评观点。你可以认同也可以不同意，只把它当一个参照，不要复述它的结构。')
+    if sections.get('context_post_ids'):
+        turn_notes.append(
+            '引用约定：正文保持自然口语，不要插入编号。只有当你的回应确实用到了上面 <related_evidence> 或假设引用里某篇记录的具体事实时，'
+            '才在整段回复最后一行单独附 [[sources:记录ID,记录ID]]（只写真正用到的，最多4个，系统会自动隐藏）；没用到就不写这一行。'
+        )
     if turn_notes:
         context_text = '\n'.join(turn_notes) + '\n\n' + context_text
 
     messages = [{'role': 'system', 'content': system_prompt}]
-    for ex_user, ex_assistant in _VOICE_EXAMPLES:
-        messages.append({'role': 'user', 'content': ex_user})
-        messages.append({'role': 'assistant', 'content': ex_assistant})
     messages.extend(history_turns)
 
     final_user = (
@@ -138,7 +142,28 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
         max_tokens = 2000 if want_long else 1600
 
     use_native = callable(getattr(provider, 'chat_messages', None))
-    tool_executor = sections.get('memory_tool_executor')
+    tool_executor = sections.get('tool_executor') or sections.get('memory_tool_executor')
+    return {
+        'provider': provider, 'messages': messages, 'system_prompt': system_prompt,
+        'final_user': final_user, 'temperature': temperature, 'max_tokens': max_tokens,
+        'thinking_level': thinking_level, 'use_native': use_native,
+        'tool_executor': tool_executor,
+    }
+
+
+def generate_deep_chat_response(user_id, sections, mode='understand', compact=False, provider=None):
+    """自然人格 + 真实多轮消息生成。默认输出纯文本（不要求 JSON，不做引号重试）。"""
+    prep = _prepare_deep_chat_request(user_id, sections, mode=mode, compact=compact, provider=provider)
+    provider = prep['provider']
+    messages = prep['messages']
+    system_prompt = prep['system_prompt']
+    final_user = prep['final_user']
+    temperature = prep['temperature']
+    max_tokens = prep['max_tokens']
+    thinking_level = prep['thinking_level']
+    use_native = prep['use_native']
+    tool_executor = prep['tool_executor']
+
     if (use_native and callable(tool_executor) and getattr(provider, 'SUPPORTS_CHAT_TOOLS', False)):
         tool_outcome = _run_tool_chat_loop(
             provider, messages, system_prompt, temperature, max_tokens,
@@ -186,6 +211,90 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
     return payload, merge_usage(results)
 
 
+def _emit_in_chunks(text, on_delta, size=24):
+    if not on_delta or not text:
+        return
+    for i in range(0, len(text), size):
+        on_delta(text[i:i + size])
+
+
+def _stream_visible_text(buf):
+    """返回当前可展示的增量正文：剥掉完整来源标记，并暂扣末尾未闭合的 [[... 片段。"""
+    cleaned = re.sub(r'\[\[sources:[0-9,\s]*\]\]', '', buf)
+    idx = cleaned.rfind('[[')
+    if idx != -1 and ']]' not in cleaned[idx:]:
+        return cleaned[:idx]
+    return cleaned
+
+
+def generate_deep_chat_stream(user_id, sections, mode='understand', compact=False, provider=None, on_delta=None):
+    """流式对话生成：真实流式 Provider 走逐 token 回调；工具循环路径执行工具后分块推送结果。
+
+    返回与 generate_deep_chat_response 完全一致的 (payload, usage)，供 run_deep_chat 复用持久化。
+    """
+    prep = _prepare_deep_chat_request(user_id, sections, mode=mode, compact=compact, provider=provider)
+    provider = prep['provider']
+    messages = prep['messages']
+    system_prompt = prep['system_prompt']
+    temperature = prep['temperature']
+    max_tokens = prep['max_tokens']
+    thinking_level = prep['thinking_level']
+    use_native = prep['use_native']
+    tool_executor = prep['tool_executor']
+
+    if (use_native and callable(tool_executor) and getattr(provider, 'SUPPORTS_CHAT_TOOLS', False)):
+        tool_outcome = _run_tool_chat_loop(
+            provider, messages, system_prompt, temperature, max_tokens,
+            thinking_level, tool_executor, sections,
+        )
+        if tool_outcome is not None:
+            payload, usage = tool_outcome
+            _emit_in_chunks(payload.get('reply') or '', on_delta)
+            return payload, usage
+
+    if use_native and callable(getattr(provider, 'chat_messages_stream', None)):
+        parts = []
+        emitted = ''
+        usage = {}
+        for ev in provider.chat_messages_stream(
+                list(messages), temperature=temperature, max_tokens=max_tokens,
+                thinking_level=thinking_level):
+            if not isinstance(ev, dict):
+                continue
+            if ev.get('type') == 'delta' and ev.get('text'):
+                parts.append(ev['text'])
+                visible = _stream_visible_text(''.join(parts))
+                if on_delta and visible.startswith(emitted) and len(visible) > len(emitted):
+                    on_delta(visible[len(emitted):])
+                    emitted = visible
+            elif ev.get('type') == 'done':
+                usage = ev.get('usage') or {}
+        raw_text = ''.join(parts)
+        payload = _chat_payload_from_raw(raw_text, sections)
+        if payload is None:
+            retry = provider.chat_messages(
+                list(messages), temperature=temperature, max_tokens=max_tokens,
+                thinking_level=thinking_level)
+            usage = merge_usage([usage, retry])
+            payload = _chat_payload_from_raw(retry.get('text'), sections)
+        if payload is None:
+            raise ValueError('AI 未返回有效的对话回应')
+        final_reply = payload['reply']
+        if on_delta:
+            if final_reply.startswith(emitted):
+                tail = final_reply[len(emitted):]
+                if tail:
+                    on_delta(tail)
+            elif not emitted:
+                _emit_in_chunks(final_reply, on_delta)
+        return payload, usage
+
+    payload, usage = generate_deep_chat_response(
+        user_id, sections, mode=mode, compact=compact, provider=provider)
+    _emit_in_chunks(payload.get('reply') or '', on_delta)
+    return payload, usage
+
+
 def _chat_payload_from_raw(raw, sections):
     raw = (raw or '').strip()
     if not raw:
@@ -204,11 +313,20 @@ def _chat_payload_from_raw(raw, sections):
         if text.startswith('```'):
             text = re.sub(r'^```[a-zA-Z]*\s*|\s*```$', '', text).strip()
         text = re.sub(r'^(?:小伴|伴侣|朋友)[:：]\s*', '', text.strip())
+        marker_groups = re.findall(r'\[\[sources:([0-9,\s]*)\]\]', text)
+        text = re.sub(r'\s*\[\[sources:[0-9,\s]*\]\]', '', text).strip()
         if len(text) >= 2 and text.startswith('“') and text.endswith('”') and text.count('”') == 1:
             text = text[1:-1].strip()
         reply_text = re.sub(r'\n{3,}', '\n\n', text).strip()[:4000]
-        # 纯文本模式：来源取本轮实际注入的相关原文（上限 4 篇），不要求模型填 ID
-        used_posts = list(sections.get('context_post_ids') or [])[:4]
+        # 纯文本模式：只认模型显式声明的来源标记并校验白名单；无声明时不伪造引用
+        allowed_posts = set(sections.get('allowed_post_ids', []))
+        cited_ids = []
+        for group in marker_groups:
+            for part in group.split(','):
+                part = part.strip()
+                if part.isdigit() and int(part) in allowed_posts and int(part) not in cited_ids:
+                    cited_ids.append(int(part))
+        used_posts = cited_ids[:4]
         used_hyps = []
         used_asserts = []
         blind_comparison = ''
@@ -235,15 +353,19 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     from backend.services.companion_memory import CHAT_MEMORY_TOOL_SPECS
 
     logger = logging.getLogger(__name__)
-    call_msgs = [{'role': 'system', 'content': system_prompt + '\n\n' + MEMORY_TOOLS_GUIDE}]
+    guide = sections.get('tools_guide') or MEMORY_TOOLS_GUIDE
+    call_msgs = [{'role': 'system', 'content': system_prompt + '\n\n' + guide}]
     call_msgs.extend(messages[1:])
     results = []
     memory_actions = []
+    tool_actions = []
     recalled_ids = []
+    tool_audit = []
     executed_keys = set()
+    tool_specs = sections.get('tool_specs') or CHAT_MEMORY_TOOL_SPECS
 
     for round_idx in range(max_rounds + 2):
-        tools_param = CHAT_MEMORY_TOOL_SPECS if round_idx < max_rounds else None
+        tools_param = tool_specs if round_idx < max_rounds else None
         try:
             kwargs = dict(temperature=temperature, max_tokens=max_tokens, thinking_level=thinking_level)
             if tools_param:
@@ -266,6 +388,8 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
             if payload is None:
                 break
             payload['memory_actions'] = memory_actions[:6]
+            payload['tool_actions'] = tool_actions[:10]
+            payload['tool_audit'] = tool_audit[:24]
             payload['recalled_memory_ids'] = recalled_ids[:20]
             return payload, merge_usage(results)
 
@@ -303,13 +427,16 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                     record = None
             if not isinstance(out_str, str):
                 out_str = json.dumps(out_str, ensure_ascii=False)
+            tool_audit.append({'name': name, 'arguments': args_str[:300], 'ok': _tool_out_ok(out_str)})
             if record:
                 if record.get('action') == 'recall':
                     for rid in record.get('ids') or []:
                         if rid not in recalled_ids:
                             recalled_ids.append(rid)
                 else:
-                    memory_actions.append(record)
+                    tool_actions.append(record)
+                    if record.get('action') in ('save', 'update', 'forget'):
+                        memory_actions.append(record)
             tool_messages.append({'role': 'tool', 'tool_call_id': tc_id, 'content': out_str})
 
         call_msgs.append(assistant_msg)
@@ -324,8 +451,18 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
     payload['memory_actions'] = memory_actions[:6]
+    payload['tool_actions'] = tool_actions[:10]
+    payload['tool_audit'] = tool_audit[:24]
     payload['recalled_memory_ids'] = recalled_ids[:20]
     return payload, merge_usage(results)
+
+
+def _tool_out_ok(out_str):
+    try:
+        data = json.loads(out_str)
+        return bool(data.get('ok', True)) if isinstance(data, dict) else True
+    except Exception:
+        return True
 
 
 def _clean_str(value, limit=1000):
@@ -358,7 +495,7 @@ def generate_blind_chat_response(user_id, blind_sections, provider=None):
         ),
         temperature=0.35,
         max_tokens=1400,
-        **_think(provider, 'low'),
+        **_json_mode(provider), **_think(provider, 'low'),
     )
     raw_text = (result.get('text') or '').strip()
     data = _json_dict(raw_text)
@@ -411,7 +548,7 @@ def compose_proactive_note(user_id, trigger_kind, candidate, provider=None):
         system_prompt='你克制、懂分寸，知道亲密关系里沉默比打扰更珍贵。只返回 JSON。',
         temperature=0.4,
         max_tokens=500,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     message = _clean_str(data.get('message'), 600)
@@ -434,7 +571,7 @@ def summarize_conversation_context(user_id, messages, previous_summary='', provi
 {lines}
 
 要求：
-1. 300 字以内，只写正在讨论的事情、悬而未决的问题、用户提到过的关键背景事件和已经达成共识的小范围结论。
+1. 600 字以内，只写正在讨论的事情、悬而未决的问题、用户提到过的关键背景事件和已经达成共识的小范围结论。
 2. 不把伴侣对用户性格的判断写成用户本人的事实；正式价值观和纠正由系统另外单独保存。
 3. 直接输出摘要正文，不要标题或 JSON。
 """

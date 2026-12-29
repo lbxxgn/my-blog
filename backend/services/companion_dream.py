@@ -117,6 +117,7 @@ def maybe_schedule_memory_dream(user_id):
             dedupe_key=f'companion_memory_dream:{user_id}',
             delay_seconds=30,
             max_attempts=2,
+            priority=3,
         )
     except Exception as exc:
         logger.info('伴侣 Dreaming 自动调度跳过: user=%s err=%s', user_id, exc)

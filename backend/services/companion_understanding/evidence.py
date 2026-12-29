@@ -294,11 +294,31 @@ def retrieve_evidence_candidates(user_id, positive_queries, counter_queries, set
         config = get_embedding_config(user_id)
         if config and config.get('enabled') and config.get('api_key'):
             vector = embed_text('；'.join(queries[:4])[:2000], config)
-            for _type, pid, score in search_similar(vector, top_k=60, source_types=['post']):
-                if pid in row_by_id and score > 0:
+            for _type, pid, score in search_similar(
+                    vector, top_k=60, source_types=['post'], model=config.get('model')):
+                if score > 0:
                     semantic_scores[pid] = float(score)
     except Exception as exc:
         logger.info('深度证据语义召回不可用，使用关键词召回: %s', exc)
+
+    missing_ids = [pid for pid in semantic_scores if pid not in row_by_id]
+    if missing_ids:
+        extra_cond, extra_params = build_companion_scope(
+            user_id, settings, longterm=True, prefix='p.')
+        placeholders = ', '.join('?' for _ in missing_ids)
+        try:
+            with get_db_context() as conn:
+                extra_rows = conn.execute(
+                    f"SELECT p.id, p.title, p.content, p.created_at FROM posts p "
+                    f"WHERE {' AND '.join(extra_cond)} AND p.id IN ({placeholders})",
+                    [*extra_params, *missing_ids],
+                ).fetchall()
+            for row in extra_rows:
+                if row['id'] not in row_by_id:
+                    rows.append(row)
+                    row_by_id[row['id']] = row
+        except Exception as exc:
+            logger.info('向量窗口外命中补读跳过: %s', exc)
 
     rough = []
     for row in rows:

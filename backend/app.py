@@ -167,6 +167,8 @@ def _should_start_background_worker():
     """测试环境与调试重载父进程中不启动后台线程。"""
     if os.environ.get('TESTING') == '1' or 'pytest' in sys.modules:
         return False
+    if os.environ.get('BACKGROUND_WORKERS_DISABLED') == '1':
+        return False
     if DEBUG and os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
         return False
     return True
@@ -196,8 +198,19 @@ def _maybe_start_task_worker():
     start_worker(app)
 
 
+def _maybe_start_agent_scheduler():
+    if not _should_start_background_worker():
+        return
+    if os.environ.get('AGENT_SCHEDULER_ENABLED', '1').lower() in ('0', 'false', 'no'):
+        return
+    from backend.services.agent.scheduler import start_agent_scheduler
+
+    start_agent_scheduler(app)
+
+
 _maybe_start_backup_scheduler()
 _maybe_start_task_worker()
+_maybe_start_agent_scheduler()
 
 
 # =============================================================================
