@@ -98,6 +98,25 @@ class TestAdminFiltersAndTaxonomy:
         assert data['ids'] == [draft_id]
         assert published_id not in data['ids']
 
+    def test_admin_dashboard_shows_companion_private_drafts(self, client, temp_db, test_admin_user, test_user):
+        import json
+        from backend.services.agent.tools import execute_agent_tool
+
+        raw, _ = execute_agent_tool(test_user['id'], 'create_draft', {
+            'title': '伴侣私密草稿标题', 'content': '伴侣帮忙写的正文',
+        })
+        assert json.loads(raw)['ok'] is True
+
+        _login(client, test_admin_user)
+        admin_page = client.get('/admin').get_data(as_text=True)
+        assert '伴侣私密草稿标题' in admin_page
+
+        with client.session_transaction() as sess:
+            sess.clear()
+        _login(client, test_user)
+        owner_page = client.get('/admin').get_data(as_text=True)
+        assert '伴侣私密草稿标题' in owner_page
+
     def test_admin_dashboard_like_wildcards_are_literal(self, client, temp_db, test_admin_user):
         from backend.models import create_post
         create_post('Percent post', 'discount 50% today', True, None, test_admin_user['id'])
