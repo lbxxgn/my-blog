@@ -405,6 +405,50 @@ class TestSchedulerBriefingsAndPush:
         runs = list_agent_runs(uid, limit=10)
         assert any(r['run_type'] == 'briefing_evening' for r in runs)
 
+    def test_briefing_empty_first_response_retries_without_thinking(self):
+        from backend.services.agent.briefings import _call_text_briefing
+        from backend.services.agent.models import ROLE_CHAT, ROLE_REASON
+
+        class _FlakyProvider:
+            SUPPORTS_THINKING_LEVEL = True
+
+            def __init__(self):
+                self.calls = []
+
+            def generate_text(self, prompt, system_prompt=None, temperature=0.5, max_tokens=900, **kw):
+                self.calls.append({'max_tokens': max_tokens, **kw})
+                if len(self.calls) == 1:
+                    return {'text': '', 'model': 'fake-think'}
+                return {'text': '  重试后的简报正文  ', 'model': 'fake-think'}
+
+        p_chat = _FlakyProvider()
+        text, _usage, _ms = _call_text_briefing(1, ROLE_CHAT, 'p', 's', max_tokens=600, provider=p_chat)
+        assert text == '重试后的简报正文'
+        assert p_chat.calls[0]['thinking_level'] == 'low'
+        assert p_chat.calls[1]['thinking_level'] == 'off' and p_chat.calls[1]['max_tokens'] > 600
+
+        p_reason = _FlakyProvider()
+        _call_text_briefing(1, ROLE_REASON, 'p', 's', max_tokens=2400, provider=p_reason)
+        assert p_reason.calls[0]['thinking_level'] == 'low'
+        assert p_reason.calls[1]['thinking_level'] == 'off' and p_reason.calls[1]['max_tokens'] > 2400
+
+    def test_briefing_persistent_empty_response_raises_after_single_retry(self):
+        import pytest
+        from backend.services.agent.briefings import _call_text_briefing
+
+        class _EmptyProvider:
+            def __init__(self):
+                self.calls = []
+
+            def generate_text(self, prompt, system_prompt=None, temperature=0.5, max_tokens=900, **kw):
+                self.calls.append(kw)
+                return {'text': '   '}
+
+        p = _EmptyProvider()
+        with pytest.raises(ValueError, match='模型未返回简报内容'):
+            _call_text_briefing(1, 'chat', 'p', 's', provider=p)
+        assert len(p.calls) == 2 and all('thinking_level' not in c for c in p.calls)
+
     def test_scheduled_briefing_slot_claimed_once_per_day(self, test_user, monkeypatch):
         uid = test_user['id']
         update_companion_settings(uid, enabled=True)

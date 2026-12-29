@@ -87,13 +87,28 @@ def _empty_journal_streak(user_id, today):
 def _call_text_briefing(user_id, role, prompt, system_prompt, max_tokens=900, provider=None):
     t0 = time.monotonic()
     prov = resolve_role_provider(user_id, role, provider=provider)
+    supports_thinking = bool(getattr(prov, 'SUPPORTS_THINKING_LEVEL', False))
+    kwargs = {'thinking_level': 'low'} if supports_thinking else {}
     res = prov.generate_text(
-        prompt, system_prompt=system_prompt, temperature=0.5, max_tokens=max_tokens,
-        **({'thinking_level': 'low'} if getattr(prov, 'SUPPORTS_THINKING_LEVEL', False) and role == ROLE_REASON else {}),
+        prompt, system_prompt=system_prompt, temperature=0.5, max_tokens=max_tokens, **kwargs,
     )
     text = (res.get('text') or '').strip()
     if not text:
-        raise ValueError('模型未返回简报内容')
+        retry_kwargs = {'thinking_level': 'off'} if supports_thinking else {}
+        retry_max_tokens = max(int(max_tokens * 1.5), max_tokens + 600)
+        logger.warning(
+            '简报模型首次返回为空，关闭思考并放宽 max_tokens=%s 重试 (model=%s)',
+            retry_max_tokens, (res or {}).get('model') if isinstance(res, dict) else None,
+        )
+        retry_res = prov.generate_text(
+            prompt, system_prompt=system_prompt, temperature=0.5,
+            max_tokens=retry_max_tokens, **retry_kwargs,
+        )
+        retry_text = (retry_res.get('text') or '').strip() if isinstance(retry_res, dict) else ''
+        if retry_text:
+            res, text = retry_res, retry_text
+    if not text:
+        raise ValueError('模型未返回简报内容（已重试仍为空），请稍后重试或检查简报所用模型配置')
     return text, res, int((time.monotonic() - t0) * 1000)
 
 
@@ -217,7 +232,7 @@ def generate_agent_briefing(user_id, kind, provider=None, push=True, save_to_cha
 ## 7. 写作种子（3 个可成文的选题，各附一句依据）"""
         md_text, usage, latency_ms = _call_text_briefing(
             user_id, ROLE_REASON, prompt, '你是严谨的成长复盘助手，证据优先，没有数据的栏目直接写“本周数据不足”。',
-            max_tokens=2400, provider=provider)
+            max_tokens=3200, provider=provider)
         doc_title = f'成长周审计 {start_date} ~ {end_date}'
         try:
             doc_id = create_knowledge_doc(
