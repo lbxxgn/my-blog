@@ -126,8 +126,51 @@ class TestCreateEmbeddingClient:
         assert client is not None
         assert captured['api_key'] == 'k'
         assert captured['base_url'] == embeddings.DEFAULT_BASE_URL
-        assert captured['timeout'] == 30.0
-        assert captured['max_retries'] == 2
+        assert captured['timeout'] == embeddings.EMBEDDING_TIMEOUT
+        assert captured['max_retries'] == embeddings.EMBEDDING_MAX_RETRIES
+
+    def test_reuses_client_for_same_config(self, monkeypatch):
+        import openai
+
+        calls = []
+
+        def _fake_openai(**kwargs):
+            calls.append(kwargs)
+            return type('Client', (), {})()
+
+        monkeypatch.setattr(openai, 'OpenAI', _fake_openai)
+        embeddings._client_cache.clear()
+
+        c1 = embeddings.create_embedding_client({'api_key': 'k-pool'})
+        c2 = embeddings.create_embedding_client({'api_key': 'k-pool'})
+        c3 = embeddings.create_embedding_client({'api_key': 'k-other'})
+
+        assert c1 is c2
+        assert c1 is not c3
+        assert len(calls) == 2
+        embeddings._client_cache.clear()
+
+
+class TestEmbedQueryText:
+
+    def test_caches_identical_query_vector(self, monkeypatch):
+        calls = []
+
+        def _fake_embed(text, config):
+            calls.append(text)
+            return [0.1, 0.2]
+
+        monkeypatch.setattr(embeddings, 'embed_text', _fake_embed)
+        embeddings._query_cache.clear()
+        cfg = {'api_key': 'k', 'model': 'm', 'base_url': PUBLIC_BASE_URL}
+
+        v1 = embeddings.embed_query_text('相同的问题', cfg)
+        v2 = embeddings.embed_query_text('相同的问题', cfg)
+        v3 = embeddings.embed_query_text('另一个问题', cfg)
+
+        assert v1 == v2 == v3
+        assert len(calls) == 2
+        embeddings._query_cache.clear()
 
 
 class TestEmbedText:

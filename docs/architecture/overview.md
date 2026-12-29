@@ -668,7 +668,7 @@ app.limiter = app_limiter
 # 单端点限流在注册蓝图后按 view function 逐个应用（_apply_route_limit）
 ```
 
-> `memory://` 只在单进程内有效，因此生产部署固定 `gunicorn --workers 1`；多 worker 需改用 Redis 或先迁移 PostgreSQL。登录接口目前尚未单独限流（见 backlog SEC-1）。
+> `memory://` 只在单进程内有效，因此生产部署固定 `gunicorn --workers 1 --worker-class gthread --threads 8`（单进程内用多线程避免 AI 长请求阻塞其他页面）；多 worker 需改用 Redis 或先迁移 PostgreSQL。登录接口目前尚未单独限流（见 backlog SEC-1）。
 
 ### 4. XSS 防护
 

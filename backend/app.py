@@ -225,4 +225,4 @@ if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5001))
     # 默认监听所有网卡，可通过 HOST 环境变量覆盖（如仅需本机访问设 HOST=127.0.0.1）
     host = os.environ.get('HOST', '0.0.0.0')
-    app.run(debug=DEBUG, host=host, port=port)
+    app.run(debug=DEBUG, host=host, port=port, threaded=True)

@@ -12,11 +12,15 @@ DashScope / DeepSeek 等均提供 OpenAI 兼容的 chat completions API，
 import json
 import logging
 import re
+import threading
 from typing import Dict, List, Optional
 
 from .base import BaseLLMProvider
 
 logger = logging.getLogger(__name__)
+
+_SHARED_CLIENTS = {}
+_SHARED_CLIENTS_LOCK = threading.Lock()
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -89,8 +93,19 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             }
             if self.BASE_URL:
                 client_kwargs['base_url'] = self.BASE_URL
-            self.client = OpenAI(**client_kwargs)
-            logger.info(f"{self.PROVIDER_NAME} client initialized with model: {self.model}")
+            cache_key = (
+                OpenAI, client_kwargs.get('api_key'), client_kwargs.get('base_url'),
+                client_kwargs.get('timeout'), client_kwargs.get('max_retries'),
+            )
+            with _SHARED_CLIENTS_LOCK:
+                client = _SHARED_CLIENTS.get(cache_key)
+                if client is None:
+                    client = OpenAI(**client_kwargs)
+                    if len(_SHARED_CLIENTS) >= 32:
+                        _SHARED_CLIENTS.pop(next(iter(_SHARED_CLIENTS)))
+                    _SHARED_CLIENTS[cache_key] = client
+            self.client = client
+            logger.debug(f"{self.PROVIDER_NAME} client ready with model: {self.model}")
         except ImportError:
             logger.error("OpenAI library not installed. Run: pip install openai")
             raise

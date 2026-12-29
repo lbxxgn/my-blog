@@ -74,7 +74,24 @@ def _reclaim_stale_running(conn):
     )
 
 
+def _has_work_or_stale_tasks(conn):
+    """只读预检：队列空闲时不开启 BEGIN IMMEDIATE 写事务，避免每秒空抢写锁。"""
+    now = _now_sql()
+    cutoff = (_utcnow_naive() - timedelta(seconds=LEASE_TIMEOUT_SECONDS)).strftime('%Y-%m-%d %H:%M:%S')
+    row = conn.execute(
+        '''SELECT 1 FROM background_tasks
+           WHERE (status = 'pending' AND run_after <= ? AND attempts < max_attempts)
+              OR (status = 'running' AND locked_at < ?)
+           LIMIT 1''',
+        (now, cutoff),
+    ).fetchone()
+    return row is not None
+
+
 def _claim_next():
+    with get_db_context() as conn:
+        if not _has_work_or_stale_tasks(conn):
+            return None
     with get_db_context() as conn:
         conn.execute('BEGIN IMMEDIATE')
         _reclaim_stale_running(conn)
@@ -158,6 +175,11 @@ def _handle_companion_profile(app, payload, task):
     return process_companion_profile(payload['user_id'])
 
 
+def _handle_companion_summary(app, payload, task):
+    from backend.services.companion.understanding.deep_chat import process_conversation_summary
+    return process_conversation_summary(payload['user_id'], payload['conversation_id'])
+
+
 def _handle_companion_observe(app, payload, task):
     from backend.tasks.companion_understanding_task import process_observation_task
     return process_observation_task(payload['user_id'], payload['post_id'])
@@ -217,6 +239,7 @@ TASK_HANDLERS = {
     'embedding': _handle_embedding,
     'companion_monthly': _handle_companion_monthly,
     'companion_profile': _handle_companion_profile,
+    'companion_summary': _handle_companion_summary,
     'companion_observe': _handle_companion_observe,
     'companion_consolidate': _handle_companion_consolidate,
     'companion_backfill_batch': _handle_companion_backfill_batch,

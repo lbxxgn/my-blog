@@ -289,11 +289,11 @@ def retrieve_evidence_candidates(user_id, positive_queries, counter_queries, set
 
     semantic_scores = {}
     try:
-        from backend.ai_services.embeddings import embed_text, get_embedding_config
+        from backend.ai_services.embeddings import embed_query_text, get_embedding_config
         from backend.models.embeddings import search_similar
         config = get_embedding_config(user_id)
         if config and config.get('enabled') and config.get('api_key'):
-            vector = embed_text('；'.join(queries[:4])[:2000], config)
+            vector = embed_query_text('；'.join(queries[:4])[:2000], config)
             for _type, pid, score in search_similar(
                     vector, top_k=60, source_types=['post'], model=config.get('model')):
                 if score > 0:

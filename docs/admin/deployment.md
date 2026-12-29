@@ -185,7 +185,7 @@ Environment="PYTHONPATH=/var/www/my-blog"
 Environment="PORT=5001"
 EnvironmentFile=-/var/www/my-blog/.env
 
-ExecStart=/var/www/my-blog/.venv/bin/gunicorn --workers 1 --bind 127.0.0.1:5001 backend.app:app
+ExecStart=/var/www/my-blog/.venv/bin/gunicorn --workers 1 --worker-class gthread --threads 8 --bind 127.0.0.1:5001 backend.app:app
 
 # 关于监听地址：
 # - 默认 --bind 127.0.0.1:5001 只接受本机/nginx 转发，避免绕过 TLS 与安全头直连应用。

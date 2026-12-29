@@ -411,3 +411,43 @@ def test_phase2_migration_preserves_phase1_conversations_and_ai_history(tmp_path
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         conn.close()
+
+
+def test_conversation_summary_is_enqueued_not_blocking_chat(app_with_aliases, test_user, monkeypatch):
+    from backend.models import add_companion_message, get_or_create_general_conversation
+    from backend.services.companion.understanding import deep_chat
+
+    user_id = test_user['id']
+    conv = get_or_create_general_conversation(user_id)
+    cid = conv['id']
+    for i in range(30):
+        add_companion_message(cid, 'user' if i % 2 == 0 else 'assistant', f'第 {i} 条对话内容')
+
+    calls = []
+
+    def _fake_summary(uid, rows, prev, provider=None):
+        calls.append((uid, len(rows), prev))
+        return '后台生成的新摘要', {
+            'model': 'fake-summary', 'tokens_used': 12, 'input_tokens': 8, 'output_tokens': 4, 'cost': 0,
+        }
+
+    monkeypatch.setattr(deep_chat, 'summarize_conversation_context', _fake_summary)
+    monkeypatch.setattr(
+        'backend.services.agent.models.resolve_role_provider',
+        lambda _uid, role='fast', provider=None: object(),
+    )
+
+    usage_results = []
+    text = deep_chat._prepare_conversation_summary(user_id, cid, None, usage_results)
+    assert text == ''
+    assert calls == [] and usage_results == []
+
+    run_pending_tasks(app_with_aliases, max_tasks=5)
+
+    assert len(calls) == 1 and calls[0][1] == 22
+    with get_db_context() as conn:
+        row = conn.execute(
+            'SELECT summary_text, summary_until_id FROM companion_conversations WHERE id = ?', (cid,)
+        ).fetchone()
+    assert row['summary_text'] == '后台生成的新摘要'
+    assert row['summary_until_id'] > 0

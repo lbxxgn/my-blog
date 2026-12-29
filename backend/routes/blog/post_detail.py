@@ -26,8 +26,8 @@ def _flatten_tree(nodes, depth=0):
 def view_post(post_id):
     """查看单篇文章"""
     try:
-        from backend.models import publish_due_posts
-        publish_due_posts()
+        from backend.models import publish_due_posts_throttled
+        publish_due_posts_throttled()
     except Exception:
         pass
     post = get_post_by_id(post_id)

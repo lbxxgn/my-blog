@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 
 from backend.config import REMEMBER_DEVICE_DAYS, SITE_AUTHOR, SITE_DESCRIPTION, SITE_NAME
-from backend.models import get_companion_display_name, get_site_icon_version, get_site_identity
+from backend.models import get_site_context_settings
 from backend.utils.timezone import utc_to_local
 
 __all__ = ['register_template_filters', 'register_context_processors']
@@ -47,18 +47,14 @@ def register_context_processors(app, vite_asset):
 
     @app.context_processor
     def inject_site_settings():
-        identity = get_site_identity({
-            'site_name': SITE_NAME,
-            'site_description': SITE_DESCRIPTION,
-            'site_author': SITE_AUTHOR,
-        })
+        ctx = get_site_context_settings()
         return dict(
-            site_name=identity.get('site_name') or SITE_NAME,
-            site_description=identity.get('site_description') or SITE_DESCRIPTION,
-            site_author=identity.get('site_author') or SITE_AUTHOR,
-            companion_name=get_companion_display_name(),
+            site_name=ctx.get('site_name') or SITE_NAME,
+            site_description=ctx.get('site_description') or SITE_DESCRIPTION,
+            site_author=ctx.get('site_author') or SITE_AUTHOR,
+            companion_name=ctx.get('companion_name') or '伴侣',
             remember_device_days=REMEMBER_DEVICE_DAYS,
-            site_icon_version=get_site_icon_version(),
+            site_icon_version=ctx.get('icon_version') or '0',
             vite_asset=vite_asset,
             current_year=datetime.now().year,
         )

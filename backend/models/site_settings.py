@@ -5,6 +5,8 @@ Site Settings Model Functions
 """
 
 import sqlite3
+import threading
+import time
 
 from .db import get_db_context
 
@@ -16,7 +18,30 @@ __all__ = [
     'get_site_icon_version',
     'get_site_identity',
     'get_companion_display_name',
+    'get_site_context_settings',
 ]
+
+_CONTEXT_KEYS = (
+    'site_name', 'site_description', 'site_author',
+    'icon_version', 'companion_display_name',
+)
+_context_cache = None
+_context_cache_db = None
+_context_cache_expires = 0.0
+_context_cache_lock = threading.Lock()
+_CONTEXT_CACHE_TTL = 30.0
+
+
+def _invalidate_context_cache():
+    global _context_cache, _context_cache_expires
+    with _context_cache_lock:
+        _context_cache = None
+        _context_cache_expires = 0.0
+
+
+def _current_db_path():
+    from backend.config import DATABASE_URL
+    return DATABASE_URL
 
 
 def ensure_site_settings_table():
@@ -63,6 +88,7 @@ def set_site_setting(key, value):
                     updated_at = CURRENT_TIMESTAMP
             ''', (key, str(value)))
             conn.commit()
+            _invalidate_context_cache()
         finally:
             pass
 
@@ -74,6 +100,7 @@ def delete_site_setting(key):
             try:
                 conn.execute('DELETE FROM site_settings WHERE key = ?', (key,))
                 conn.commit()
+                _invalidate_context_cache()
             except sqlite3.OperationalError:
                 pass
         finally:
@@ -113,3 +140,39 @@ def get_companion_display_name():
     value = get_site_setting('companion_display_name', '')
     value = ' '.join(str(value or '').split())
     return value if value and len(value) <= 24 else '伴侣'
+
+
+def get_site_context_settings():
+    """模板上下文一次性读取站点名/描述/作者、图标版本与伴侣展示名（带短缓存）。"""
+    global _context_cache, _context_cache_db, _context_cache_expires
+    now = time.monotonic()
+    db_path = _current_db_path()
+    with _context_cache_lock:
+        if (_context_cache is not None and _context_cache_db == db_path
+                and _context_cache_expires > now):
+            return dict(_context_cache)
+
+    placeholders = ','.join('?' for _ in _CONTEXT_KEYS)
+    with get_db_context() as conn:
+        try:
+            rows = conn.execute(
+                f'SELECT key, value FROM site_settings WHERE key IN ({placeholders})',
+                _CONTEXT_KEYS,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+
+    raw = {row['key']: row['value'] for row in rows}
+    companion_name = ' '.join(str(raw.get('companion_display_name') or '').split())
+    result = {
+        'site_name': raw.get('site_name') or None,
+        'site_description': raw.get('site_description') or None,
+        'site_author': raw.get('site_author') or None,
+        'icon_version': raw.get('icon_version') or '0',
+        'companion_name': companion_name if companion_name and len(companion_name) <= 24 else '伴侣',
+    }
+    with _context_cache_lock:
+        _context_cache = result
+        _context_cache_db = db_path
+        _context_cache_expires = time.monotonic() + _CONTEXT_CACHE_TTL
+    return dict(result)
