@@ -287,7 +287,7 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
                        category_id=None, tags=None, categories=None, post_id=None,
                        history=None, provider=None):
     """执行一次编辑器 Agent 副驾驶请求（统一入口供 Quill 与 BlockNote 共用）。"""
-    from backend.ai_services.companion_understanding import merge_usage
+    from backend.services.companion.llm.understanding import merge_usage
     from backend.services.agent import vision as vision_svc
     from backend.services.agent.context import build_editor_ai_context
 
@@ -674,7 +674,7 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
             },
         )
         try:
-            from backend.services.companion_understanding.deep_chat import _record_deep_usage
+            from backend.services.companion.understanding.deep_chat import _record_deep_usage
             _record_deep_usage(user_id, f'agent_copilot_{preset}'[:40], total_usage, post_id=post_id)
         except Exception:
             pass

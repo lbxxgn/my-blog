@@ -33,7 +33,7 @@
 - **后端**：Python 3.11+、Flask 3.1、SQLite（WAL + FTS5）+ 版本化迁移运行器、Jinja2、Bleach、Pillow、OpenAI SDK（兼容 DashScope / DeepSeek / 自定义 OpenAI 兼容接口）
 - **传统前端**：Jinja2 + Vanilla JS（IIFE 模块）+ Quill 2（自托管于 `static/vendor/quill/`）
 - **知识库编辑器前端**：React 19.3 + Vite 8 + BlockNote 0.55 + Mantine 9（产物在 `static/frontend/`，不入 git）
-- **测试与质量**：pytest（1504 项非 e2e + 26 项 Chrome CDP E2E）、vitest（前端单测）、ruff + compileall（`make lint`）、CSS 重复选择器检查（`make css-check`）、`pip-audit`、离线/在线智能体评测脚本
+- **测试与质量**：pytest（非 e2e 单元/集成测试 + `tests/e2e/` Chrome CDP E2E）、vitest（前端单测）、ruff + compileall + Shell 语法检查（`make lint`）、CSS 重复选择器检查（`make css-check`）、传统/扩展 JS 语法检查（`make js-check`）、扩展同步与清单检查（`make extension-check`）、`pip-audit`、离线/在线智能体评测脚本
 
 ## 🚀 快速开始
 
@@ -65,41 +65,40 @@ python backend/app.py
 
 ```
 my-blog/
-├── backend/
-│   ├── app.py                  # Flask 应用入口（创建实例 + 启动内嵌 worker / 智能体调度线程）
-│   ├── config.py               # 配置项与环境变量读取（含安全校验）
-│   ├── auth_decorators.py      # login_required / admin_required / role_required / api_key_required
-│   ├── migrations/             # 版本化迁移（000～039）与运行器 __init__.py
-│   ├── models/                 # 数据模型（posts、companion/*、companion_memory、agent_platform 等）
-│   ├── routes/
-│   │   ├── auth.py             # 登录、改密与 Passkey
-│   │   ├── blog/               # 首页/详情/归档/搜索/移动端等
-│   │   ├── admin/              # 后台文章、媒体、批量、导入导出、分类标签、用户、站点等
-│   │   ├── api.py              # 公共 /api 路由
-│   │   ├── ai/                 # /admin/ai（配置、目录、生成、整理、导师点评）
-│   │   ├── knowledge_base.py   # 卡片与浏览器插件 API（/knowledge_base）
-│   │   ├── knowledge.py        # 知识库空间页面与文档 API（/knowledge）
-│   │   ├── agent.py            # /agent 页面与 /api/agent/* 智能体平台接口
-│   │   ├── companion/          # /companion 页面与 /api/companion/* 伴侣接口（含 SSE 对话流）
-│   │   ├── review.py           # /review 回顾页与统计 API
-│   │   └── ...
-│   ├── services/
-│   │   ├── agent/              # 个人智能体平台：tools / search / notes / autonomy / briefings / scheduler / vision / copilot / eval
-│   │   ├── companion_understanding/  # 上下文组装、深度对话引擎（deep_chat）
-│   │   ├── companion_memory/   # Agentic 记忆、反思、反馈与 Dreaming
-│   │   ├── companion_living/   # 相处规则、误读笔记、主动接话
-│   │   ├── task_queue.py       # 持久化后台任务队列（租约回收、优先级、去重）
-│   │   └── backup.py           # 全量备份与自动备份调度
-│   ├── ai_services/            # 模型 Provider 适配（OpenAI 兼容/DashScope/DeepSeek）、Embedding、ASR、url_guard
-│   └── utils/                  # 时间、文本清洗、markdown 渲染、asset_version 等
-├── frontend/                   # React 知识库编辑器源码（Vite 构建到 static/frontend）
-├── static/                     # 传统 CSS/JS、自托管 vendor、上传目录 uploads/、PWA sw.js
-├── templates/                  # Jinja2 页面模板
-├── extensions/                 # browser（Chrome/Edge）与 safari 扩展
-├── deploy/                     # Nginx 与 systemd 示例配置
-├── scripts/                    # 构建、备份、升级、迁移快照、智能体调度/MCP/评测脚本
-├── tests/                      # pytest 测试、E2E（tests/e2e）、schema 快照与黄金问题集（tests/eval）
-└── docs/                       # 文档中心（按角色与主题分目录，见 docs/README.md）
+├── backend/                     # Flask 后端（模块化单体）
+│   ├── app.py                   # create_app() 工厂与入口（装配在 bootstrap/）
+│   ├── bootstrap/               # 配置装配、蓝图注册、安全、Flask CLI 命令
+│   ├── config.py / logger.py / auth_decorators.py
+│   ├── migrations/              # 版本化迁移（000～039）与运行器
+│   ├── models/                  # 数据模型（companion/ 包含 living.py 等；__init__.py 聚合 __all__）
+│   ├── routes/                  # HTTP 蓝图层（只处理请求与响应）
+│   │   ├── admin/               # /admin 后台与 mobile_bp（/mobile/upload）
+│   │   ├── blog/                # 公开博客页（feed / post_detail / search / mobile）
+│   │   ├── ai/                  # /admin/ai 配置、目录、生成与整理
+│   │   ├── companion/           # /companion 页面与 /api/companion/*（SSE 对话）
+│   │   ├── knowledge_base/      # /knowledge_base 插件与卡片 API、速记与旧页入口（plugin/cards/pages）
+│   │   ├── knowledge.py         # /knowledge 知识库空间页面与文档 API
+│   │   ├── agent.py             # /agent 与 /api/agent/*
+│   │   └── api.py / legacy.py   # 公共 /api 与顶层 /api/plugin、/api/cards 旧路径兼容
+│   ├── services/                # 业务编排层（只调 models/tasks，不反向 import routes）
+│   │   ├── companion/           # 伴侣域：conversation/review/profile/decision/dream + memory/understanding/living/llm
+│   │   ├── agent/               # 个人智能体平台（tools/search/autonomy/scheduler/vision/copilot/eval）
+│   │   ├── transfer/            # 导入导出服务（export.py / import_posts.py / netease.py）
+│   │   ├── task_queue.py        # TASK_HANDLERS 注册表与持久化队列
+│   │   └── ...                  # post_media / web_search / post_ai / weekly_review / db_maintenance / media_cleanup 等
+│   ├── tasks/                   # 队列任务 handler 与图片优化 worker
+│   ├── ai_services/             # 模型 Provider 适配、模型工厂、Embedding、ASR 与 structured_prompt
+│   ├── integrations/            # 外部协议适配（mcp.py：MCP stdio JSON-RPC 服务实现）
+│   ├── utils/                   # 纯工具（image_processor、上传、清理、Markdown、时间、文本等）
+│   └── （根目录 5 个工具 .py）    # export/import_posts/import_blog/db_check/image_cleanup_tool 薄 CLI 包装
+├── frontend/                    # React 19 + BlockNote 知识库编辑器（Vite 构建到 static/frontend，不入 git）
+├── static/                      # 传统 CSS/JS、vendor/quill、PWA 与 uploads/（不入库）
+├── templates/                   # Jinja2 页面模板（admin/、knowledge/ 子目录）
+├── extensions/                  # browser（共享代码权威源）与 safari 扩展（sync-extensions.sh 同步/校验）
+├── deploy/                      # Nginx 与 systemd 示例配置
+├── scripts/                     # 部署/升级/备份、前端构建、MCP/调度入口、评测与诊断脚本
+├── tests/                       # pytest（architecture/ services/ tooling/ + 功能测试 + e2e/ + visual/）与 schema 快照
+└── docs/                        # 文档中心（user-guide / admin / architecture / development / backlog / archive）
 ```
 
 ## 📚 文档导航（新目录结构）
@@ -120,12 +119,14 @@ my-blog/
 ## 🧪 开发与测试
 
 ```bash
-# 完整检查（lint + css-check + pytest，CI backend 同标准）
+# 完整检查（lint + css-check + js-check + extension-check + pytest，CI backend 同标准）
 make check
 
-# 单独运行 lint / CSS 检查
+# 单独运行各项静态检查
 make lint
 make css-check
+make js-check
+make extension-check
 
 # 测试（详见 docs/development/testing.md）
 make test-unit          # 排除 integration 与 e2e

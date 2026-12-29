@@ -18,10 +18,8 @@ from backend.models.agent_platform import (
     update_goal,
 )
 from backend.models.db import get_db_context
-from backend.services.companion_memory.tools import (
-    MEMORY_TOOL_SPECS,
-    execute_memory_tool,
-)
+from backend.services.companion.memory.tools import MEMORY_TOOL_SPECS
+from backend.services.companion.memory.tools import execute_memory_tool
 from backend.utils.timezone import DEFAULT_FMT, utc_now, utc_to_local
 
 logger = logging.getLogger(__name__)

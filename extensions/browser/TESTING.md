@@ -21,11 +21,15 @@ Verify the server is running by visiting `http://localhost:5001`.
 
 You need an API key to use the extension. The easiest way is:
 
+From the project root (or pass the script's absolute path from any directory):
+
 ```bash
-cd extensions/browser
-python3 generate-api-key.py
-# enter your username (e.g. admin)
+python3 extensions/browser/generate-api-key.py --username admin
+# or use Flask CLI inside .venv:
+flask --app backend.app generate-api-key --username admin
 ```
+
+`DATABASE_URL` / `.env` selects the database. Running the script without arguments prompts for a username interactively.
 
 Or manually from the project root:
 

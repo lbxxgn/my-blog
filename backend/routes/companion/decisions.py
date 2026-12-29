@@ -9,22 +9,16 @@ from backend.models import (
     get_companion_review,
     get_companion_decision,
 )
-from backend.services.companion import (
-    CompanionContentError,
-)
-from backend.services.companion_review import (
-    request_monthly_review,
-    validate_companion_period,
-)
-from backend.services.companion_decision import (
-    CompanionReviewError,
-    create_decision_card,
-    list_decision_cards,
-    update_decision_card,
-    review_decision_card,
-    remove_decision_card,
-)
-from backend.ai_services.companion import CompanionAINotConfigured
+from backend.services.companion.conversation import CompanionContentError
+from backend.services.companion.review import request_monthly_review
+from backend.services.companion.review import validate_companion_period
+from backend.services.companion.decision import CompanionReviewError
+from backend.services.companion.decision import create_decision_card
+from backend.services.companion.decision import list_decision_cards
+from backend.services.companion.decision import update_decision_card
+from backend.services.companion.decision import review_decision_card
+from backend.services.companion.decision import remove_decision_card
+from backend.services.companion.llm import CompanionAINotConfigured
 
 from .blueprint import (
     companion_bp,

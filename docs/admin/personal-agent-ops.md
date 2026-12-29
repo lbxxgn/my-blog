@@ -33,7 +33,7 @@
 | **chat（对话模型）** | `chat_model` | 伴侣日常对话、编辑器副驾驶、自定义周期任务主循环 | 用户在 AI 设置里的默认 `ai_model` |
 | **reason（深推理模型）** | `reason_model` | 周度成长审计、记忆反馈重写与经验提炼、深度理解任务 | `chat_model`（若配了）→ 默认 `ai_model` |
 
-- 模型名指向哪个供应商，由 `ai_services.companion.resolve_provider_for_model(user_id, model)` 根据模型目录与密钥自动匹配；匹配不到时回退用户当前 AI 供应商。
+- 模型名指向哪个供应商，由 `services.companion.llm.resolve_provider_for_model(user_id, model)` 根据模型目录与密钥自动匹配；匹配不到时回退用户当前 AI 供应商。
 - 配置对话专用模型只影响伴侣，不影响后台文章标签生成等普通 AI 功能。
 
 ### 2. 多模态看图开关 `vision_enabled`（迁移 `039` 新增列）
@@ -132,7 +132,7 @@
 
 ## 五、对外暴露 MCP 工具给桌面客户端
 
-`scripts/mcp_server.py` 把 `TOOL_REGISTRY` 里的工具通过 stdio JSON-RPC（MCP 协议）暴露给 Claude Desktop、Cursor 等外部 MCP 客户端。
+`scripts/mcp_server.py` 把 `TOOL_REGISTRY` 里的工具通过 stdio JSON-RPC（MCP 协议）暴露给 Claude Desktop、Cursor 等外部 MCP 客户端（脚本为兼容入口，协议实现位于 `backend/integrations/mcp.py`）。
 
 - 参数：
   - `--user-id <int>`：以哪个系统用户身份读写数据（默认取首个管理员/用户；**务必指定你自己的账号 ID**）。

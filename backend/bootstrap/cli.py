@@ -65,7 +65,7 @@ def register_cli_commands(app):
             15 * * * * cd /path/to/my-blog && .venv/bin/flask --app backend/app.py companion-proactive
         """
         from backend.models import get_db_context
-        from backend.services.companion_living import run_proactive_check
+        from backend.services.companion.living import run_proactive_check
 
         with get_db_context() as conn:
             rows = conn.execute(
@@ -117,3 +117,17 @@ def register_cli_commands(app):
         print(f'{verb} {len(expired)} 个文件：')
         for path in expired:
             print(f'  {path}')
+
+    @app.cli.command('generate-api-key')
+    @click.option('--username', required=True, help='要生成 API Key 的用户名')
+    def generate_api_key_command(username):
+        """为用户生成扩展/开放 API 使用的 API Key（明文仅显示一次）。"""
+        from backend.services.api_keys import ApiKeyUserError, issue_api_key_for_username
+
+        try:
+            result = issue_api_key_for_username(username)
+        except ApiKeyUserError as exc:
+            raise click.ClickException(str(exc)) from exc
+
+        click.echo(f"已为 {result['username']} 生成 API Key（请立即保存，明文仅显示一次）：")
+        click.echo(result['api_key'])

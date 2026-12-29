@@ -14,10 +14,8 @@ from backend.models import (
     create_general_conversation,
     update_general_conversation,
 )
-from backend.services.companion_memory import (
-    classify_memory_category,
-    submit_message_feedback as submit_agent_message_feedback,
-)
+from backend.services.companion.memory import classify_memory_category
+from backend.services.companion.memory import submit_message_feedback as submit_agent_message_feedback
 from backend.models.companion_memory import (
     list_agent_memories,
     list_agent_memory_logs,
@@ -27,15 +25,13 @@ from backend.models.companion_memory import (
     archive_agent_memory,
     AGENT_MEMORY_CATEGORIES,
 )
-from backend.services.companion import (
-    CompanionContentError,
-    get_companion_post,
-    conversation_payload,
-    chat_about_post,
-    general_conversation_payload,
-    chat_general,
-)
-from backend.ai_services.companion import CompanionAINotConfigured
+from backend.services.companion.conversation import CompanionContentError
+from backend.services.companion.conversation import get_companion_post
+from backend.services.companion.conversation import conversation_payload
+from backend.services.companion.conversation import chat_about_post
+from backend.services.companion.conversation import general_conversation_payload
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.llm import CompanionAINotConfigured
 
 from .blueprint import (
     companion_bp,
@@ -75,7 +71,7 @@ def api_companion_agent_memories():
         superseded = list_agent_memories(user_id, status='superseded', limit=30)
     except Exception:
         active, logs, superseded = [], [], []
-    from backend.services.companion_dream import get_core_profile
+    from backend.services.companion.dream import get_core_profile
     from backend.models import get_memory_state
     return jsonify({
         'success': True, 'memories': active, 'logs': logs,
@@ -124,7 +120,7 @@ def api_companion_agent_memory_update(memory_id):
         emb, emb_model = None, ''
         if data.get('content'):
             try:
-                from backend.services.companion_memory import _embed_memory_text
+                from backend.services.companion.memory import _embed_memory_text
                 emb, emb_model = _embed_memory_text(user_id, str(data['content']))
             except Exception:
                 emb, emb_model = None, ''
@@ -148,7 +144,7 @@ def api_companion_agent_memory_update(memory_id):
 @login_required
 def api_companion_agent_memory_dream():
     """手动立即触发一次 Dreaming 记忆大整理（同步执行，完成后前端立即可见并可撤销）。"""
-    from backend.services.companion_dream import run_memory_dream
+    from backend.services.companion.dream import run_memory_dream
     user_id = session['user_id']
     result = run_memory_dream(user_id, force=True)
     return jsonify({'success': True, **result})

@@ -1,106 +1,76 @@
 #!/usr/bin/env python3
-"""
-Generate API Key for Browser Extension Testing
+"""为浏览器扩展生成 API Key 的兼容命令行入口。
 
-This script helps you generate an API key for testing the browser extension.
-Run it from the extensions/browser directory.
+可在仓库任意目录运行：
+    python3 extensions/browser/generate-api-key.py --username admin
+    python3 extensions/browser/generate-api-key.py admin
+    python3 extensions/browser/generate-api-key.py   # 交互式输入用户名
+
+推荐直接使用 Flask CLI：
+    flask --app backend.app generate-api-key --username admin
+
+数据库连接遵循项目根目录 .env 与 DATABASE_URL 环境变量，不按当前工作目录或脚本目录猜测。
 """
 
+import argparse
 import sys
-import os
+from pathlib import Path
 
-# Set DATABASE_URL to the correct location before importing models
-script_dir = os.path.dirname(os.path.abspath(__file__))
-db_path = os.path.join(script_dir, '..', 'db', 'simple_blog.db')
-os.environ['DATABASE_URL'] = f'sqlite:///{db_path}'
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-# Add backend to path
-backend_dir = os.path.join(script_dir, '..', 'backend')
-sys.path.insert(0, backend_dir)
 
-from models import get_user_by_username, generate_api_key, validate_api_key
+def _parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='为指定用户生成浏览器扩展 API Key')
+    parser.add_argument('username', nargs='?', help='用户名（位置参数，兼容旧用法）')
+    parser.add_argument('--username', dest='username_option', help='用户名（选项参数）')
+    return parser.parse_args(argv)
 
-def main():
-    print("=" * 60)
-    print("Browser Extension - API Key Generator")
-    print("=" * 60)
-    print()
 
-    # Get username
-    username = input("Enter your username: ").strip()
-
+def main(argv=None):
+    args = _parse_args(argv)
+    interactive = not (args.username_option or args.username)
+    username = args.username_option or args.username
     if not username:
-        print("❌ Username cannot be empty")
+        try:
+            username = input('Enter your username (输入用户名): ').strip()
+        except EOFError:
+            username = ''
+
+    from backend.config import get_db_path
+    from backend.models import get_all_users, validate_api_key
+    from backend.services.api_keys import ApiKeyUserError, issue_api_key_for_username
+
+    try:
+        result = issue_api_key_for_username(username)
+    except ApiKeyUserError as exc:
+        print(f'❌ {exc}', file=sys.stderr)
+        if interactive:
+            users = get_all_users()
+            if users:
+                print('当前可用用户：', ', '.join(u['username'] for u in users), file=sys.stderr)
         return 1
 
-    # Get user
-    print(f"\n🔍 Looking up user '{username}'...")
-    user = get_user_by_username(username)
-
-    if not user:
-        print(f"❌ User '{username}' not found")
-        print("\nAvailable users:")
-
-        from models import get_all_users
-        users = get_all_users()
-
-        if users:
-            for u in users:
-                print(f"  - {u['username']} (ID: {u['id']}, Role: {u['role']})")
-        else:
-            print("  (No users found)")
-
+    api_key = result['api_key']
+    if validate_api_key(api_key) != result['user_id']:
+        print('❌ API Key 生成后校验失败', file=sys.stderr)
         return 1
 
-    user_id = user['id']
-    print(f"✅ Found user: {username} (ID: {user_id})")
-
-    # Generate API key
-    print(f"\n🔑 Generating API key...")
-    api_key = generate_api_key(user_id)
-
-    print(f"\n✅ API Key generated successfully!")
-    print()
-    print("=" * 60)
-    print("YOUR API KEY (copy this):")
-    print("=" * 60)
-    print()
+    print('=' * 60)
+    print('Browser Extension - API Key Generator')
+    print('=' * 60)
+    print(f'数据库: {get_db_path()}')
+    print(f"用户: {result['username']} (ID: {result['user_id']})")
+    print('API Key（请复制保存，明文仅显示这一次）:')
     print(api_key)
-    print()
-    print("=" * 60)
-    print()
-
-    # Verify it works
-    print("🔍 Verifying API key...")
-    validated_user_id = validate_api_key(api_key)
-    if validated_user_id == user_id:
-        print("✅ API key verified successfully!")
-    else:
-        print("❌ API key validation failed")
-        return 1
-
-    # Instructions
-    print()
-    print("Next Steps:")
-    print("1. Copy the API key above")
-    print("2. Open the browser extension popup")
-    print("3. Click the Settings (⚙️) button")
-    print("4. Paste the API key")
-    print("5. Start testing!")
-    print()
-    print("For testing instructions, see: TESTING.md")
-    print()
-
+    print('下一步：在扩展弹窗 → 设置中填入站点地址与该 API Key。')
     return 0
+
 
 if __name__ == '__main__':
     try:
         sys.exit(main())
     except KeyboardInterrupt:
-        print("\n\n❌ Cancelled")
-        sys.exit(1)
-    except Exception as e:
-        print(f"\n❌ Error: {e}")
-        import traceback
-        traceback.print_exc()
+        print('\n❌ 已取消', file=sys.stderr)
         sys.exit(1)

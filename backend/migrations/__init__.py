@@ -13,6 +13,7 @@
     2. 在下方 MIGRATIONS 末尾追加 (version, 描述, 模块名, 函数名)
 """
 import importlib
+import logging
 import os
 import sqlite3
 import sys
@@ -150,3 +151,15 @@ def print_status():
             print(f"{mark} {version} {description}")
     finally:
         conn.close()
+
+
+def pending_versions():
+    """返回尚未应用的迁移版本号；查询失败（如表未创建）时返回空列表，避免误判。"""
+    try:
+        from backend.models.db import get_db_context
+        with get_db_context() as conn:
+            applied = {row[0] for row in conn.execute('SELECT version FROM schema_migrations').fetchall()}
+    except Exception as exc:
+        logging.getLogger(__name__).warning('查询数据库迁移状态失败: %s', exc)
+        return []
+    return [item[0] for item in MIGRATIONS if item[0] not in applied]

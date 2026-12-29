@@ -19,18 +19,13 @@ from backend.auth_decorators import login_required
 from backend.models import (
     get_companion_settings,
 )
-from backend.services.companion import (
-    CompanionContentError,
-)
-from backend.services.companion_profile import profile_payload, request_profile_update
-from backend.services.companion_understanding import (
-    start_backfill_run,
-    understanding_status_payload,
-    apply_hypothesis_feedback,
-)
-from backend.services.companion_living import (
-    record_misread_from_correction,
-)
+from backend.services.companion.conversation import CompanionContentError
+from backend.services.companion.profile import profile_payload
+from backend.services.companion.profile import request_profile_update
+from backend.services.companion.understanding import start_backfill_run
+from backend.services.companion.understanding import understanding_status_payload
+from backend.services.companion.understanding import apply_hypothesis_feedback
+from backend.services.companion.living import record_misread_from_correction
 from backend.models import (
     add_companion_rule,
 )

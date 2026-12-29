@@ -31,6 +31,7 @@ def seed_database() -> dict:
         create_knowledge_doc,
         create_post,
         create_user,
+        generate_api_key,
         get_post_tags,
         set_post_tags,
     )
@@ -92,10 +93,14 @@ def seed_database() -> dict:
         author_id=admin_id,
     )
 
+    api_key = generate_api_key(admin_id)
+
     return {
         'admin_username': ADMIN_USERNAME,
         'admin_password': ADMIN_PASSWORD,
         'admin_id': admin_id,
+        'api_key': api_key,
+        'search_pagination_query': '海苔分页词',
         'category_id': category_id,
         'tag_id': tag_id,
         'post_id': published_id,

@@ -322,7 +322,7 @@ def ai_merge_cards_to_post(card_ids, user_id, user_config, merge_style='comprehe
     Returns:
         dict: 包含 post_id, title, content, outline, tags, tokens_used
     """
-    from backend.ai_services.card_merger import AICardMerger
+    from backend.services.card_merger import AICardMerger
 
     # Use AI to merge
     ai_result = AICardMerger.merge_cards(

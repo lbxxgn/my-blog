@@ -79,7 +79,9 @@ def structure_journal_transcript(user_id, raw_text, provider=None):
         return fallback, {}
     try:
         from backend.services.agent.models import resolve_role_provider
-        from backend.ai_services.companion_understanding import _json_dict, _json_mode, _think
+        from backend.services.companion.llm.understanding import _json_dict
+        from backend.services.companion.llm.understanding import _json_mode
+        from backend.services.companion.llm.understanding import _think
 
         prov = resolve_role_provider(user_id, 'fast', provider=provider)
         prompt = f"""请把下面这段语音转写原文整理成一条干净的日常记录，不要增删事实、不要心理分析。

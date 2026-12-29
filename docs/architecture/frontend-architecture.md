@@ -18,7 +18,7 @@
 
 1. **`static_file(path)`**：
    - 读取 `static/manifest.json`（由 `scripts/generate_manifest.py` 生成，文件本身在 `.gitignore` 中）里的内容 MD5 前 8 位，拼成 `/static/js/foo.js?v=<hash>`；找不到 manifest 或条目时原样返回路径。
-   - **运维与测试注意**：`static/manifest.json` 不入库，本地或服务器改完传统 JS/CSS 后建议跑一次 `.venv/bin/python scripts/generate_manifest.py` 刷新本地指纹，否则旧 `?v=` 参数可能命中浏览器缓存里的旧脚本（功能不更新）。测试中有专门的 `tests/test_bootstrap_assets.py` 覆盖 manifest 正常/损坏/缺失行为。
+   - **运维与测试注意**：`static/manifest.json` 不入库，本地或服务器改完传统 JS/CSS 后建议跑一次 `.venv/bin/python scripts/generate_manifest.py` 刷新本地指纹，否则旧 `?v=` 参数可能命中浏览器缓存里的旧脚本（功能不更新）。测试中有专门的 `tests/core/test_bootstrap_assets.py` 覆盖 manifest 正常/损坏/缺失行为。
 2. **`vite_asset(entry='src/main.tsx')`**：
    - 读取 `static/frontend/.vite/manifest.json`（带 mtime 缓存），返回 `main` 入口对应的 `/static/frontend/assets/<name>-<hash>.js`（以及对应 CSS 资源）。
    - 若 `static/frontend` 尚未构建（例如新克隆代码忘了跑 `./scripts/build-frontend.sh`），知识库编辑器资源无法正确加载，必须先构建。

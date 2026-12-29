@@ -300,7 +300,7 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50, 
 
 
 def _author_plain(row):
-    from backend.services.companion_understanding.evidence import _AuthorHTMLParser
+    from backend.services.companion.understanding.evidence import _AuthorHTMLParser
     parser = _AuthorHTMLParser()
     parser.feed(row.get('content') or '')
     author_text, _ = parser.texts()

@@ -1,8 +1,8 @@
 {
-  "name": "frontend",
+  "name": "my-blog-kb-editor",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "description": "Knowledge base BlockNote editor for Simple Blog",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
@@ -12,7 +12,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "@blocknote/core": "^0.55.0",

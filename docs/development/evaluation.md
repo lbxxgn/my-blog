@@ -122,6 +122,6 @@ CLI 人类可读输出包含模式与通过率、运行位置（快照/真实库
 
 ## 三、相关评测与测试代码
 
-- 离线基线单测与评测代码回归：`tests/test_personal_agent_p1_p2.py`、`tests/test_agent_autonomy.py`（新增工具、权限、发布确认）、`tests/test_agent_chat_experience.py`（流式工具步骤与真流式、`expected_source_titles`/`expect_uncertainty` 判分单元测试、确定性预检索、多会话）、`tests/test_live_eval_safety.py`（快照隔离不污染真库、自动开启伴侣、未配置快速失败、连续 3 异常早停、dedupe 日志不打 WARNING）。
-- 视觉与副驾驶测试（PR #66）：`tests/test_agent_vision.py`、`tests/test_agent_copilot.py` 与前端 `frontend/src/components/AiPanel.test.tsx`。
+- 离线基线单测与评测代码回归：`tests/agent/test_platform_integration.py`、`tests/agent/test_autonomy.py`（新增工具、权限、发布确认）、`tests/agent/test_chat_experience.py`（流式工具步骤与真流式、`expected_source_titles`/`expect_uncertainty` 判分单元测试、确定性预检索、多会话）、`tests/agent/test_eval_safety.py`（快照隔离不污染真库、自动开启伴侣、未配置快速失败、连续 3 异常早停、dedupe 日志不打 WARNING）。
+- 视觉与副驾驶测试（PR #66）：`tests/agent/test_vision.py`、`tests/agent/test_copilot.py` 与前端 `frontend/src/components/AiPanel.test.tsx`。
 - 评测黄金题新增建议：给 `golden_questions.json` 加题时，尽量组合使用 `must_not_contain`（防编造密码/串他人事实）、`expected_source_titles`（考真实引用）和 `expect_tool`（考动作落库），不要只写宽泛的 `must_contain` 让模型猜中一个词就判过。

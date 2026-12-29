@@ -16,14 +16,10 @@ from backend.models import (
     get_user_ai_config,
     list_companion_reviews,
 )
-from backend.services.companion import (
-    CompanionContentError,
-    get_companion_post,
-)
-from backend.services.companion_review import (
-    current_companion_period,
-)
-from backend.services.companion_profile import profile_payload
+from backend.services.companion.conversation import CompanionContentError
+from backend.services.companion.conversation import get_companion_post
+from backend.services.companion.review import current_companion_period
+from backend.services.companion.profile import profile_payload
 from backend.utils.markdown_renderer import render_content
 
 from .blueprint import (
@@ -39,16 +35,9 @@ def _ai_configured(user_id):
 
 
 def _pending_migration_versions():
-    """返回尚未执行的数据库迁移版本号；无法查询时不误判为待迁移。"""
-    try:
-        from backend.migrations import MIGRATIONS
-        from backend.models import get_db_context
-        with get_db_context() as conn:
-            applied = {row[0] for row in conn.execute('SELECT version FROM schema_migrations').fetchall()}
-    except Exception as exc:
-        logger.warning('查询数据库迁移状态失败: %s', exc)
-        return []
-    return [item[0] for item in MIGRATIONS if item[0] not in applied]
+    """兼容包装：实现统一在 backend.migrations.pending_versions。"""
+    from backend.migrations import pending_versions
+    return pending_versions()
 
 
 def _fallback_profile(user_id):

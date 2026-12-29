@@ -101,14 +101,14 @@ curl http://127.0.0.1:5001
 
 ```bash
 # API 测试
-pytest tests/test_kb_editor_api.py -v
+pytest tests/knowledge/test_editor_api.py -v
 
 # E2E 测试（需要 Chrome，默认跳过）
 make test-e2e
 # 或完整 pytest E2E 套件
 E2E=1 pytest tests/e2e -v
 # 手动冒烟脚本（需先启动 Flask）
-python tests/e2e_kb_editor.py
+E2E=1 .venv/bin/python -m pytest tests/e2e/test_knowledge_base.py tests/e2e/test_kb_editor_workflows.py -q
 ```
 
 ## 文件清单

@@ -7,7 +7,7 @@ from pathlib import Path
 from queue import Empty, Queue
 
 from backend.config import UPLOAD_FOLDER
-from backend.image_processor import generate_image_sizes
+from backend.utils.image_processor import generate_image_sizes
 from backend.models import get_db_context
 from backend.utils.media_paths import to_storage_path
 

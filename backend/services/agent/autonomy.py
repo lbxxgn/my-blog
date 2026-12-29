@@ -34,7 +34,7 @@ SILENT_TOKEN = '__SILENT__'
 
 def _merge_usage_safe(results):
     try:
-        from backend.ai_services.companion_understanding import merge_usage
+        from backend.services.companion.llm.understanding import merge_usage
         return merge_usage(results)
     except Exception:
         return results[-1] if results and isinstance(results[-1], dict) else {}
@@ -42,7 +42,7 @@ def _merge_usage_safe(results):
 
 def _run_task_agent_loop(user_id, task, provider):
     from backend.services.agent.context import get_profile_snapshot
-    from backend.services.companion_user_profile import build_about_user_context
+    from backend.services.companion.user_profile import build_about_user_context
 
     now_local = local_now()
     weekday_cn = '一二三四五六日'[now_local.weekday()]

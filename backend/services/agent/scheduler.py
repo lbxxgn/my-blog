@@ -152,7 +152,7 @@ def tick_due_jobs(now_local=None, now_utc=None):
     # 低频主动接话：不再依赖打开对话页才触发，定时器按小时限频预检，过门槛才入队（低优先级）
     for user_id in _eligible_user_ids():
         try:
-            from backend.services.companion_living.proactive import pre_check_proactive_gate
+            from backend.services.companion.living.proactive import pre_check_proactive_gate
             ok, _reason = pre_check_proactive_gate(user_id, now_local)
             if not ok:
                 continue

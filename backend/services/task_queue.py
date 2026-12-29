@@ -131,60 +131,122 @@ def _finish(task, error=None):
             )
 
 
+def _handle_review_weekly(app, payload, task):
+    from backend.services.weekly_review import run_weekly_review
+    return run_weekly_review(app, payload['user_id'])
+
+
+def _handle_ai_title(app, payload, task):
+    from backend.services.post_ai import run_ai_title
+    return run_ai_title(
+        app, payload['post_id'], payload.get('content', ''), payload['user_id']
+    )
+
+
+def _handle_embedding(app, payload, task):
+    from backend.tasks.embedding_task import process_embedding
+    return process_embedding(payload['source_type'], payload['source_id'])
+
+
+def _handle_companion_monthly(app, payload, task):
+    from backend.services.companion.review import process_monthly_review
+    return process_monthly_review(payload['user_id'], payload['period'])
+
+
+def _handle_companion_profile(app, payload, task):
+    from backend.services.companion.profile import process_companion_profile
+    return process_companion_profile(payload['user_id'])
+
+
+def _handle_companion_observe(app, payload, task):
+    from backend.tasks.companion_understanding_task import process_observation_task
+    return process_observation_task(payload['user_id'], payload['post_id'])
+
+
+def _handle_companion_consolidate(app, payload, task):
+    from backend.tasks.companion_understanding_task import process_consolidation_task
+    return process_consolidation_task(payload['user_id'])
+
+
+def _handle_companion_backfill_batch(app, payload, task):
+    from backend.tasks.companion_understanding_task import process_backfill_batch_task
+    return process_backfill_batch_task(
+        payload['run_id'], attempts=task['attempts'], max_attempts=task['max_attempts']
+    )
+
+
+def _handle_companion_proactive(app, payload, task):
+    from backend.tasks.companion_understanding_task import process_proactive_task
+    return process_proactive_task(payload['user_id'])
+
+
+def _handle_companion_memory_reflect(app, payload, task):
+    from backend.services.companion.memory import run_memory_reflection_task
+    return run_memory_reflection_task(
+        payload['user_id'], payload.get('user_message', ''),
+        payload.get('assistant_reply', ''), payload.get('conversation_id'),
+        prior_tool_actions=payload.get('prior_tool_actions'))
+
+
+def _handle_companion_memory_dream(app, payload, task):
+    from backend.services.companion.dream import run_memory_dream_task
+    return run_memory_dream_task(payload['user_id'])
+
+
+def _handle_agent_briefing(app, payload, task):
+    from backend.services.agent.briefings import run_scheduled_briefing_task
+    return run_scheduled_briefing_task(payload['user_id'], payload['kind'], payload.get('run_key'))
+
+
+def _handle_agent_reminder(app, payload, task):
+    from backend.services.agent.notify import dispatch_reminder_by_id
+    return dispatch_reminder_by_id(payload['reminder_id'])
+
+
+def _handle_agent_scheduled_task(app, payload, task):
+    from backend.services.agent.autonomy import run_scheduled_task_background
+    return run_scheduled_task_background(
+        payload['user_id'], payload['task_id'], run_key=payload.get('run_key'))
+
+
+# kind -> handler(app, payload, task)。处理器内使用局部 import，方便测试 monkeypatch 目标模块属性，
+# 也避免队列模块在 import 阶段拉起全部 AI / 智能体依赖。队列层只调 services 与 tasks，绝不反向 import routes。
+TASK_HANDLERS = {
+    'review_weekly': _handle_review_weekly,
+    'ai_title': _handle_ai_title,
+    'embedding': _handle_embedding,
+    'companion_monthly': _handle_companion_monthly,
+    'companion_profile': _handle_companion_profile,
+    'companion_observe': _handle_companion_observe,
+    'companion_consolidate': _handle_companion_consolidate,
+    'companion_backfill_batch': _handle_companion_backfill_batch,
+    'companion_proactive': _handle_companion_proactive,
+    'companion_memory_reflect': _handle_companion_memory_reflect,
+    'companion_memory_dream': _handle_companion_memory_dream,
+    'agent_briefing': _handle_agent_briefing,
+    'agent_reminder': _handle_agent_reminder,
+    'agent_scheduled_task': _handle_agent_scheduled_task,
+}
+
+
+def register_task_handler(kind, handler, *, replace=False):
+    """注册后台任务处理器；默认不允许覆盖已有 kind，避免意外顶掉内置任务。"""
+    if not isinstance(kind, str) or not kind.strip():
+        raise ValueError('task kind must be a non-empty string')
+    if not callable(handler):
+        raise TypeError('task handler must be callable')
+    if not replace and kind in TASK_HANDLERS:
+        raise ValueError(f'task handler already registered: {kind}')
+    TASK_HANDLERS[kind] = handler
+
+
 def _run_task(app, task):
     kind = task['kind']
-    payload = json.loads(task['payload'])
-    if kind == 'review_weekly':
-        from backend.routes.review import _run_weekly_review
-        _run_weekly_review(app, payload['user_id'])
-    elif kind == 'ai_title':
-        from backend.routes.admin import posts as posts_module
-        posts_module._async_ai_title(
-            app, payload['post_id'], payload.get('content', ''), payload['user_id']
-        )
-    elif kind == 'embedding':
-        from backend.tasks.embedding_task import process_embedding
-        process_embedding(payload['source_type'], payload['source_id'])
-    elif kind == 'companion_monthly':
-        from backend.services.companion_review import process_monthly_review
-        process_monthly_review(payload['user_id'], payload['period'])
-    elif kind == 'companion_profile':
-        from backend.services.companion_profile import process_companion_profile
-        process_companion_profile(payload['user_id'])
-    elif kind == 'companion_observe':
-        from backend.tasks.companion_understanding_task import process_observation_task
-        process_observation_task(payload['user_id'], payload['post_id'])
-    elif kind == 'companion_consolidate':
-        from backend.tasks.companion_understanding_task import process_consolidation_task
-        process_consolidation_task(payload['user_id'])
-    elif kind == 'companion_backfill_batch':
-        from backend.tasks.companion_understanding_task import process_backfill_batch_task
-        process_backfill_batch_task(
-            payload['run_id'], attempts=task['attempts'], max_attempts=task['max_attempts'])
-    elif kind == 'companion_proactive':
-        from backend.tasks.companion_understanding_task import process_proactive_task
-        process_proactive_task(payload['user_id'])
-    elif kind == 'companion_memory_reflect':
-        from backend.services.companion_memory import run_memory_reflection_task
-        run_memory_reflection_task(
-            payload['user_id'], payload.get('user_message', ''),
-            payload.get('assistant_reply', ''), payload.get('conversation_id'),
-            prior_tool_actions=payload.get('prior_tool_actions'))
-    elif kind == 'companion_memory_dream':
-        from backend.services.companion_dream import run_memory_dream_task
-        run_memory_dream_task(payload['user_id'])
-    elif kind == 'agent_briefing':
-        from backend.services.agent.briefings import run_scheduled_briefing_task
-        run_scheduled_briefing_task(payload['user_id'], payload['kind'], payload.get('run_key'))
-    elif kind == 'agent_reminder':
-        from backend.services.agent.notify import dispatch_reminder_by_id
-        dispatch_reminder_by_id(payload['reminder_id'])
-    elif kind == 'agent_scheduled_task':
-        from backend.services.agent.autonomy import run_scheduled_task_background
-        run_scheduled_task_background(
-            payload['user_id'], payload['task_id'], run_key=payload.get('run_key'))
-    else:
+    handler = TASK_HANDLERS.get(kind)
+    if handler is None:
         raise ValueError(f'unknown task kind: {kind}')
+    payload = json.loads(task['payload'])
+    return handler(app, payload, task)
 
 
 def _worker_loop(app, stop_event, interval):

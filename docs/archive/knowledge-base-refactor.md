@@ -30,7 +30,7 @@
 
 ```bash
 # API 测试
-pytest tests/test_kb_editor_api.py -v
+pytest tests/knowledge/test_editor_api.py -v
 
 # E2E 测试（Chrome，opt-in）
 E2E=1 pytest tests/e2e -v

@@ -1,20 +1,11 @@
-"""
-每周 AI 回顾服务
-
-汇总用户近 7 天（本地时区）的写作活动（文章 / 卡片 / 批注），
-调用该用户配置的 chat provider 生成中文每周回顾（Markdown），
-并沉淀为知识库「每周回顾」分类下的文档（同周幂等：已存在则跳过或更新）。
-
-被三处复用：
-- routes/review.py 的「立即生成本周回顾」（后台线程）
-- app.py 的 `flask weekly-review` CLI（crontab）
-- tests/test_review.py
-"""
+'\n每周 AI 回顾服务\n\n汇总用户近 7 天（本地时区）的写作活动（文章 / 卡片 / 批注），\n调用该用户配置的 chat provider 生成中文每周回顾（Markdown），\n并沉淀为知识库「每周回顾」分类下的文档（同周幂等：已存在则跳过或更新）。\n\n被三处复用：\n- routes/review.py 的「立即生成本周回顾」（review_weekly 持久化队列任务）\n- 任务队列服务中的 run_weekly_review\n- app.py 的 `flask weekly-review` CLI（crontab）\n- tests/routes/test_review.py\n'
 
 import logging
+import threading
 import re
 from datetime import datetime, timedelta
 
+from backend.logger import log_error
 from backend.models import (
     get_db_context, get_user_ai_config,
     create_kb_category, create_knowledge_doc, update_knowledge_doc,
@@ -411,3 +402,41 @@ def generate_weekly_review(user_id, llm_provider=None, force=False, now_local=No
         'ai_used': ai_used,
         'summary': _stats_summary(stats),
     }
+
+
+# =============================================================================
+# 每周回顾任务状态与队列执行入口（从 routes/review.py 迁出）
+# =============================================================================
+
+_weekly_tasks = {}
+_weekly_tasks_lock = threading.Lock()
+
+def set_weekly_task(user_id, **fields):
+    with _weekly_tasks_lock:
+        state = _weekly_tasks.setdefault(user_id, {'status': 'idle'})
+        state.update(fields)
+
+
+def get_weekly_task(user_id):
+    with _weekly_tasks_lock:
+        return dict(_weekly_tasks.get(user_id, {'status': 'idle'}))
+
+
+def run_weekly_review(app, user_id):
+    """后台线程：生成每周回顾并回写任务状态"""
+    with app.app_context():
+        try:
+            result = generate_weekly_review(user_id)
+            if result.get('success'):
+                set_weekly_task(user_id, status='done',
+                                 doc_id=result.get('doc_id'),
+                                 url=result.get('url'),
+                                 ai_used=result.get('ai_used', False))
+            else:
+                set_weekly_task(user_id, status='error',
+                                 error=result.get('error', '生成失败'))
+        except Exception as e:
+            logger.error('每周回顾生成失败: %s', e)
+            log_error(e, context='每周回顾生成失败', user_id=user_id)
+            set_weekly_task(user_id, status='error', error='生成失败，请稍后重试')
+

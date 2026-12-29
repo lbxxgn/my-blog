@@ -403,3 +403,23 @@ def limited_client(app_with_aliases):
 
     with app.test_client() as client:
         yield client
+
+# 使用数据库/Flask client 的共享 fixture 集合：使用任一 fixture（或显式标了 integration）的用例
+# 归为集成测试，其余非 e2e 用例归为单元测试；两类严格互斥且合起来覆盖全部非 e2e 用例。
+_INTEGRATION_FIXTURE_NAMES = frozenset({
+    'temp_db', 'init_database', 'app_with_aliases', 'client', 'csrf_client',
+    'limited_client', 'test_admin_user', 'admin_user', 'test_user', 'test_post',
+})
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if item.get_closest_marker('e2e') is not None:
+            continue
+        uses_db_or_client = bool(set(getattr(item, 'fixturenames', ())) & _INTEGRATION_FIXTURE_NAMES)
+        has_integration = item.get_closest_marker('integration') is not None
+        if uses_db_or_client or has_integration:
+            if not has_integration:
+                item.add_marker(pytest.mark.integration)
+        elif item.get_closest_marker('unit') is None:
+            item.add_marker(pytest.mark.unit)

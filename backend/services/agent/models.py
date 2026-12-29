@@ -31,7 +31,7 @@ def resolve_role_provider(user_id, role=ROLE_CHAT, provider=None):
     """按角色解析 provider；显式传入的 provider 原样返回。"""
     if provider is not None:
         return provider
-    from backend.ai_services import companion as pkg
+    from backend.services.companion import llm as pkg
 
     target = target_model_for_role(user_id, role)
     if target:

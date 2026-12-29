@@ -6,21 +6,21 @@
 
 | 文件/目录 | 说明 |
 |----------|------|
-| `app.py` | Flask 应用入口，蓝图注册、安全中间件、Vite 清单读取 |
-| `config.py` | 统一的配置入口（路径、安全、数据库、上传、AI、Passkey 等） |
-| `auth_decorators.py` | `login_required`、`can_manage_users` 等装饰器 |
+| `app.py` | Flask `create_app()` 工厂与启动入口（装配细节拆在 `bootstrap/`） |
+| `bootstrap/` | 配置装配、蓝图注册、安全中间件、静态资源、Flask CLI 命令 |
+| `config.py` | 统一配置入口（路径、安全、数据库、上传、AI、Passkey 等） |
+| `auth_decorators.py` | `login_required`、`admin_required`、`api_key_required` 等装饰器 |
 | `logger.py` | 结构化日志与操作/错误/登录日志记录 |
-| `models/` | 数据模型与数据库操作 |
-| `routes/` | Flask 蓝图路由 |
-| `ai_services/` | AI 提供商适配器与标签/卡片合并服务 |
-| `utils/` | 工具函数（静态资源版本、图片处理、模板助手等） |
-| `tasks/` | 后台异步任务（图片优化） |
-| `migrations/` | 数据库迁移脚本 |
-| `image_cleanup_tool.py` | 统一的图片清理工具 |
-| `db_check.py` | 数据库完整性检查 |
-| `export.py` | 数据导出（JSON/Markdown） |
-| `import_blog.py` | 博客导入 |
-| `import_posts.py` | 文章导入 |
+| `models/` | 数据模型（含 `companion/` 包；`__init__.py` 聚合各领域 `__all__`） |
+| `routes/` | HTTP 蓝图层，只处理请求/权限/响应，业务编排放在 `services/` |
+| `services/` | 业务服务：`companion/`、`agent/`、`transfer/`（导入导出）、`task_queue.py`（任务注册表）等 |
+| `ai_services/` | 模型/Provider 适配、模型工厂、Embedding、ASR 与结构化提示词执行 |
+| `integrations/` | 外部协议适配（`mcp.py`：MCP stdio JSON-RPC 服务实现） |
+| `utils/` | 工具函数（图片处理 `image_processor.py`、上传、清理、静态版本、模板助手等） |
+| `tasks/` | 持久化队列任务 handler 与图片优化 worker |
+| `migrations/` | 版本化数据库迁移（`000`–`039`）与运行器 |
+
+> `backend/` 根目录只保留核心装配文件和 5 个极薄命令行兼容包装（`export.py`、`import_posts.py`、`import_blog.py`、`db_check.py`、`image_cleanup_tool.py`）。它们的实现已分别迁至 `services/transfer/`、`services/db_maintenance.py` 与 `services/media_cleanup.py`，新代码与测试请直接引用这些服务模块。
 
 ## 图片清理工具
 
@@ -74,6 +74,22 @@ python backend/db_check.py
 python -m backend.migrations          # 应用所有未执行迁移
 python -m backend.migrations status   # 查看迁移状态
 ```
+
+## 生成扩展 API Key
+
+推荐使用 Flask CLI（数据库连接遵循 `.env` 与 `DATABASE_URL`）：
+
+```bash
+.venv/bin/flask --app backend.app generate-api-key --username admin
+```
+
+也可使用兼容入口（支持 `--username`、位置参数或交互输入，可从任意工作目录运行）：
+
+```bash
+python3 extensions/browser/generate-api-key.py --username admin
+```
+
+明文密钥仅显示一次，数据库只保存 SHA-256 哈希。
 
 ## 配置说明
 

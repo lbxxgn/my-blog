@@ -113,7 +113,7 @@
 - ✅ 数据库模型测试
 
 ### 2. 新增安全测试
-已创建`tests/test_security.py`包含以下测试：
+已创建`tests/security/test_web_security.py`包含以下测试：
 - 安全响应头测试
 - CSRF保护测试
 - XSS防护测试

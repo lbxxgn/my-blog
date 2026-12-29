@@ -17,9 +17,7 @@ from datetime import datetime
 from backend.utils.timezone import local_to_utc
 
 
-# _async_ai_title 在本模块未被直接调用，但 task_queue 通过
-# `posts_module._async_ai_title` 解析该任务入口，需保留在本模块命名空间。
-from . import admin_bp, logger, _auto_title, _async_ai_title  # noqa: F401
+from . import admin_bp, logger, _auto_title  # noqa: F401
 
 
 def _normalize_content_format(value):

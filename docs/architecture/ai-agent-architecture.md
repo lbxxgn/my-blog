@@ -47,15 +47,15 @@
 核心目录：
 
 - `backend/services/agent/`：平台层（工具、检索、笔记统一、周期任务/简报、调度器、模型路由、多模态、副驾驶、评测、画像快照）。
-- `backend/services/companion_understanding/` 与 `backend/ai_services/companion_understanding/`：深度理解与对话引擎（证据检索、上下文 sections、模型提示与工具循环、观察/假设流水线）。
-- `backend/services/companion_memory/`：Agentic 记忆（工具、召回、显式记忆命令、反思整理、反馈学习、梦境大整理）。
-- `backend/services/companion_living/`：相处规则、误读笔记、长期问题与低频主动接话。
+- `backend/services/companion/understanding/` 与 `backend/services/companion/llm/understanding/`：深度理解与对话引擎（证据检索、上下文 sections、模型提示与工具循环、观察/假设流水线）。
+- `backend/services/companion/memory/`：Agentic 记忆（工具、召回、显式记忆命令、反思整理、反馈学习、梦境大整理）。
+- `backend/services/companion/living/`：相处规则、误读笔记、长期问题与低频主动接话。
 
 ---
 
 ## 二、对话主链路 `run_deep_chat`
 
-文件：`backend/services/companion_understanding/deep_chat.py`（服务入口在 `backend/services/companion.py` 的 `chat_general` / `chat_about_post`）。
+文件：`backend/services/companion/understanding/deep_chat.py`（服务入口在 `backend/services/companion/conversation.py` 的 `chat_general` / `chat_about_post`）。
 
 ### 1. 输入与前置守卫
 
@@ -101,7 +101,7 @@
 
 ## 三、工具循环、SSE 与真流式收尾
 
-文件：`backend/ai_services/companion_understanding/chat.py`。
+文件：`backend/services/companion/llm/understanding/chat.py`。
 
 ### 1. SSE 接口协议
 
