@@ -18,14 +18,13 @@ from backend.models import (
     update_companion_settings,
     update_user_ai_config,
 )
-from backend.services.companion import chat_general, find_related_records
-from backend.services.companion_review import (
-    current_companion_period,
-    list_period_posts,
-    request_monthly_review,
-)
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.conversation import find_related_records
+from backend.services.companion.review import current_companion_period
+from backend.services.companion.review import list_period_posts
+from backend.services.companion.review import request_monthly_review
 from backend.services.task_queue import run_pending_tasks
-from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
+from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -225,7 +224,7 @@ def test_monthly_review_persistent_queue_route_and_safe_rendering(
     update_user_ai_config(user_id, {'ai_api_key': 'sk-test'})
     provider = FakeProvider()
     monkeypatch.setattr(
-        'backend.ai_services.companion.create_companion_provider', lambda _user_id: provider)
+        'backend.services.companion.llm.create_companion_provider', lambda _user_id: provider)
     period = current_companion_period()
     _login(client, test_user)
 
@@ -276,7 +275,7 @@ def test_monthly_review_uses_profile_card_and_current_agent_memories(
     add_agent_memory(user_id, 'style', '少用反问句', source='manual')
     provider = FakeProvider()
     monkeypatch.setattr(
-        'backend.ai_services.companion.create_companion_provider', lambda _user_id: provider)
+        'backend.services.companion.llm.create_companion_provider', lambda _user_id: provider)
 
     request_monthly_review(user_id, current_companion_period())
     run_pending_tasks(app_with_aliases)

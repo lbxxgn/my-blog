@@ -16,14 +16,10 @@ from backend.models import (
     get_user_ai_config,
     list_companion_reviews,
 )
-from backend.services.companion import (
-    CompanionContentError,
-    get_companion_post,
-)
-from backend.services.companion_review import (
-    current_companion_period,
-)
-from backend.services.companion_profile import profile_payload
+from backend.services.companion.conversation import CompanionContentError
+from backend.services.companion.conversation import get_companion_post
+from backend.services.companion.review import current_companion_period
+from backend.services.companion.profile import profile_payload
 from backend.utils.markdown_renderer import render_content
 
 from .blueprint import (

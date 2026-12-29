@@ -21,16 +21,15 @@ from backend.models import (
     update_companion_settings,
 )
 from backend.models.db import get_db_context
-from backend.ai_services.companion_understanding import generate_deep_chat_response
-from backend.services.companion_memory import (
-    CHAT_MEMORY_TOOL_SPECS,
-    build_agent_memory_context,
-    execute_memory_tool,
-    process_memory_reflection,
-    save_memory_with_vector,
-    submit_message_feedback,
-)
-from backend.services.companion_dream import get_core_profile, run_memory_dream
+from backend.services.companion.llm.understanding import generate_deep_chat_response
+from backend.services.companion.memory import CHAT_MEMORY_TOOL_SPECS
+from backend.services.companion.memory import build_agent_memory_context
+from backend.services.companion.memory import execute_memory_tool
+from backend.services.companion.memory import process_memory_reflection
+from backend.services.companion.memory import save_memory_with_vector
+from backend.services.companion.memory import submit_message_feedback
+from backend.services.companion.dream import get_core_profile
+from backend.services.companion.dream import run_memory_dream
 from backend.migrations import migrate_companion_memory_evolution as mig025
 
 
@@ -99,11 +98,11 @@ def test_reflector_cannot_overwrite_or_archive_manual_and_pinned(test_user, monk
             'inner_note': '',
         }, {'tokens_used': 0}
 
-    monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect)
+    monkeypatch.setattr('backend.services.companion.memory.reflection.reflect_chat_memory', fake_reflect)
     r1 = process_memory_reflection(uid, '随便聊一句生日的话题吧', '嗯嗯我在听呢')
     assert r1['protected_skipped'] == 2 and r1['updated'] == 0 and r1['archived'] == 0
 
-    monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect2)
+    monkeypatch.setattr('backend.services.companion.memory.reflection.reflect_chat_memory', fake_reflect2)
     r2 = process_memory_reflection(uid, '聊聊我平时喜欢听什么说话方式', '好')
     assert r2['protected_skipped'] == 2
 
@@ -217,7 +216,7 @@ def test_ace_style_playbook_condition_and_feedback_attribution(test_user, monkey
                 'tokens_used': 20,
             }
 
-    monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: _LessonProvider())
+    monkeypatch.setattr('backend.services.companion.memory.feedback._provider_for_user', lambda u, p=None: _LessonProvider())
     # 点踩立即归因 harmful 且不改正文；随后再点重写不重复扣 harmful，只产出重写和新经验
     res_down = submit_message_feedback(uid, msg_down['id'], 'down', reason='像客服套话')
     assert res_down['feedback'] == 'down'
@@ -315,7 +314,7 @@ def test_dream_consolidation_guards_core_links_and_batch_rollback(test_user, mon
         }, {'tokens_used': 100, 'input_tokens': 70, 'output_tokens': 30}
 
     monkeypatch.setattr(
-        'backend.ai_services.companion_memory.consolidate_memory_dream', fake_dream,
+        'backend.services.companion.llm.memory.consolidate_memory_dream', fake_dream,
     )
 
     result = run_memory_dream(uid, provider=object(), force=True)
@@ -370,9 +369,9 @@ def test_dream_and_rollback_http_routes_and_task_queue_dispatch(test_user, clien
             'merges': [], 'supersedes': [], 'links': [],
         }, {'tokens_used': 10}
 
-    monkeypatch.setattr('backend.ai_services.companion_memory.consolidate_memory_dream', fake_dream)
+    monkeypatch.setattr('backend.services.companion.llm.memory.consolidate_memory_dream', fake_dream)
     # 假 provider 防止后台路由去创建真实 DeepSeek 客户端
-    monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: p or object())
+    monkeypatch.setattr('backend.services.companion.memory.feedback._provider_for_user', lambda u, p=None: p or object())
 
     # 未登录拦截
     assert client.post('/api/companion/agent-memories/dream').status_code in (302, 401)
@@ -398,7 +397,7 @@ def test_dream_and_rollback_http_routes_and_task_queue_dispatch(test_user, clien
 
 @pytest.mark.parametrize('level', ['low'])
 def test_dream_consolidation_prompt_and_cleaning_uses_low_thinking(test_user, level):
-    from backend.ai_services.companion_memory import consolidate_memory_dream
+    from backend.services.companion.llm.memory import consolidate_memory_dream
 
     captured = {}
 
@@ -425,6 +424,6 @@ def test_dream_consolidation_prompt_and_cleaning_uses_low_thinking(test_user, le
     # absorb_ids 剔除 keep_id 自身与不存在的 ID，links 过滤越界 ID
     assert plan['merges'][0]['absorb_ids'] == [2]
     assert plan['links'] == [(1, 2)]
-    from backend.ai_services.companion import text_call_options
+    from backend.services.companion.llm import text_call_options
     expected = text_call_options(_FakeDreamProvider(), 'low')
     assert all(captured['kwargs'].get(k) == v for k, v in expected.items())

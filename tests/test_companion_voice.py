@@ -9,10 +9,10 @@ from backend.models import (
     get_or_create_general_conversation,
     add_companion_message,
 )
-from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
+from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 from backend.ai_services.deepseek_provider import DeepSeekProvider
 from backend.ai_services.dashscope_provider import DashscopeProvider
-from backend.services.companion import chat_general
+from backend.services.companion.conversation import chat_general
 
 
 def _enable(user_id):
@@ -192,7 +192,7 @@ def test_practical_short_and_detailed_turns_use_different_response_strategies(te
         raise AssertionError('通用实际问题不应检索个人记录')
 
     monkeypatch.setattr(
-        'backend.services.companion_understanding.deep_chat.retrieve_evidence_candidates', unexpected_retrieval)
+        'backend.services.companion.understanding.deep_chat.retrieve_evidence_candidates', unexpected_retrieval)
 
     practical = chat_general(
         user_id, 'Docker 怎么查看正在运行的容器？', mode='chat', provider=provider)

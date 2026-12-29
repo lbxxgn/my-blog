@@ -114,7 +114,7 @@ def build_editor_ai_context(user_id, query_text='', with_materials=True):
     if not snapshot and not with_materials:
         return ''
 
-    from backend.services.companion_user_profile import build_about_user_context
+    from backend.services.companion.user_profile import build_about_user_context
     about_block = build_about_user_context(user_id, settings)
     lines = [
         '<author_background>',

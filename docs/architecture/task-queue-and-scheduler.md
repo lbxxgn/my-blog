@@ -49,14 +49,14 @@ WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'running');
 | `review_weekly` | `services.weekly_review.run_weekly_review` | 每周回顾生成与任务状态回写 |
 | `ai_title` | `services.post_ai.run_ai_title` | 异步 AI 生成文章标题 |
 | `embedding` | `tasks.embedding_task.process_embedding` | 写入/更新文章或文档向量 |
-| `companion_monthly` | `services.companion_review.process_monthly_review` | 月度理解与回顾生成 |
-| `companion_profile` | `services.companion_profile.process_companion_profile` | 完整自我画像生成/更新 |
+| `companion_monthly` | `services.companion.review.process_monthly_review` | 月度理解与回顾生成 |
+| `companion_profile` | `services.companion.profile.process_companion_profile` | 完整自我画像生成/更新 |
 | `companion_observe` | `tasks.companion_understanding_task.process_observation_task` | 单篇记录证据观察提取 |
 | `companion_consolidate` | `...process_consolidation_task` | 证据观察整合为假设与理解 |
 | `companion_backfill_batch` | `...process_backfill_batch_task` | 历史深度回填分批任务（支持游标恢复与取消） |
 | `companion_proactive` | `...process_proactive_task` | 低频主动接话检查与发送（模型可决定静默） |
-| `companion_memory_reflect` | `services.companion_memory.run_memory_reflection_task` | 聊天后记忆反思抽取（`priority=10` 高优先，接收 `prior_tool_actions` 防重复） |
-| `companion_memory_dream` | `services.companion_dream.run_memory_dream_task` | Dreaming 记忆大整理（带整批快照可回滚） |
+| `companion_memory_reflect` | `services.companion.memory.run_memory_reflection_task` | 聊天后记忆反思抽取（`priority=10` 高优先，接收 `prior_tool_actions` 防重复） |
+| `companion_memory_dream` | `services.companion.dream.run_memory_dream_task` | Dreaming 记忆大整理（带整批快照可回滚） |
 | `agent_briefing` | `services.agent.briefings.run_scheduled_briefing_task` | 执行早/晚/周简报并更新 `agent_schedule_runs` 状态 |
 | `agent_reminder` | `services.agent.notify.dispatch_reminder_by_id` | 发送提醒到对话流+推送渠道并推进状态（周期提醒算下一期） |
 | `agent_scheduled_task` | `services.agent.autonomy.run_scheduled_task_background` | 执行一条自定义自然语言周期任务（035/038 之后的平台能力） |

@@ -32,30 +32,25 @@ from backend.models import (
     add_companion_message,
     get_general_conversation,
 )
-from backend.services.companion import chat_general, general_conversation_payload
-from backend.services.companion_living import (
-    build_blind_context,
-    build_interaction_rules_text,
-    build_misread_self_check_text,
-    detect_agenda,
-    expand_cross_concept_queries,
-    run_proactive_check,
-    pre_check_proactive_gate,
-    submit_proactive_feedback,
-    post_companion_milestone,
-)
-from backend.services.companion_understanding import (
-    build_deep_chat_sections,
-    consolidate_hypotheses,
-    retrieve_evidence_candidates,
-)
-from backend.services.companion_decision import (
-    create_decision_card,
-    update_decision_card,
-    review_decision_card,
-)
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.conversation import general_conversation_payload
+from backend.services.companion.living import build_blind_context
+from backend.services.companion.living import build_interaction_rules_text
+from backend.services.companion.living import build_misread_self_check_text
+from backend.services.companion.living import detect_agenda
+from backend.services.companion.living import expand_cross_concept_queries
+from backend.services.companion.living import run_proactive_check
+from backend.services.companion.living import pre_check_proactive_gate
+from backend.services.companion.living import submit_proactive_feedback
+from backend.services.companion.living import post_companion_milestone
+from backend.services.companion.understanding import build_deep_chat_sections
+from backend.services.companion.understanding import consolidate_hypotheses
+from backend.services.companion.understanding import retrieve_evidence_candidates
+from backend.services.companion.decision import create_decision_card
+from backend.services.companion.decision import update_decision_card
+from backend.services.companion.decision import review_decision_card
 from backend.utils.timezone import local_now, local_to_utc
-from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
+from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -196,7 +191,7 @@ def test_profile_never_enters_chat_or_decision_model_prompts(test_user):
     add_companion_user_assertion(user_id, content=ASSERTION_MARKER + '：我重视自主节奏', source='manual')
     provider = LivingProvider()
 
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
     profile = process_companion_profile(user_id, provider=provider)
     assert PORTRAIT_MARKER in profile['content']
 
@@ -414,7 +409,7 @@ def test_incremental_delta_preserves_unmentioned_merges_safely_and_no_24_cap_bug
         with get_db_context() as conn:
             conn.execute('UPDATE posts SET created_at = ? WHERE id = ?', (f'2026-08-{i+1:02d} 12:00:00' if i < 28 else f'2026-09-0{i-28} 12:00:00', pid))
         provider0 = LivingProvider()
-        from backend.services.companion_understanding import process_observation_post
+        from backend.services.companion.understanding import process_observation_post
         process_observation_post(user_id, pid, provider=provider0, schedule=False)
         from backend.models import list_companion_observations
         obs = list_companion_observations(user_id, post_ids=[pid], limit=5)
@@ -435,7 +430,7 @@ def test_incremental_delta_preserves_unmentioned_merges_safely_and_no_24_cap_bug
     merge_source = save_companion_hypothesis(user_id, {
         'statement': '另一条重复老假设', 'basis_kind': 'inferred',
     })
-    from backend.services.companion import list_companion_posts
+    from backend.services.companion.conversation import list_companion_posts
     post_one = list_companion_posts(user_id, limit=1)[0]['id']
     link_companion_hypothesis_evidence(user_id, merge_source, post_one, '合并证据原文', 'support', observed_at='2026-09-02')
     recalculate_companion_hypothesis(user_id, merge_source)
@@ -448,7 +443,7 @@ def test_incremental_delta_preserves_unmentioned_merges_safely_and_no_24_cap_bug
     p_new1 = _post(user_id, '新观察甲', '<p>我重视自己决定节奏，哪怕别人催我也不喜欢被推。</p>')
     p_new2 = _post(user_id, '新观察乙', '<p>我重视晚上留给自己的时间，别人临时加会我会抗拒。</p>')
     provider = LivingProvider()
-    from backend.services.companion_understanding import process_observation_post
+    from backend.services.companion.understanding import process_observation_post
     process_observation_post(user_id, p_new1, provider=provider, schedule=False)
     process_observation_post(user_id, p_new2, provider=provider, schedule=False)
 
@@ -591,7 +586,7 @@ def test_inquiry_threads_limit_ownership_and_coexistence(test_user):
 
     # 并存不同假设不被强行合并
     update_companion_thread(user_id, fourth['id'], {'hypothesis_ids': [h1, h2]})
-    context = __import__('backend.services.companion_living', fromlist=['build_open_inquiries_text']).build_open_inquiries_text(
+    context = __import__('backend.services.companion.living', fromlist=['build_open_inquiries_text']).build_open_inquiries_text(
         user_id, get_companion_settings(user_id))
     assert '允许并存' in context
     assert '我怎样才能' not in context
@@ -879,7 +874,7 @@ def test_companion_proactive_cli_runs(app_with_aliases, test_user, monkeypatch):
     def no_real_provider(_uid):
         raise AssertionError('无候选主题时 CLI 不应调用模型')
 
-    monkeypatch.setattr('backend.ai_services.companion.create_companion_provider', no_real_provider)
+    monkeypatch.setattr('backend.services.companion.llm.create_companion_provider', no_real_provider)
     runner = app_with_aliases.test_cli_runner()
     result = runner.invoke(args=['companion-proactive'])
     assert result.exit_code == 0

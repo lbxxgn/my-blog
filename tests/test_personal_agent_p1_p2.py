@@ -154,7 +154,7 @@ class TestAgentActionsAndChatTools:
         assert row['is_published'] == 0 and row['access_level'] == 'private'
 
     def test_chat_general_uses_unified_tools_and_passes_journal_to_reflection(self, test_user, monkeypatch):
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
 
         uid = test_user['id']
         _enable(uid)
@@ -218,8 +218,8 @@ class TestAgentActionsAndChatTools:
         assert row is not None and '晚霞' in row['payload']
 
     def test_context_slimming_and_shared_snapshot_and_routing(self, test_user):
-        from backend.services.companion_understanding.deep_chat import build_deep_chat_sections
-        from backend.services.companion_profile import profile_payload
+        from backend.services.companion.understanding.deep_chat import build_deep_chat_sections
+        from backend.services.companion.profile import profile_payload
         from backend.services.agent.models import target_model_for_role, resolve_role_provider
 
         uid = test_user['id']
@@ -244,7 +244,7 @@ class TestAgentActionsAndChatTools:
                 captured['messages'] = messages
                 return {'text': '好呀，随便聊聊。', 'tokens_used': 10, 'model': 'fake'}
 
-        from backend.ai_services.companion_understanding.chat import generate_deep_chat_response
+        from backend.services.companion.llm.understanding.chat import generate_deep_chat_response
         generate_deep_chat_response(uid, {'current_message': '你好', 'text': '<interaction_rules>x</interaction_rules>'}, provider=_CaptureProvider())
         flat = json.dumps(captured['messages'], ensure_ascii=False)
         assert 'list(dict.fromkeys' not in flat and '开始写作' not in flat
@@ -268,7 +268,7 @@ class TestSSEStreaming:
                     yield {'type': 'delta', 'text': piece}
                 yield {'type': 'done', 'usage': {'input_tokens': 12, 'output_tokens': 8, 'tokens_used': 20, 'model': 'fake-s', 'cost': 0.001}}
 
-        monkeypatch.setattr('backend.ai_services.companion.create_companion_provider', lambda u, **kw: _StreamProvider())
+        monkeypatch.setattr('backend.services.companion.llm.create_companion_provider', lambda u, **kw: _StreamProvider())
         resp = client.post('/api/companion/chat/stream', json={'message': '今天有点累，想随便聊聊', 'mode': 'chat'})
         assert resp.status_code == 200
         assert 'text/event-stream' in resp.headers.get('Content-Type', '')

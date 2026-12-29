@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from backend.ai_services.card_merger import AICardMerger
+from backend.services.card_merger import AICardMerger
 from backend.ai_services.tag_generator import TagGenerator
 
 

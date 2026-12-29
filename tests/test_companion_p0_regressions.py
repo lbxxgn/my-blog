@@ -92,7 +92,8 @@ class TestTaskLeaseAndPriority:
 class TestMemoryToolsAndReflectionDedup:
 
     def test_four_tools_crud_and_ok_reflects_reality(self, test_user):
-        from backend.services.companion_memory import CHAT_MEMORY_TOOL_SPECS, execute_memory_tool
+        from backend.services.companion.memory import CHAT_MEMORY_TOOL_SPECS
+        from backend.services.companion.memory import execute_memory_tool
 
         assert [t['function']['name'] for t in CHAT_MEMORY_TOOL_SPECS] == [
             'recall_memory', 'save_memory', 'update_memory', 'forget_memory',
@@ -127,7 +128,7 @@ class TestMemoryToolsAndReflectionDedup:
         assert json.loads(again_out)['ok'] is False
 
     def test_natural_remember_phrase_via_chat_tool_loop_saves_before_confirming(self, test_user):
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
 
         uid = test_user['id']
         _enable(uid)
@@ -182,8 +183,8 @@ class TestMemoryToolsAndReflectionDedup:
             captured['recent_context'] = recent_context
             return {'ops': [], 'inner_note': ''}, {'tokens_used': 0}
 
-        monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect)
-        from backend.services.companion_memory import process_memory_reflection
+        monkeypatch.setattr('backend.services.companion.memory.reflection.reflect_chat_memory', fake_reflect)
+        from backend.services.companion.memory import process_memory_reflection
 
         process_memory_reflection(
             test_user['id'], '帮我记一下下周三去广州', '好，记住了',
@@ -193,7 +194,7 @@ class TestMemoryToolsAndReflectionDedup:
         assert '已完成的记忆变更' in captured['recent_context']
 
     def test_pure_forget_command_skips_background_reflection(self, test_user):
-        from backend.services.companion_memory import schedule_memory_reflection
+        from backend.services.companion.memory import schedule_memory_reflection
 
         assert schedule_memory_reflection(test_user['id'], 1, '忘掉我对芒果过敏', '行，不提了') is None
 
@@ -217,7 +218,7 @@ class TestRecallAndCitations:
         assert rel_id in ids and irr_id not in ids
 
     def test_query_embedding_cached_within_ttl(self, test_user, monkeypatch):
-        from backend.services.companion_memory import retrieval
+        from backend.services.companion.memory import retrieval
 
         retrieval.clear_query_embedding_cache()
         calls = []
@@ -233,7 +234,7 @@ class TestRecallAndCitations:
         retrieval.clear_query_embedding_cache()
 
     def test_plain_text_citations_only_from_explicit_marker(self):
-        from backend.ai_services.companion_understanding.chat import _chat_payload_from_raw
+        from backend.services.companion.llm.understanding.chat import _chat_payload_from_raw
 
         sections = {'context_post_ids': [11, 12, 13, 14], 'allowed_post_ids': [11, 12, 13, 14]}
         plain = _chat_payload_from_raw('只是随口聊聊，没引用任何记录。', sections)
@@ -270,7 +271,7 @@ class TestEmbeddingAndAuthorScope:
         assert '<' not in clean and 'color' not in clean
 
     def test_vector_hit_outside_recent_window_and_other_author_filtered(self, test_user, monkeypatch):
-        from backend.services.companion_understanding import evidence as ev
+        from backend.services.companion.understanding import evidence as ev
 
         uid = test_user['id']
         other_uid = _make_user('other_author_p0')
@@ -330,7 +331,7 @@ class TestEmbeddingAndAuthorScope:
 class TestThinkingAndJsonMode:
 
     def test_json_mode_option_only_for_supporting_providers(self):
-        from backend.ai_services.companion_understanding.common import _json_mode
+        from backend.services.companion.llm.understanding.common import _json_mode
         from backend.ai_services.dashscope_provider import DashscopeProvider
 
         real = DashscopeProvider('sk-test-key')

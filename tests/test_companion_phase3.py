@@ -17,10 +17,10 @@ from backend.models import (
     update_companion_settings,
     update_user_ai_config,
 )
-from backend.services.companion import chat_general
-from backend.services.companion_profile import get_profile_ai_context
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.profile import get_profile_ai_context
 from backend.services.task_queue import run_pending_tasks
-from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
+from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -156,7 +156,7 @@ def _configure_ai(user_id):
 
 def _use_provider(monkeypatch, provider):
     monkeypatch.setattr(
-        'backend.ai_services.companion.create_companion_provider', lambda _user_id: provider)
+        'backend.services.companion.llm.create_companion_provider', lambda _user_id: provider)
 
 
 def test_home_studio_admin_and_article_entry_placement(client, test_user):
@@ -243,7 +243,7 @@ def test_profile_is_cohesive_and_stale_profile_never_bypasses_scope(test_user, m
         observed_at='2026-12-10', weight=1.0)
     recalculate_companion_hypothesis(user_id, hid)
 
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
     profile = process_companion_profile(user_id, provider=provider)
     assert profile['status'] == 'ready'
     assert profile['is_stale'] is False
@@ -285,7 +285,7 @@ def test_post_permission_change_invalidates_profile_for_ai_without_flag(test_use
     recalculate_companion_hypothesis(user_id, hid)
     provider = Phase3Provider()
 
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
     profile = process_companion_profile(user_id, provider=provider)
     assert profile['is_stale'] is False
     assert secret_quote in provider.calls[-1]['prompt']
@@ -366,7 +366,7 @@ def test_decision_card_full_lifecycle_updates_future_understanding(client, test_
     assert updated.get_json()['decision']['status'] == 'decided'
     assert updated.get_json()['decision']['due'] is True
 
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
     process_companion_profile(user_id, provider=provider)
     reviewed = client.post(f"/api/companion/decisions/{card['id']}/review", json={
         'outcome': '主管后来真的让我独立负责一个小项目，收入也没有变化。',
@@ -526,7 +526,7 @@ def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
         user_id, content='我重视有边界感的自主安排', kind='statement', source='manual')
     provider = StructuredListProvider()
 
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
     profile = process_companion_profile(user_id, provider=provider)
     prompt = provider.calls[-1]['prompt']
     assert '我重视有边界感的自主安排' in prompt
@@ -569,7 +569,7 @@ def test_phase3_migration_is_idempotent(tmp_path, monkeypatch):
 
 def test_profile_synthesis_includes_profile_card_and_agent_memories(test_user):
     from backend.models.companion_memory import add_agent_memory
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
 
     user_id = test_user['id']
     _enable(
@@ -622,6 +622,6 @@ def test_profile_generate_uses_profile_card_without_forcing_backfill(
     assert profile['content'] == PROFILE_TEXT
     assert profile['profile_card_count'] == 1
     assert profile['memory_count'] == 0
-    from backend.services.companion_profile import profile_payload
+    from backend.services.companion.profile import profile_payload
     assert profile_payload(user_id)['material_summary'] == '资料卡'
     assert '我在深圳做软件' in provider.calls[-1]['prompt']

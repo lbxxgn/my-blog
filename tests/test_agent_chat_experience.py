@@ -81,11 +81,11 @@ class TestStreamingToolExperience:
         _enable_companion(uid)
         create_post('高山植物笔记', '<p>在高黎贡山拍到绿绒蒿，海拔四千多米。</p>', True, None, uid)
         prov = _StreamingToolProvider()
-        monkeypatch.setattr('backend.ai_services.companion_understanding.chat._provider', lambda u, p=None: prov)
+        monkeypatch.setattr('backend.services.companion.llm.understanding.chat._provider', lambda u, p=None: prov)
         monkeypatch.setattr('backend.services.agent.models.resolve_role_provider',
                             lambda u, role, provider=None: provider or prov)
 
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
         events = []
         res = chat_general(uid, '我有没有写过绿绒蒿？帮我找找那篇笔记', mode='chat', provider=prov, on_event=events.append)
 
@@ -112,7 +112,7 @@ class TestStreamingToolExperience:
         _login(client, test_user)
         create_post('绿绒蒿游记', '<p>绿绒蒿开在流石滩。</p>', True, None, uid)
         prov = _StreamingToolProvider()
-        monkeypatch.setattr('backend.ai_services.companion_understanding.chat._provider', lambda u, p=None: prov)
+        monkeypatch.setattr('backend.services.companion.llm.understanding.chat._provider', lambda u, p=None: prov)
         monkeypatch.setattr('backend.services.agent.models.resolve_role_provider',
                             lambda u, role, provider=None: provider or prov)
 
@@ -217,7 +217,7 @@ class TestDeterministicPreRetrieval:
     def test_private_yesterday_note_and_kb_prefetched_without_tool_calls(self, test_user):
         from backend.services.agent.notes import create_quick_note
         from backend.models.knowledge import create_knowledge_doc
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
 
         uid = test_user['id']
         update_companion_settings(uid, enabled=True, include_private=True, include_unpublished=False)
@@ -237,7 +237,7 @@ class TestDeterministicPreRetrieval:
 
     def test_private_post_not_prefetched_when_include_private_false(self, test_user):
         from backend.services.agent.notes import create_quick_note
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
 
         uid = test_user['id']
         _enable_companion(uid)  # include_private=False
@@ -255,7 +255,7 @@ class TestDeterministicPreRetrieval:
 
     def test_resolve_relative_date_range_variants(self):
         from datetime import date
-        from backend.services.companion_understanding.deep_chat import resolve_relative_date_range
+        from backend.services.companion.understanding.deep_chat import resolve_relative_date_range
         today = date(2026, 12, 30)  # 周三
         assert resolve_relative_date_range('我昨天记了什么', today=today)[:2] == ('2026-12-29', '2026-12-29')
         assert resolve_relative_date_range('上周我都忙什么了', today=today)[:2] == ('2026-12-21', '2026-12-27')
@@ -270,7 +270,7 @@ class TestMultiThreadConversations:
         _enable_companion(uid)
         _login(client, test_user)
         prov = _PlainProvider('好的，记下了这个话题的内容。')
-        monkeypatch.setattr('backend.ai_services.companion_understanding.chat._provider', lambda u, p=None: prov)
+        monkeypatch.setattr('backend.services.companion.llm.understanding.chat._provider', lambda u, p=None: prov)
         monkeypatch.setattr('backend.services.agent.models.resolve_role_provider',
                             lambda u, role, provider=None: provider or prov)
 
@@ -327,7 +327,7 @@ class TestMultiThreadConversations:
         _login(client, test_user)
         conv = client.post('/api/companion/conversations', json={'title': 'SSE 话题'}).get_json()['conversation']
         prov = _PlainProvider('这是话题内回复。')
-        monkeypatch.setattr('backend.ai_services.companion_understanding.chat._provider', lambda u, p=None: prov)
+        monkeypatch.setattr('backend.services.companion.llm.understanding.chat._provider', lambda u, p=None: prov)
         monkeypatch.setattr('backend.services.agent.models.resolve_role_provider',
                             lambda u, role, provider=None: provider or prov)
         resp = client.post('/api/companion/chat/stream', json={

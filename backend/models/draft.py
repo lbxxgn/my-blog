@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
+__all__ = ['ensure_drafts_table', 'save_draft', 'create_draft', 'update_draft', 'get_drafts', 'get_draft', 'resolve_conflict', 'delete_drafts_for_post', 'delete_draft']
+
 
 def _format_iso_time(time_str):
     """将 SQLite 时间字符串转换为带 UTC 时区的 ISO 8601 格式。"""

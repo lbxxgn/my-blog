@@ -251,7 +251,7 @@ def run_offline_eval():
         add_case('permission-zero-leak', 'security', leaks == 0, f'leaks={leaks}')
 
         # 5. 引用诚实与唯一快照一致性
-        from backend.ai_services.companion_understanding.chat import _chat_payload_from_raw
+        from backend.services.companion.llm.understanding.chat import _chat_payload_from_raw
         s_sec = {'context_post_ids': [ids['p_sleep'], ids['p_run']], 'allowed_post_ids': [ids['p_sleep'], ids['p_run']]}
         p1 = _chat_payload_from_raw('今天只是随口聊聊。', s_sec)
         p2 = _chat_payload_from_raw('你那次失眠后来把手机放到客厅有好转。\n[[sources: %d, 99999]]' % ids['p_sleep'], s_sec)
@@ -409,7 +409,7 @@ def run_live_eval(user_id, limit=None, provider=None, in_place=False):
     """
     from backend.models import get_companion_settings, get_user_ai_config, update_companion_settings
     from backend.models.agent_platform import list_agent_runs
-    from backend.services import companion as companion_svc
+    from backend.services.companion import conversation as companion_svc
     from backend.services.agent import notify as notify_svc
 
     questions = json.loads(GOLDEN_QUESTIONS_PATH.read_text(encoding='utf-8'))

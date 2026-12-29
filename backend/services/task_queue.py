@@ -149,12 +149,12 @@ def _handle_embedding(app, payload, task):
 
 
 def _handle_companion_monthly(app, payload, task):
-    from backend.services.companion_review import process_monthly_review
+    from backend.services.companion.review import process_monthly_review
     return process_monthly_review(payload['user_id'], payload['period'])
 
 
 def _handle_companion_profile(app, payload, task):
-    from backend.services.companion_profile import process_companion_profile
+    from backend.services.companion.profile import process_companion_profile
     return process_companion_profile(payload['user_id'])
 
 
@@ -181,7 +181,7 @@ def _handle_companion_proactive(app, payload, task):
 
 
 def _handle_companion_memory_reflect(app, payload, task):
-    from backend.services.companion_memory import run_memory_reflection_task
+    from backend.services.companion.memory import run_memory_reflection_task
     return run_memory_reflection_task(
         payload['user_id'], payload.get('user_message', ''),
         payload.get('assistant_reply', ''), payload.get('conversation_id'),
@@ -189,7 +189,7 @@ def _handle_companion_memory_reflect(app, payload, task):
 
 
 def _handle_companion_memory_dream(app, payload, task):
-    from backend.services.companion_dream import run_memory_dream_task
+    from backend.services.companion.dream import run_memory_dream_task
     return run_memory_dream_task(payload['user_id'])
 
 

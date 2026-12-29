@@ -3,14 +3,12 @@ import sqlite3
 
 import pytest
 
-from backend.ai_services.companion_understanding.prompts import _COMPANION_STYLE_GUIDE
+from backend.services.companion.llm.understanding.prompts import _COMPANION_STYLE_GUIDE
 from backend.models import get_companion_settings, update_companion_settings
-from backend.services.companion import chat_general
-from backend.services.companion_user_profile import (
-    build_about_user_context,
-    detect_preferred_name,
-    save_preferred_name_from_message,
-)
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.user_profile import build_about_user_context
+from backend.services.companion.user_profile import detect_preferred_name
+from backend.services.companion.user_profile import save_preferred_name_from_message
 
 
 class _CaptureProvider:

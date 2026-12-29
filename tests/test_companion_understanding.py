@@ -27,17 +27,18 @@ from backend.models import (
     add_companion_user_assertion,
     set_companion_post_excluded,
 )
-from backend.services.companion import chat_about_post, chat_general, get_companion_post
-from backend.services.companion_profile import get_profile_ai_context, process_companion_profile
-from backend.services.companion_understanding import (
-    build_assertion_and_hypothesis_context,
-    consolidate_hypotheses,
-    process_observation_post,
-    retrieve_evidence_candidates,
-    start_backfill_run,
-)
+from backend.services.companion.conversation import chat_about_post
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.conversation import get_companion_post
+from backend.services.companion.profile import get_profile_ai_context
+from backend.services.companion.profile import process_companion_profile
+from backend.services.companion.understanding import build_assertion_and_hypothesis_context
+from backend.services.companion.understanding import consolidate_hypotheses
+from backend.services.companion.understanding import process_observation_post
+from backend.services.companion.understanding import retrieve_evidence_candidates
+from backend.services.companion.understanding import start_backfill_run
 from backend.services.task_queue import run_pending_tasks
-from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
+from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 
 pytestmark = pytest.mark.integration
 
@@ -245,7 +246,7 @@ def test_long_post_tail_and_exclusions_only_apply_to_longterm(test_user):
     saved = list_companion_observations(user_id, post_ids=[long_post])
     assert any('不被别人随意打断' in item['quote'] for item in saved)
 
-    from backend.services.companion import list_companion_posts
+    from backend.services.companion.conversation import list_companion_posts
     longterm_ids = {item['id'] for item in list_companion_posts(user_id, limit=100)}
     assert tag_post not in longterm_ids
     assert excluded_post not in longterm_ids
@@ -489,7 +490,7 @@ def test_backfill_chain_is_resumable_and_retries_failed_posts_next_run(test_user
     update_user_ai_config(user_id, {'ai_api_key': 'sk-test', 'ai_tag_generation_enabled': True})
     provider = DeepEngineProvider()
     provider.fail_title_once.add('日常复盘3')
-    monkeypatch.setattr('backend.ai_services.companion.create_companion_provider', lambda _uid: provider)
+    monkeypatch.setattr('backend.services.companion.llm.create_companion_provider', lambda _uid: provider)
 
     run, requested = start_backfill_run(user_id, days=90)
     assert requested and run['total_posts'] == 7
@@ -515,7 +516,7 @@ def test_backfill_chain_is_resumable_and_retries_failed_posts_next_run(test_user
 
 
 def test_deleted_source_post_retires_derived_hypothesis(test_user):
-    from backend.services.companion_understanding import consolidate_hypotheses
+    from backend.services.companion.understanding import consolidate_hypotheses
     user_id = test_user['id']
     _enable(user_id)
     p1 = _post(user_id, '将被删除', '<p>我重视某种独特的边界条件XYZ。</p>')

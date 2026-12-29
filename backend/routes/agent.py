@@ -537,7 +537,7 @@ def api_agent_tasks_run(task_id):
 @login_required
 def api_agent_copilot():
     """博客 Quill 侧栏与知识库 AiPanel 共用的统一 Agent 副驾驶入口。"""
-    from backend.ai_services.companion import CompanionAINotConfigured
+    from backend.services.companion.llm import CompanionAINotConfigured
     from backend.services.agent.copilot import run_editor_copilot
 
     user_id = session['user_id']

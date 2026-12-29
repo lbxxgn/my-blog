@@ -3,10 +3,8 @@
 import logging
 from flask import jsonify, request, session
 from backend.auth_decorators import login_required
-from backend.services.companion_living import (
-    list_living_context,
-    submit_proactive_feedback,
-)
+from backend.services.companion.living import list_living_context
+from backend.services.companion.living import submit_proactive_feedback
 from backend.models import (
     list_companion_rules,
     add_companion_rule,

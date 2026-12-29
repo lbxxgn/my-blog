@@ -9,7 +9,7 @@
 import pytest
 
 from backend.ai_services import TagGenerator
-from backend.ai_services.companion import common as companion_common
+from backend.services.companion.llm import common as companion_common
 from backend.models import (
     create_model,
     create_provider,

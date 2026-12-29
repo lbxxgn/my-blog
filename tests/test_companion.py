@@ -11,13 +11,11 @@ from backend.models import (
     update_companion_settings,
     update_user_ai_config,
 )
-from backend.services.companion import (
-    CompanionContentError,
-    chat_about_post,
-    get_companion_post,
-    list_companion_posts,
-)
-from backend.ai_services.companion_understanding import CHAT_RESPONSE_MARKER
+from backend.services.companion.conversation import CompanionContentError
+from backend.services.companion.conversation import chat_about_post
+from backend.services.companion.conversation import get_companion_post
+from backend.services.companion.conversation import list_companion_posts
+from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 from werkzeug.security import generate_password_hash
 
 pytestmark = pytest.mark.integration
@@ -174,7 +172,7 @@ def test_companion_page_and_conversation_api(client, test_user, monkeypatch):
     update_user_ai_config(user_id, {'ai_api_key': 'sk-test'})
     provider = FakeProvider()
     monkeypatch.setattr(
-        'backend.ai_services.companion.create_companion_provider',
+        'backend.services.companion.llm.create_companion_provider',
         lambda _user_id: provider,
     )
 

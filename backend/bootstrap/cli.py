@@ -65,7 +65,7 @@ def register_cli_commands(app):
             15 * * * * cd /path/to/my-blog && .venv/bin/flask --app backend/app.py companion-proactive
         """
         from backend.models import get_db_context
-        from backend.services.companion_living import run_proactive_check
+        from backend.services.companion.living import run_proactive_check
 
         with get_db_context() as conn:
             rows = conn.execute(

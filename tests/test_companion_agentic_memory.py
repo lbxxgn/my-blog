@@ -19,12 +19,10 @@ from backend.models import (
     update_agent_memory,
     update_companion_settings,
 )
-from backend.services.companion import chat_general
-from backend.services.companion_memory import (
-    execute_memory_tool,
-    process_memory_reflection,
-)
-from backend.ai_services.companion_understanding import generate_deep_chat_response
+from backend.services.companion.conversation import chat_general
+from backend.services.companion.memory import execute_memory_tool
+from backend.services.companion.memory import process_memory_reflection
+from backend.services.companion.llm.understanding import generate_deep_chat_response
 
 
 def _enable(user_id):
@@ -224,7 +222,7 @@ def test_reflection_respects_tombstones_pinned_guardrail_and_inner_note_isolatio
     tomb_id, _ = add_agent_memory(uid, 'preference', '我以后每周都写感恩日记', salience=4)
     archive_agent_memory(uid, tomb_id, reason='用户反悔了，要求忘掉', actor='user')
 
-    from backend.services import companion_memory as svc
+    from backend.services.companion import memory as svc
 
     def fake_reflect(user_id, user_message, assistant_reply, recent_context='', candidate_memories=None, provider=None):
         if '项目汇报时间同步' in user_message:
@@ -245,7 +243,7 @@ def test_reflection_respects_tombstones_pinned_guardrail_and_inner_note_isolatio
             'inner_note': '他提到换城市后睡眠变浅了，下次少讲大道理多关心作息。',
         }, {'tokens_used': 0}
 
-    monkeypatch.setattr('backend.services.companion_memory.reflection.reflect_chat_memory', fake_reflect)
+    monkeypatch.setattr('backend.services.companion.memory.reflection.reflect_chat_memory', fake_reflect)
     result = process_memory_reflection(uid, '我下周去杭州余杭那边上班了，汇报也挪到这周五', '挺好，新环境慢慢适应。')
     assert result['added'] == 1 and result['updated'] == 0 and result['archived'] == 0
 
@@ -285,7 +283,7 @@ def test_explicit_remember_and_forget_in_chat_shared_across_conversations(test_u
     r3 = chat_general(uid, '忘掉我对芒果过敏', mode='chat', provider=stub)
     assert r3['explicit_memory']['type'] == 'forget'
     assert r3['explicit_memory']['forgotten']
-    from backend.services.companion_memory import recall_relevant_memories
+    from backend.services.companion.memory import recall_relevant_memories
     assert '芒果过敏' not in [m['content'] for m in recall_relevant_memories(uid, '芒果过敏')]
 
 
@@ -293,7 +291,7 @@ def test_blind_context_does_not_leak_agent_memories(test_user):
     uid = test_user['id']
     _enable(uid)
     add_agent_memory(uid, 'fact', '私密暗号：蓝色茶杯编号9527', salience=10, pinned=True)
-    from backend.services.companion_living import build_blind_context
+    from backend.services.companion.living import build_blind_context
     settings = get_companion_settings(uid)
     blind = build_blind_context(uid, '帮我做个纯客观判断', settings)
     assert '蓝色茶杯编号9527' not in blind['text']
@@ -334,7 +332,7 @@ def test_feedback_up_saves_style_example_and_down_rewrites_message(test_user, cl
             assert '说话经验' in prompt
             return {'text': '{"lesson":"少用“我听到你说”复述开头，第一句直接给具体态度"}', 'tokens_used': 20}
 
-    monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: _RewriteProvider())
+    monkeypatch.setattr('backend.services.companion.memory.feedback._provider_for_user', lambda u, p=None: _RewriteProvider())
 
     # 轻量点踩：零模型调用、秒回不改正文，只记录原因
     resp_down = client.post(f'/api/companion/messages/{assistant_msg["id"]}/feedback', json={'action': 'down', 'reason': '太像心理咨询了'})
@@ -361,7 +359,7 @@ def test_feedback_up_saves_style_example_and_down_rewrites_message(test_user, cl
     assert stored['content'].startswith('这版能过才怪')
 
     # 差评提炼出的 style 经验进入下一轮动态上下文（且不带 example_reply 污染 few-shot 范本）
-    from backend.services.companion_memory import build_agent_memory_context
+    from backend.services.companion.memory import build_agent_memory_context
     ctx = build_agent_memory_context(uid, '老板又提需求了')
     assert '少用“我听到你说”' in ctx['text']
     assert all('少用' not in ex['content'] for ex in ctx['style_examples'])

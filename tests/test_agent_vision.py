@@ -133,7 +133,7 @@ class TestLookImagesToolAndChat:
         assert not json.loads(out_priv)['ok']
 
     def test_chat_tool_loop_loads_images_into_vision_round(self, test_user, monkeypatch):
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
         uploads = Path(BASE_DIR) / 'static' / 'uploads'
         path = uploads / f'pytest_loop_{uuid.uuid4().hex}.jpg'
         Image.new('RGB', (400, 300), (200, 60, 60)).save(path, format='JPEG')
@@ -159,7 +159,7 @@ class TestLookImagesToolAndChat:
             path.unlink(missing_ok=True)
 
     def test_user_uploaded_image_direct_attach_and_disabled_notice(self, client, test_user, tmp_path):
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
         uid = test_user['id']
         with client.session_transaction() as sess:
             sess['user_id'] = uid
@@ -196,7 +196,7 @@ class TestLookImagesToolAndChat:
             local_file.unlink(missing_ok=True)
 
     def test_vision_rejection_falls_back_to_text(self, test_user):
-        from backend.services.companion import chat_general
+        from backend.services.companion.conversation import chat_general
         uid = test_user['id']
         update_companion_settings(uid, enabled=True, include_private=False, vision_enabled='on')
 
