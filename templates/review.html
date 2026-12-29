@@ -45,9 +45,21 @@
         </div>
     </section>
 
-    <!-- 每周回顾 -->
-    <section class="review-section">
+    <!-- 个人成长周审计（智能体主入口） -->
+    <section class="review-section" id="growth-weekly-audit">
         <div class="review-section-header">
+            <h3>🧭 个人成长周审计</h3>
+            <button type="button" id="agent-weekly-run-btn" class="btn btn-sm btn-primary">生成本周成长审计</button>
+        </div>
+        <p class="review-subtitle">基于本周随记、目标与情绪精力数据整理，自动存进知识库并发到伴侣对话里。</p>
+        <div id="agent-weekly-status" class="weekly-status" style="display:none;"></div>
+        <div id="agent-weekly-result" class="review-list" style="white-space:pre-wrap;"></div>
+    </section>
+
+    <!-- 旧版每周回顾（保留原列表与接口，默认折叠） -->
+    <details class="review-section">
+        <summary><strong>🗓️ 旧版每周回顾（往期列表）</strong></summary>
+        <div class="review-section-header" style="margin-top:10px;">
             <h3>🗓️ 每周回顾</h3>
             <button type="button" id="weekly-generate" class="btn btn-sm btn-primary">立即生成本周回顾</button>
         </div>
@@ -55,10 +67,51 @@
         <div id="weekly-list" class="review-list">
             <p class="review-empty">加载中…</p>
         </div>
-    </section>
+    </details>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ static_file('js/review.js') }}"></script>
+<script>
+(function () {
+    var btn = document.getElementById('agent-weekly-run-btn');
+    if (!btn) return;
+    var statusEl = document.getElementById('agent-weekly-status');
+    var resultEl = document.getElementById('agent-weekly-result');
+    btn.addEventListener('click', async function () {
+        var csrf = (document.querySelector('meta[name="csrf_token"]') || {}).content || '';
+        btn.disabled = true;
+        statusEl.style.display = 'block';
+        statusEl.textContent = '正在汇总本周记录并生成审计（模型思考中，请稍候）…';
+        resultEl.textContent = '';
+        try {
+            var resp = await fetch('/api/agent/briefings/run', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'Accept': 'application/json' },
+                body: JSON.stringify({ kind: 'weekly', push: false })
+            });
+            var data = await resp.json().catch(function () { return {}; });
+            if (!resp.ok || data.success === false) throw new Error(data.error || '生成失败');
+            var r = data.result || {};
+            statusEl.textContent = '已生成并同步到伴侣对话与知识库：';
+            resultEl.textContent = r.content || '';
+            (r.sources || []).forEach(function (s) {
+                var link = document.createElement('a');
+                link.href = s.url;
+                link.className = 'btn btn-sm btn-primary';
+                link.style.marginTop = '10px';
+                link.style.marginRight = '8px';
+                link.textContent = '打开知识库全文 ↗';
+                resultEl.appendChild(document.createElement('br'));
+                resultEl.appendChild(link);
+            });
+        } catch (err) {
+            statusEl.textContent = '生成失败：' + err.message;
+        } finally {
+            btn.disabled = false;
+        }
+    });
+})();
+</script>
 {% endblock %}

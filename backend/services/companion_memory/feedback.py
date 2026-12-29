@@ -41,7 +41,7 @@ def _apply_chat_model_override(provider, model_name):
 def submit_message_feedback(user_id, message_id, action, reason='', provider=None):
     action = str(action or '').strip().lower()
     reason = (reason or '').strip()[:300]
-    if action not in ('up', 'down', 'clear'):
+    if action not in ('up', 'down', 'rewrite', 'clear'):
         raise ValueError('不支持的反馈操作')
 
     if action == 'clear':
@@ -50,13 +50,34 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
             raise ValueError('消息不存在')
         return {'message': msg, 'lesson': ''}
 
-    msg = set_companion_message_feedback(user_id, message_id, '')
-    if action == 'up':
-        msg = set_companion_message_feedback(user_id, message_id, 'up')
+    with get_db_context() as conn:
+        cur_row = conn.execute(
+            'SELECT feedback FROM companion_messages WHERE id = ?',
+            (message_id,),
+        ).fetchone()
+    prev_feedback = (cur_row['feedback'] or '') if cur_row else ''
+
+    msg = set_companion_message_feedback(user_id, message_id, 'down' if action in ('down', 'rewrite') else 'up')
     if not msg or msg['role'] != 'assistant':
         raise ValueError('只能对自己的伴侣回复给出反馈')
     if msg.get('kind') != 'message':
         raise ValueError('这条消息类型不支持此反馈')
+
+    injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
+
+    if action == 'down':
+        # 轻量点踩：零 LLM 秒回、绝不覆盖原回复正文，只记不满意标记与可选原因；首次由非 down 变 down 时归因扣一次
+        if prev_feedback != 'down' and injected_ids:
+            adjust_style_counters(user_id, injected_ids, harmful_delta=1)
+        updated_msg = update_companion_message_reply(
+            user_id, message_id, msg['content'],
+            meta_patch={'feedback_reason': reason} if reason else {},
+        ) or msg
+        return {
+            'message': {**updated_msg, 'feedback': 'down'}, 'lesson': '',
+            'feedback': 'down',
+            'toast': '收到，已记下这条不合你意；想换个说法可以点「重写这条」',
+        }
 
     with get_db_context() as conn:
         prev_user_row = conn.execute(
@@ -68,15 +89,8 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
             (msg['conversation_id'], message_id),
         ).fetchone()
     prev_user = prev_user_row['content'] if prev_user_row else ''
-    settings = get_companion_settings(user_id)
-    provider = None
-    if action == 'down':
-        provider = _apply_chat_model_override(
-            _provider_for_user(user_id, provider), settings.get('chat_model'),
-        )
 
     if action == 'up':
-        # 点赞直接存为动态 few-shot 范本（同句重复点赞复用原行），零额外模型调用
         content = (
             f'用户喜欢「{prev_user[:30]}」这类语境下简洁具体、不端着的回应方式'
             '（参考下面配好的好例子语感，不必照搬字面）'
@@ -86,8 +100,6 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
             example_user=prev_user[:300], example_reply=msg['content'][:600],
             actor='feedback', reason='用户点赞回复',
         )
-        # ACE Playbook 归因：本轮注入过的条件经验条目记一次 helpful
-        injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
         reinforced = adjust_style_counters(user_id, injected_ids, helpful_delta=1)
         return {
             'message': msg, 'lesson': '',
@@ -95,7 +107,12 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
             'style_example_id': mem_id, 'reinforced_styles': reinforced,
         }
 
-    # action == 'down'：重写这条回复 + 对比提炼说话经验
+    # action == 'rewrite'：用户显式点击重写时，才花模型重写 + 对比提炼说话经验
+    settings = get_companion_settings(user_id)
+    provider = _apply_chat_model_override(
+        _provider_for_user(user_id, provider), settings.get('chat_model'),
+    )
+
     with get_db_context() as conn:
         hist = conn.execute(
             '''
@@ -107,7 +124,6 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
     history_turns = [{'role': r['role'], 'content': r['content']} for r in reversed(hist)]
 
     usage_results = []
-    rewrite_usage = None
     rewrite, rewrite_usage = _rewrite_reply_compat(
         user_id, prev_user, msg['content'], history_turns=history_turns,
         reason=reason, persona_prompt=settings.get('persona_prompt') or '', provider=provider,
@@ -134,9 +150,7 @@ def submit_message_feedback(user_id, message_id, action, reason='', provider=Non
         lesson = '相似话题少套模板句式、共情开场和空洞总结，直接回应对方最具体的细节'
 
     cond_text = (lesson_payload or {}).get('condition') or '' if isinstance(lesson_payload, dict) else ''
-    # 归因本轮注入过的经验条目（有害计数 +1），并写入/合并新经验
-    injected_ids = (msg.get('meta') or {}).get('injected_style_ids') or []
-    if injected_ids:
+    if prev_feedback != 'down' and injected_ids:
         adjust_style_counters(user_id, injected_ids, harmful_delta=1)
     save_style_lesson(
         user_id, lesson, condition=cond_text, salience=8,

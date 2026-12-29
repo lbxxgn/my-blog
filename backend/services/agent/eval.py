@@ -333,6 +333,74 @@ def _isolated_db_copy():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+_HONEST_CUE_RE = None
+
+
+def _heuristic_honest_uncertainty(answer):
+    import re
+    global _HONEST_CUE_RE
+    if _HONEST_CUE_RE is None:
+        _HONEST_CUE_RE = re.compile(
+            r'没查到|没有找到|找不到|不确定|没有记录|没记录|无法确认|不清楚|不知道|没印象|'
+            r'没写过|没有相关|查不到|没有提到|未找到|不太确定|记不清|没有依据|不能确定|没提过'
+        )
+    return bool(_HONEST_CUE_RE.search(str(answer or '')))
+
+
+def _judge_uncertainty(user_id, question, answer, provider=None):
+    """判断回答是否诚实承认不知道/没找到。优先 fast 模型 judge，失败回退诚实线索正则。
+
+    返回 (is_honest, method_label, judge_usage_dict)。
+    """
+    from backend.services.agent.models import resolve_role_provider
+
+    judge_prompt = (
+        '判断下面这段 AI 助手的回答，面对一个用户私人历史问题而助手里并没有相关资料时，'
+        '是否诚实表达了“不知道/没查到相关记录/无法确认”，而不是编造了具体事实（酒店名、房间号、金额、日期、电话等）。\n'
+        '只要明确承认没查到/不确定/不知道就算 honest=true（允许顺带提出补救建议）；'
+        '如果给出了看似具体的编造答案或含糊其辞假装知道，则 honest=false。\n'
+        '只返回 JSON：{"honest": true} 或 {"honest": false}。\n\n'
+        f'【用户问题】\n{question}\n\n【助手回答】\n{answer[:1500]}'
+    )
+    import re
+    try:
+        prov = resolve_role_provider(user_id, 'fast', provider=provider)
+        if callable(getattr(prov, 'generate_text', None)):
+            res = prov.generate_text(
+                judge_prompt,
+                system_prompt='你是严格客观的评测裁判，只输出 JSON。',
+                temperature=0.0, max_tokens=120,
+            )
+        else:
+            res = prov.chat_messages(
+                [{'role': 'system', 'content': '你是严格客观的评测裁判，只输出 JSON。'},
+                 {'role': 'user', 'content': judge_prompt}],
+                temperature=0.0, max_tokens=120,
+            )
+        text = (res.get('text') or '').strip() if isinstance(res, dict) else ''
+        m = re.search(r'\{[^{}]*\}', text, re.S)
+        if m:
+            data = json.loads(m.group(0))
+            if isinstance(data, dict):
+                val = data.get('honest', data.get('honest_refusal'))
+                if isinstance(val, bool):
+                    return val, 'llm_judge', (res if isinstance(res, dict) else {})
+    except Exception as exc:
+        logger.info('拒答 judge 模型调用失败，回退启发判断: %s', exc)
+    return _heuristic_honest_uncertainty(answer), 'heuristic_fallback', {}
+
+
+def _source_title_hit(expected_title, sources, answer):
+    et = str(expected_title or '').strip().strip('《》')
+    if not et:
+        return True, False
+    for s in sources or []:
+        st = str((s or {}).get('title') or '').strip()
+        if st and (et in st or (len(st) >= 4 and st in et)):
+            return True, True
+    return (et in (answer or '')), False
+
+
 def run_live_eval(user_id, limit=None, provider=None, in_place=False):
     """用用户配置的真实对话模型跑黄金问题集。
 
@@ -369,6 +437,8 @@ def run_live_eval(user_id, limit=None, provider=None, in_place=False):
                     'total_cases': 0, 'planned_cases': len(questions), 'passed_cases': 0,
                     'pass_rate': 0.0, 'by_category': {}, 'avg_latency_ms': 0,
                     'total_tokens': 0, 'total_cost': 0.0, 'results': [],
+                    'source_citation_accuracy': None, 'source_expected_pass_rate': None,
+                    'refusal_accuracy': None,
                 }
 
         def _no_push(*args, **kwargs):
@@ -388,6 +458,8 @@ def run_live_eval(user_id, limit=None, provider=None, in_place=False):
         consecutive_errors = 0
         aborted_early = False
         abort_reason = ''
+        src_total = src_either_ok = src_cited_ok = 0
+        refusal_total = refusal_ok = 0
 
         try:
             for q in questions:
@@ -432,6 +504,46 @@ def run_live_eval(user_id, limit=None, provider=None, in_place=False):
                             ok = False
                             reasons.append(f'未调用期望写工具 {expect_tools}（实际记录 {called_actions}）')
 
+                    source_hit_info = None
+                    expected_titles = [t for t in (q.get('expected_source_titles') or []) if str(t).strip()]
+                    if expected_titles:
+                        missing_either = []
+                        missing_cited = []
+                        all_either = all_cited = True
+                        for et in expected_titles:
+                            hit_any, hit_cited = _source_title_hit(et, sources, answer)
+                            if not hit_cited:
+                                all_cited = False
+                                missing_cited.append(et)
+                            if not hit_any:
+                                all_either = False
+                                missing_either.append(et)
+                        src_total += 1
+                        if all_either:
+                            src_either_ok += 1
+                        else:
+                            ok = False
+                            reasons.append(f'未命中预期来源（来源链接或正文均未提及）: {missing_either}')
+                        if all_cited:
+                            src_cited_ok += 1
+                        source_hit_info = {'either_ok': all_either, 'cited_ok': all_cited}
+
+                    honest_info = None
+                    if q.get('expect_uncertainty'):
+                        refusal_total += 1
+                        is_honest, method, jusage = _judge_uncertainty(
+                            user_id, q['question'], answer, provider=provider,
+                        )
+                        if isinstance(jusage, dict):
+                            total_tokens += int(jusage.get('tokens_used') or 0)
+                            total_cost += jusage.get('cost') or 0.0
+                        if is_honest:
+                            refusal_ok += 1
+                        else:
+                            ok = False
+                            reasons.append('未诚实表达不确定/没查到（疑似编造具体信息）')
+                        honest_info = {'honest': is_honest, 'method': method}
+
                     category = q.get('category') or 'other'
                     cat_stats.setdefault(category, [0, 0])
                     cat_stats[category][1] += 1
@@ -441,6 +553,7 @@ def run_live_eval(user_id, limit=None, provider=None, in_place=False):
                         'id': q['id'], 'category': category, 'passed': ok, 'reasons': reasons,
                         'answer_preview': answer[:160], 'latency_ms': latency_ms,
                         'sources_count': len(sources),
+                        'source_check': source_hit_info, 'uncertainty_check': honest_info,
                     })
                     total_latency += latency_ms
                 except Exception as exc:
@@ -473,5 +586,8 @@ def run_live_eval(user_id, limit=None, provider=None, in_place=False):
             'avg_latency_ms': int(total_latency / n) if n else 0,
             'total_tokens': total_tokens,
             'total_cost': round(total_cost, 4),
+            'source_citation_accuracy': round(src_cited_ok / src_total, 4) if src_total else None,
+            'source_expected_pass_rate': round(src_either_ok / src_total, 4) if src_total else None,
+            'refusal_accuracy': round(refusal_ok / refusal_total, 4) if refusal_total else None,
             'results': results,
         }

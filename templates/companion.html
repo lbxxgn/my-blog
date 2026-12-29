@@ -69,6 +69,16 @@
                  data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
                  data-proactive-feedback-url="{{ url_for('companion.api_companion_proactive_feedback') }}"
                  data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
+                {% if not selected_post %}
+                <div class="companion-thread-bar" data-chat-thread-bar>
+                    <select class="companion-thread-select" data-chat-thread-select aria-label="切换对话话题">
+                        <option value="">加载话题中…</option>
+                    </select>
+                    <button type="button" class="btn btn-sm" data-chat-thread-new>＋ 新话题</button>
+                    <button type="button" class="btn btn-sm" data-chat-thread-rename>重命名</button>
+                    <button type="button" class="btn btn-sm" data-chat-thread-archive>归档</button>
+                </div>
+                {% endif %}
                 <div class="companion-conversation-intro">
                     <div>
                         <h1>{{ '关于这条记录，慢慢聊' if selected_post else '我在。今天想从哪里说起？' }}</h1>

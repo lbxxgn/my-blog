@@ -93,7 +93,8 @@ def dispatch_reminder_by_id(reminder_id):
     user_id = rem['user_id']
     from backend.utils.timezone import utc_to_local
     remind_local = utc_to_local(rem['remind_at'], fmt='%Y-%m-%d %H:%M')
-    text = f"到点提醒：{rem['content']}\n（原定时间：{remind_local}）"
+    repeat_label = rem.get('repeat_label') or ''
+    text = f"到点提醒：{rem['content']}\n（{repeat_label + ' · ' if repeat_label else ''}本次触发：{remind_local}）"
 
     message_id = None
     try:
@@ -101,7 +102,7 @@ def dispatch_reminder_by_id(reminder_id):
         conv = get_or_create_general_conversation(user_id)
         msg = add_companion_message(
             conv['id'], 'assistant', text, kind='proactive',
-            meta={'reminder_id': reminder_id, 'remind_at': remind_local},
+            meta={'reminder_id': reminder_id, 'remind_at': remind_local, 'repeat_label': repeat_label},
         )
         message_id = msg['id']
     except Exception as exc:

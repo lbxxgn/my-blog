@@ -9,6 +9,7 @@ rowid 偏移约定：
 - posts（博客与知识库文档共用 posts 表）：rowid = id
 - journal_entries：rowid = 100000000 + id
 - cards：rowid = 200000000 + id
+- card_annotations：rowid = 300000000 + id（038 新增；此处统一纳入管理，保证重跑 036 不遗留孤儿触发器）
 权限与可见性始终在查询回表时按各业务表实时过滤，不依赖 FTS 存储的冗余字段。
 """
 import sqlite3
@@ -22,6 +23,7 @@ from backend.utils.sqlite_schema import table_exists
 
 JOURNAL_OFFSET = 100_000_000
 CARD_OFFSET = 200_000_000
+ANNOTATION_OFFSET = 300_000_000
 
 TRIGGERS = [
     ('posts', 'INSERT', "INSERT INTO agent_search_fts(rowid, title, body) VALUES (NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,''));"),
@@ -33,6 +35,9 @@ TRIGGERS = [
     ('cards', 'INSERT', "INSERT INTO agent_search_fts(rowid, title, body) VALUES (200000000 + NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,''));"),
     ('cards', 'UPDATE', "DELETE FROM agent_search_fts WHERE rowid = 200000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (200000000 + NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,''));"),
     ('cards', 'DELETE', "DELETE FROM agent_search_fts WHERE rowid = 200000000 + OLD.id;"),
+    ('card_annotations', 'INSERT', "INSERT INTO agent_search_fts(rowid, title, body) VALUES (300000000 + NEW.id, COALESCE(NEW.source_url,''), COALESCE(NEW.annotation_text,'') || ' ' || COALESCE(NEW.note,''));"),
+    ('card_annotations', 'UPDATE', "DELETE FROM agent_search_fts WHERE rowid = 300000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (300000000 + NEW.id, COALESCE(NEW.source_url,''), COALESCE(NEW.annotation_text,'') || ' ' || COALESCE(NEW.note,''));"),
+    ('card_annotations', 'DELETE', "DELETE FROM agent_search_fts WHERE rowid = 300000000 + OLD.id;"),
 ]
 
 
@@ -80,6 +85,8 @@ def migrate():
                 conn.execute('INSERT INTO agent_search_fts(rowid, title, body) SELECT 100000000 + id, entry_date, COALESCE(clean_text,\'\') FROM journal_entries')
             if table_exists(conn, 'cards'):
                 conn.execute('INSERT INTO agent_search_fts(rowid, title, body) SELECT 200000000 + id, COALESCE(title,\'\'), COALESCE(content,\'\') FROM cards')
+            if table_exists(conn, 'card_annotations'):
+                conn.execute("INSERT INTO agent_search_fts(rowid, title, body) SELECT 300000000 + id, COALESCE(source_url,''), COALESCE(annotation_text,'') || ' ' || COALESCE(note,'') FROM card_annotations")
 
     if tokenizer == 'trigram':
         print('✅ 个人智能体统一检索索引（036）已建立（trigram 分词）并完成存量回填')

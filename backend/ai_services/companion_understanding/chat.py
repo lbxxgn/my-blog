@@ -116,7 +116,8 @@ def _prepare_deep_chat_request(user_id, sections, mode='understand', compact=Fal
         turn_notes.append('本轮附加参考：背景里有一段独立盲评观点。你可以认同也可以不同意，只把它当一个参照，不要复述它的结构。')
     if sections.get('context_post_ids'):
         turn_notes.append(
-            '引用约定：正文保持自然口语，不要插入编号。只有当你的回应确实用到了上面 <related_evidence> 或假设引用里某篇记录的具体事实时，'
+            '引用约定：正文保持自然口语，不要插入编号。只有当你的回应确实用到了背景里 <related_evidence>、<timeline_context>、'
+            '<auto_retrieved_sources> 或假设引用中标注了“记录 ID xxx”的某篇记录（含知识库文档/笔记）的具体事实时，'
             '才在整段回复最后一行单独附 [[sources:记录ID,记录ID]]（只写真正用到的，最多4个，系统会自动隐藏）；没用到就不写这一行。'
         )
     if turn_notes:
@@ -227,8 +228,9 @@ def _stream_visible_text(buf):
     return cleaned
 
 
-def generate_deep_chat_stream(user_id, sections, mode='understand', compact=False, provider=None, on_delta=None):
-    """流式对话生成：真实流式 Provider 走逐 token 回调；工具循环路径执行工具后分块推送结果。
+def generate_deep_chat_stream(user_id, sections, mode='understand', compact=False, provider=None, on_delta=None,
+                              on_status=None):
+    """流式对话生成：真实流式 Provider 走逐 token 回调；工具循环路径实时发步骤状态并在工具后真流式收尾。
 
     返回与 generate_deep_chat_response 完全一致的 (payload, usage)，供 run_deep_chat 复用持久化。
     """
@@ -246,10 +248,13 @@ def generate_deep_chat_stream(user_id, sections, mode='understand', compact=Fals
         tool_outcome = _run_tool_chat_loop(
             provider, messages, system_prompt, temperature, max_tokens,
             thinking_level, tool_executor, sections,
+            on_delta=on_delta, on_event=on_status,
         )
         if tool_outcome is not None:
             payload, usage = tool_outcome
-            _emit_in_chunks(payload.get('reply') or '', on_delta)
+            if not payload.get('_streamed_emitted'):
+                _emit_in_chunks(payload.get('reply') or '', on_delta)
+            payload.pop('_streamed_emitted', None)
             return payload, usage
 
     if use_native and callable(getattr(provider, 'chat_messages_stream', None)):
@@ -343,14 +348,129 @@ def _chat_payload_from_raw(raw, sections):
     }
 
 
+def _tool_trace_summary(name, out_str, record):
+    """把工具结果压成一句人类可读的执行轨迹摘要（不写技术字段名）。"""
+    try:
+        data = json.loads(out_str) if isinstance(out_str, str) else {}
+        if not isinstance(data, dict):
+            data = {}
+    except (ValueError, TypeError):
+        data = {}
+    ok = data.get('ok', True) if data else True
+    if record and record.get('action'):
+        labels = {
+            'save': '记住了这条', 'update': '更新了记忆', 'forget': '已忘掉',
+            'journal': '记进私密随记', 'goal_progress': '记下目标进展',
+            'propose_goal': '提出目标提案', 'reminder': '设好提醒', 'draft': '整理成草稿',
+            'update_doc': '更新了文档', 'organize': '整理了标签分类', 'confirm_publish': '备好发布确认卡片',
+        }
+        label = labels.get(record['action'], '完成操作')
+        if not ok:
+            return label + '没成功'
+        if record['action'] == 'reminder' and data.get('repeat_label'):
+            return f"{label}（{data['repeat_label']}）"
+        preview = str(record.get('content') or '')[:28]
+        return f'{label}：{preview}' if preview and record['action'] in ('draft', 'propose_goal', 'update_doc', 'organize') else label
+
+    if not ok:
+        return '这一步没查到或没做成'
+    if name == 'search_records':
+        return f"查到 {data.get('count', 0)} 条相关资料"
+    if name == 'get_timeline':
+        return f"翻到 {data.get('count', 0)} 条时段记录"
+    if name == 'get_full_document':
+        title = str(data.get('title') or '')[:18]
+        return f"读完《{title}》" if title else '读完记录全文'
+    if name == 'recall_memory':
+        return f"想起 {len(data.get('memories') or [])} 条记忆"
+    if name == 'fetch_url':
+        return f"读完网页《{str(data.get('title') or '')[:16]}》"
+    if name == 'list_goals':
+        return f"查到 {len(data.get('goals') or [])} 个目标"
+    if name == 'list_reminders':
+        return f"查到 {len(data.get('reminders') or [])} 个提醒"
+    return '这一步完成了'
+
+
+def _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids):
+    payload['memory_actions'] = memory_actions[:6]
+    payload['tool_actions'] = tool_actions[:10]
+    payload['tool_audit'] = tool_audit[:24]
+    payload['recalled_memory_ids'] = recalled_ids[:20]
+    return payload
+
+
+def _stream_answer_from_messages(provider, call_msgs, temperature, max_tokens, thinking_level,
+                                 sections, results, on_delta=None):
+    """用 chat_messages_stream 真流式生成纯文本收尾；不支持或失败时回退 chat_messages。
+
+    返回 (payload, emitted_to_delta_bool)；usage 已并入 results。
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+    parts = []
+    emitted = ''
+    usage = {}
+    can_stream = callable(getattr(provider, 'chat_messages_stream', None))
+    if can_stream:
+        try:
+            for ev in provider.chat_messages_stream(
+                    call_msgs, temperature=temperature, max_tokens=max_tokens,
+                    thinking_level=thinking_level):
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get('type') == 'delta' and ev.get('text'):
+                    parts.append(ev['text'])
+                    if on_delta:
+                        visible = _stream_visible_text(''.join(parts))
+                        if visible.startswith(emitted) and len(visible) > len(emitted):
+                            piece = visible[len(emitted):]
+                            on_delta(piece)
+                            emitted = visible
+                elif ev.get('type') == 'done':
+                    usage = ev.get('usage') or {}
+            raw_text = ''.join(parts)
+            payload = _chat_payload_from_raw(raw_text, sections) if raw_text.strip() else None
+            if payload is not None:
+                results.append({'text': raw_text, **(usage or {})})
+                return payload, bool(emitted)
+        except TypeError as exc:
+            logger.info('chat_messages_stream 参数不兼容，回退非流式收尾: %s', exc)
+        except Exception as exc:
+            logger.warning('流式收尾中断，回退非流式: %s', exc)
+
+    retry = provider.chat_messages(
+        call_msgs, temperature=temperature, max_tokens=max_tokens,
+        thinking_level=thinking_level,
+    )
+    results.append(retry)
+    payload = _chat_payload_from_raw(retry.get('text'), sections)
+    if payload is None:
+        raise ValueError('AI 未返回有效的对话回应')
+    emitted_now = False
+    if on_delta:
+        final_reply = payload['reply']
+        if emitted and final_reply.startswith(emitted):
+            tail = final_reply[len(emitted):]
+            if tail:
+                on_delta(tail)
+            emitted_now = bool(emitted)
+        elif not emitted:
+            _emit_in_chunks(final_reply, on_delta)
+            emitted_now = True
+    return payload, emitted_now
+
+
 def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_tokens,
-                        thinking_level, tool_executor, sections, max_rounds=3):
-    """有界工具调用循环：最多 max_rounds 轮工具决策，最后一轮强制纯文本回答。
+                        thinking_level, tool_executor, sections, max_rounds=3,
+                        on_delta=None, on_event=None):
+    """有界工具调用循环：最多 max_rounds 轮工具决策，执行工具实时发步骤状态，收尾优先真流式输出。
 
     返回 (payload, merged_usage) 或 None（Provider 不支持 tools 参数时返回 None 走原路径兜底）。
     """
     import logging
     from backend.services.companion_memory import CHAT_MEMORY_TOOL_SPECS
+    from backend.services.agent.tools import tool_label_for
 
     logger = logging.getLogger(__name__)
     guide = sections.get('tools_guide') or MEMORY_TOOLS_GUIDE
@@ -362,9 +482,30 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     recalled_ids = []
     tool_audit = []
     executed_keys = set()
+    executed_any_tool = False
     tool_specs = sections.get('tool_specs') or CHAT_MEMORY_TOOL_SPECS
 
+    def _streamable_round(round_idx):
+        return (
+            on_delta is not None
+            and executed_any_tool
+            and round_idx <= max_rounds
+            and callable(getattr(provider, 'chat_messages_stream', None))
+        )
+
     for round_idx in range(max_rounds + 2):
+        if _streamable_round(round_idx):
+            if callable(on_event):
+                on_event({'type': 'status', 'text': '正在把查到的内容组织成回答…'})
+            payload, emitted = _stream_answer_from_messages(
+                provider, call_msgs, temperature, max_tokens, thinking_level,
+                sections, results, on_delta=on_delta,
+            )
+            payload['_streamed_emitted'] = emitted
+            return _attach_tool_payload_meta(
+                payload, memory_actions, tool_actions, tool_audit, recalled_ids,
+            ), merge_usage(results)
+
         tools_param = tool_specs if round_idx < max_rounds else None
         try:
             kwargs = dict(temperature=temperature, max_tokens=max_tokens, thinking_level=thinking_level)
@@ -372,11 +513,10 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                 kwargs['tools'] = tools_param
             result = provider.chat_messages(call_msgs, **kwargs)
         except TypeError as exc:
-            # 旧桩或包装器不认识 tools 关键字参数：回退到无工具调用
             logger.info('chat_messages 不支持 tools 参数，回退普通多轮: %s', exc)
             return None
         except Exception as exc:
-            if round_idx == 0:
+            if round_idx == 0 and not executed_any_tool:
                 logger.warning('工具模式首轮调用失败，回退普通多轮: %s', exc)
                 return None
             raise
@@ -387,14 +527,10 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
             payload = _chat_payload_from_raw(result.get('text'), sections)
             if payload is None:
                 break
-            payload['memory_actions'] = memory_actions[:6]
-            payload['tool_actions'] = tool_actions[:10]
-            payload['tool_audit'] = tool_audit[:24]
-            payload['recalled_memory_ids'] = recalled_ids[:20]
+            _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
             return payload, merge_usage(results)
 
         if round_idx >= max_rounds:
-            # 超出工具预算还继续请求工具：跳出走一次无工具兜底调用
             break
 
         assistant_msg = {
@@ -415,9 +551,12 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                 'function': {'name': name, 'arguments': args_str},
             })
             dedupe_key = (name, args_str.strip())
+            if callable(on_event):
+                on_event({'type': 'status', 'text': tool_label_for(name)})
             if dedupe_key in executed_keys:
                 out_str = json.dumps({'ok': True, 'note': '本次对话已执行过相同操作'}, ensure_ascii=False)
                 record = None
+                summary = '刚才已经查过这一项了'
             else:
                 executed_keys.add(dedupe_key)
                 try:
@@ -425,9 +564,18 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                 except Exception as exc:
                     out_str = json.dumps({'ok': False, 'error': str(exc)[:200]}, ensure_ascii=False)
                     record = None
+                summary = _tool_trace_summary(name, out_str, record)
             if not isinstance(out_str, str):
                 out_str = json.dumps(out_str, ensure_ascii=False)
-            tool_audit.append({'name': name, 'arguments': args_str[:300], 'ok': _tool_out_ok(out_str)})
+                summary = _tool_trace_summary(name, out_str, record)
+            ok_flag = _tool_out_ok(out_str)
+            executed_any_tool = True
+            tool_audit.append({
+                'name': name, 'arguments': args_str[:300], 'ok': ok_flag,
+                'summary': summary,
+            })
+            if callable(on_event):
+                on_event({'type': 'tool_step', 'name': name, 'text': summary, 'ok': ok_flag})
             if record:
                 if record.get('action') == 'recall':
                     for rid in record.get('ids') or []:
@@ -442,7 +590,19 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         call_msgs.append(assistant_msg)
         call_msgs.extend(tool_messages)
 
-    # 工具循环未产出文本时做一次无工具兜底调用
+    # 工具循环未产出文本或超预算仍要工具：做一次无工具纯文本收尾（优先真流式）
+    if on_delta is not None and executed_any_tool and callable(getattr(provider, 'chat_messages_stream', None)):
+        if callable(on_event):
+            on_event({'type': 'status', 'text': '正在整理回答…'})
+        payload, emitted = _stream_answer_from_messages(
+            provider, call_msgs, temperature, max_tokens, thinking_level,
+            sections, results, on_delta=on_delta,
+        )
+        payload['_streamed_emitted'] = emitted
+        return _attach_tool_payload_meta(
+            payload, memory_actions, tool_actions, tool_audit, recalled_ids,
+        ), merge_usage(results)
+
     fallback_result = provider.chat_messages(
         call_msgs, temperature=temperature, max_tokens=max_tokens,
         thinking_level=thinking_level)
@@ -450,10 +610,10 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     payload = _chat_payload_from_raw(fallback_result.get('text'), sections)
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
-    payload['memory_actions'] = memory_actions[:6]
-    payload['tool_actions'] = tool_actions[:10]
-    payload['tool_audit'] = tool_audit[:24]
-    payload['recalled_memory_ids'] = recalled_ids[:20]
+    _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
+    if on_delta is not None:
+        _emit_in_chunks(payload['reply'], on_delta)
+        payload['_streamed_emitted'] = True
     return payload, merge_usage(results)
 
 

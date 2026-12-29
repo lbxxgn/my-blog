@@ -70,8 +70,21 @@
             });
         }
         root.querySelectorAll('[data-agent-tab]').forEach(function (btn) {
-            btn.addEventListener('click', function () { setTab(btn.getAttribute('data-agent-tab')); });
+            btn.addEventListener('click', function () {
+                var name = btn.getAttribute('data-agent-tab');
+                setTab(name);
+                if (global.history && global.history.replaceState) {
+                    global.history.replaceState(null, '', '#' + name);
+                }
+            });
         });
+        try {
+            var initialTab = new URLSearchParams(global.location.search).get('tab')
+                || (global.location.hash || '').replace('#', '');
+            if (initialTab && ['note', 'goals', 'settings'].indexOf(initialTab) !== -1) {
+                setTab(initialTab);
+            }
+        } catch (e) {}
 
         // ---------- 打开统一速记弹窗（与底部「+」同一个编辑器） ----------
         var launchBtn = document.getElementById('open-quick-note-btn');
@@ -319,7 +332,8 @@
             }
             reminders.forEach(function (r) {
                 var item = el('div', 'agent-item');
-                item.appendChild(el('div', 'agent-item-meta', (r.remind_local || r.remind_at) + ' 提醒'));
+                var metaText = (r.remind_local || r.remind_at) + (r.repeat_label ? '（' + r.repeat_label + '）' : '') + ' 提醒';
+                item.appendChild(el('div', 'agent-item-meta', metaText));
                 item.appendChild(el('div', 'agent-text', r.content));
                 var ops = el('div', 'agent-item-ops');
                 var doneBtn = el('button', 'agent-btn small', '完成');
@@ -374,6 +388,193 @@
             setVal('pref-reason-model', data.reason_model || '');
         }
 
+        // ---------- 自定义周期任务 ----------
+        var editingTaskId = null;
+
+        function selectedTaskWeekdays() {
+            var out = [];
+            document.querySelectorAll('[data-task-weekday]:checked').forEach(function (box) {
+                out.push(Number(box.getAttribute('data-task-weekday')));
+            });
+            return out.sort(function (a, b) { return a - b; });
+        }
+
+        function setTaskWeekdays(list) {
+            var map = {};
+            (list || []).forEach(function (w) { map[Number(w)] = true; });
+            document.querySelectorAll('[data-task-weekday]').forEach(function (box) {
+                box.checked = !!map[Number(box.getAttribute('data-task-weekday'))];
+            });
+        }
+
+        function syncTaskWeekdayVisibility() {
+            var wrap = document.getElementById('task-weekdays-wrap');
+            var rep = document.getElementById('task-repeat');
+            if (wrap && rep) wrap.style.display = rep.value === 'weekly' ? 'flex' : 'none';
+        }
+
+        function resetTaskForm() {
+            editingTaskId = null;
+            ['task-title', 'task-prompt'].forEach(function (id) {
+                var n = document.getElementById(id); if (n) n.value = '';
+            });
+            var rep = document.getElementById('task-repeat'); if (rep) rep.value = 'daily';
+            var tm = document.getElementById('task-time'); if (tm) tm.value = '09:00';
+            var push = document.getElementById('task-push'); if (push) push.checked = true;
+            setTaskWeekdays([0]);
+            var addBtn = document.getElementById('task-add-btn'); if (addBtn) addBtn.textContent = '保存周期任务';
+            var cancelBtn = document.getElementById('task-cancel-edit-btn'); if (cancelBtn) cancelBtn.style.display = 'none';
+            syncTaskWeekdayVisibility();
+        }
+
+        function renderScheduledTasks(tasks) {
+            var box = document.getElementById('tasks-list');
+            if (!box) return;
+            box.textContent = '';
+            if (!tasks || !tasks.length) {
+                box.appendChild(el('p', 'agent-muted', '还没有周期任务。你也可以直接在伴侣对话里说“每周一早上帮我复盘上周写作”，再到这里微调时间。'));
+                return;
+            }
+            tasks.forEach(function (t) {
+                var item = el('div', 'agent-item');
+                var meta = (t.enabled ? '' : '【已暂停】') + (t.repeat_label || '') + ' ' + (t.time_of_day || '') + (t.push_enabled ? ' · 推送手机' : ' · 仅写对话');
+                if (t.last_run_at) meta += ' · 上次运行 ' + String(t.last_run_at).slice(5, 16);
+                item.appendChild(el('div', 'agent-item-meta', meta));
+                var body = el('div', 'agent-text');
+                var strong = document.createElement('strong');
+                strong.textContent = t.title || '未命名任务';
+                body.appendChild(strong);
+                body.appendChild(el('div', 'agent-muted', t.prompt || ''));
+                item.appendChild(body);
+
+                var ops = el('div', 'agent-item-ops');
+                var runBtn = el('button', 'agent-btn small primary', '立即运行');
+                runBtn.type = 'button';
+                runBtn.addEventListener('click', async function () {
+                    var resultBox = document.getElementById('task-run-result');
+                    runBtn.disabled = true;
+                    runBtn.textContent = '运行中…';
+                    if (resultBox) { resultBox.style.display = 'block'; resultBox.textContent = '正在按任务指令查资料与整理（可能需要十几秒）…'; }
+                    try {
+                        var data = await api('/api/agent/tasks/' + t.id + '/run', 'POST', {});
+                        var res = data.result || {};
+                        if (resultBox) {
+                            resultBox.style.whiteSpace = 'pre-wrap';
+                            resultBox.textContent = res.silent ? '本次按约定没有需要汇报的新内容（保持安静，未发消息）。'
+                                : (res.content + '\n\n（已同步发进伴侣对话。）');
+                        }
+                    } catch (e) {
+                        if (resultBox) resultBox.textContent = '运行失败：' + e.message;
+                    } finally {
+                        runBtn.disabled = false;
+                        runBtn.textContent = '立即运行';
+                    }
+                });
+                var editBtn = el('button', 'agent-btn small', '编辑');
+                editBtn.type = 'button';
+                editBtn.addEventListener('click', function () {
+                    editingTaskId = t.id;
+                    document.getElementById('task-title').value = t.title || '';
+                    document.getElementById('task-prompt').value = t.prompt || '';
+                    document.getElementById('task-repeat').value = t.repeat_type || 'daily';
+                    document.getElementById('task-time').value = t.time_of_day || '09:00';
+                    document.getElementById('task-push').checked = !!t.push_enabled;
+                    setTaskWeekdays(t.weekdays || []);
+                    document.getElementById('task-add-btn').textContent = '保存修改';
+                    document.getElementById('task-cancel-edit-btn').style.display = '';
+                    syncTaskWeekdayVisibility();
+                    document.getElementById('task-title').focus();
+                });
+                var toggleBtn = el('button', 'agent-btn small', t.enabled ? '暂停' : '开启');
+                toggleBtn.type = 'button';
+                toggleBtn.addEventListener('click', async function () {
+                    try {
+                        await api('/api/agent/tasks/' + t.id, 'PATCH', { enabled: !t.enabled });
+                        loadOverview();
+                    } catch (e) { toast(e.message, 'error'); }
+                });
+                var delBtn = el('button', 'agent-btn small', '删除');
+                delBtn.type = 'button';
+                delBtn.addEventListener('click', async function () {
+                    if (!global.confirm('确定删除周期任务「' + t.title + '」吗？')) return;
+                    try {
+                        await api('/api/agent/tasks/' + t.id, 'DELETE');
+                        if (editingTaskId === t.id) resetTaskForm();
+                        loadOverview();
+                    } catch (e) { toast(e.message, 'error'); }
+                });
+                ops.appendChild(runBtn); ops.appendChild(editBtn); ops.appendChild(toggleBtn); ops.appendChild(delBtn);
+                item.appendChild(ops);
+                box.appendChild(item);
+            });
+        }
+
+        function fillCompanionForm(comp) {
+            var setVal = function (id, v) { var n = document.getElementById(id); if (n && document.activeElement !== n) n.value = v || ''; };
+            var setChk = function (id, v) { var n = document.getElementById(id); if (n && document.activeElement !== n) n.checked = !!v; };
+            setVal('persona-preferred-name', comp.preferred_name || '');
+            setVal('persona-about-user', comp.about_user || '');
+            setVal('persona-prompt', comp.persona_prompt || '');
+            setVal('persona-chat-model', comp.chat_model || '');
+            setChk('persona-proactive-enabled', comp.proactive_enabled !== false);
+        }
+
+        var taskRepeatSel = document.getElementById('task-repeat');
+        if (taskRepeatSel) taskRepeatSel.addEventListener('change', syncTaskWeekdayVisibility);
+
+        var taskCancelBtn = document.getElementById('task-cancel-edit-btn');
+        if (taskCancelBtn) taskCancelBtn.addEventListener('click', resetTaskForm);
+
+        var taskAddBtn = document.getElementById('task-add-btn');
+        if (taskAddBtn) taskAddBtn.addEventListener('click', async function () {
+            var statusEl = document.getElementById('tasks-status');
+            var promptVal = document.getElementById('task-prompt').value.trim();
+            if (!promptVal) { toast('请填写任务指令（要让我做什么）', 'error'); return; }
+            var body = {
+                title: document.getElementById('task-title').value.trim(),
+                prompt: promptVal,
+                repeat_type: document.getElementById('task-repeat').value,
+                time_of_day: document.getElementById('task-time').value || '09:00',
+                weekdays: selectedTaskWeekdays(),
+                push_enabled: document.getElementById('task-push').checked,
+            };
+            taskAddBtn.disabled = true;
+            try {
+                if (editingTaskId) {
+                    await api('/api/agent/tasks/' + editingTaskId, 'PATCH', body);
+                } else {
+                    await api('/api/agent/tasks', 'POST', body);
+                }
+                if (statusEl) statusEl.textContent = '已保存。';
+                resetTaskForm();
+                loadOverview();
+            } catch (e) {
+                if (statusEl) statusEl.textContent = e.message;
+            } finally {
+                taskAddBtn.disabled = false;
+            }
+        });
+
+        var personaSaveBtn = document.getElementById('persona-save-btn');
+        if (personaSaveBtn) personaSaveBtn.addEventListener('click', async function () {
+            var statusEl = document.getElementById('persona-status');
+            personaSaveBtn.disabled = true;
+            try {
+                await api('/api/companion/settings', 'POST', {
+                    preferred_name: document.getElementById('persona-preferred-name').value,
+                    about_user: document.getElementById('persona-about-user').value,
+                    persona_prompt: document.getElementById('persona-prompt').value,
+                    chat_model: document.getElementById('persona-chat-model').value,
+                    proactive_enabled: document.getElementById('persona-proactive-enabled').checked,
+                });
+                if (statusEl) statusEl.textContent = '已保存，下一轮对话立即生效。';
+            } catch (e) {
+                if (statusEl) statusEl.textContent = e.message;
+            } finally {
+                personaSaveBtn.disabled = false;
+            }
+        });
+
         function renderRuns(runs, summary) {
             var pills = document.getElementById('run-summary-pills');
             if (pills && summary) {
@@ -406,6 +607,8 @@
                 renderReminders(data.reminders || []);
                 renderRuns(data.recent_runs || [], data.run_summary || {});
                 fillPrefs(data.prefs || {}, data);
+                renderScheduledTasks(data.scheduled_tasks || []);
+                fillCompanionForm(data.companion || {});
             } catch (e) {
                 toast(e.message, 'error');
             }

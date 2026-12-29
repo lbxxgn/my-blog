@@ -48,7 +48,7 @@ class TestTokenizerProbeAndFallback:
         with get_db_context() as conn:
             row = conn.execute("SELECT sql FROM sqlite_master WHERE name='agent_search_fts'").fetchone()
         assert row is not None and 'unicode61' in row['sql'] and 'trigram' not in row['sql']
-        assert _trigger_count() == 9
+        assert _trigger_count() == 12  # posts / journal_entries / cards / card_annotations 各 3 个
         assert search_mod._get_agent_fts_mode() == 'unicode61'
 
         uid = create_user(username='u_uni', password_hash='x', role='author')
@@ -72,6 +72,11 @@ class TestTokenizerProbeAndFallback:
         with get_db_context() as conn:
             tbl = conn.execute("SELECT name FROM sqlite_master WHERE name='agent_search_fts'").fetchone()
         assert tbl is None and _trigger_count() == 0
+        # 重跑 036 后批注表也不应残留孤儿触发器
+        with get_db_context() as conn:
+            conn.execute(
+                "INSERT INTO card_annotations (user_id, source_url, annotation_text) VALUES (1, 'https://example.com', '无FTS批注测试')"
+            )
         assert search_mod._get_agent_fts_mode() == 'none'
 
         uid = create_user(username='u_nolikefts', password_hash='x', role='author')
@@ -101,7 +106,7 @@ class TestTokenizerProbeAndFallback:
         with get_db_context() as conn:
             versions = {r[0] for r in conn.execute('SELECT version FROM schema_migrations').fetchall()}
         assert {'036_agent_search_fts', '037_fix_posts_fts_triggers'} <= versions
-        assert _trigger_count() == 9
+        assert _trigger_count() == 12
 
     @pytest.mark.parametrize('mode', ['trigram', 'unicode61', 'none'])
     def test_retrieval_recall_stays_above_threshold_in_all_modes(self, isolated_db, monkeypatch, mode):

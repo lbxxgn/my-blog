@@ -19,8 +19,9 @@ logger = logging.getLogger(__name__)
 
 JOURNAL_OFFSET = 100_000_000
 CARD_OFFSET = 200_000_000
+ANNOTATION_OFFSET = 300_000_000
 
-ALL_SCOPES = ('blog', 'knowledge', 'journal', 'card')
+ALL_SCOPES = ('blog', 'knowledge', 'journal', 'card', 'annotation')
 
 _STOP_BIGRAMS = {
     '我们', '什么', '一个', '觉得', '可以', '因为', '就是', '自己', '没有', '这个',
@@ -147,6 +148,8 @@ def _query_terms(query):
 
 def _rowid_to_ref(rowid):
     rid = int(rowid)
+    if rid >= ANNOTATION_OFFSET:
+        return ('annotation', rid - ANNOTATION_OFFSET)
     if rid >= CARD_OFFSET:
         return ('card', rid - CARD_OFFSET)
     if rid >= JOURNAL_OFFSET:
@@ -192,7 +195,7 @@ def _fts_candidate_refs(query, fts_terms, limit=80):
 def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
     from backend.utils.text import escape_like
     terms = [t for t in like_terms if len(t) >= 2][:10]
-    if not terms or not user_id:
+    if not terms:
         return []
     refs = []
     patterns = [f'%{escape_like(t)}%' for t in terms]
@@ -205,12 +208,17 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
                 for p in patterns:
                     params.extend([p, p])
                 ph_types = ','.join('?' for _ in allowed_types)
+                owner_clause = 'author_id = ? AND ' if user_id else ''
+                owner_params = [user_id] if user_id else []
                 rows = conn.execute(
-                    f'SELECT id FROM posts WHERE author_id = ? AND deleted_at IS NULL AND post_type IN ({ph_types}) '
+                    f'SELECT id FROM posts WHERE {owner_clause}deleted_at IS NULL AND post_type IN ({ph_types}) '
                     f'AND ({conds}) ORDER BY created_at DESC LIMIT ?',
-                    [user_id, *allowed_types, *params, per_source * 2],
+                    [*owner_params, *allowed_types, *params, per_source * 2],
                 ).fetchall()
                 refs.extend(('post', r['id']) for r in rows)
+
+            if not user_id:
+                return list(dict.fromkeys(refs))
 
             if 'journal' in scopes:
                 jconds = ' OR '.join("(clean_text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')" for _ in terms)
@@ -233,6 +241,20 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
                     [user_id, *cparams, per_source],
                 ).fetchall()
                 refs.extend(('card', r['id']) for r in crows)
+
+            if 'annotation' in scopes:
+                aconds = ' OR '.join(
+                    "(COALESCE(annotation_text,'') LIKE ? ESCAPE '\\' OR COALESCE(note,'') LIKE ? ESCAPE '\\' OR COALESCE(source_url,'') LIKE ? ESCAPE '\\')"
+                    for _ in terms
+                )
+                aparams = []
+                for p in patterns:
+                    aparams.extend([p, p, p])
+                arows = conn.execute(
+                    f'SELECT id FROM card_annotations WHERE user_id = ? AND ({aconds}) ORDER BY created_at DESC LIMIT ?',
+                    [user_id, *aparams, per_source],
+                ).fetchall()
+                refs.extend(('annotation', r['id']) for r in arows)
     except Exception as exc:
         logger.info('LIKE 兜底召回跳过: %s', exc)
     seen = set()
@@ -276,6 +298,10 @@ def _post_to_item(row, user_id, viewer_role, query_terms):
     item = {
         'id': post['id'],
         'source_type': scope_key,
+        'type': post.get('type') or 'post',
+        'post_type': post_type,
+        'category_name': post.get('category_name') or '',
+        'created_at': post.get('created_at') or '',
         'title': post.get('title') or '未命名记录',
         'date': utc_to_local(post.get('created_at'), fmt='%Y-%m-%d') or str(post.get('created_at') or '')[:10],
         'url': _post_url(post_type, post['id']),
@@ -321,7 +347,28 @@ def _card_to_item(row):
     }
 
 
-def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, companion_scope=True, include_private_notes=False):
+def _annotation_to_item(row):
+    ann_text = (row.get('annotation_text') or '').strip()
+    note = (row.get('note') or '').strip()
+    url = row.get('source_url') or ''
+    body = ann_text + (f"\n我的批注笔记：{note}" if note else '')
+    title = (ann_text[:32] + ('…' if len(ann_text) > 32 else '')) or (note[:32] or url or '网页批注')
+    return {
+        'id': row['id'],
+        'source_type': 'annotation',
+        'title': f'批注：{title}',
+        'date': str(row.get('created_at') or '')[:10],
+        'url': url or (f"/knowledge_base?card_id={row['card_id']}" if row.get('card_id') else '/knowledge_base'),
+        'source_url': url,
+        'card_id': row.get('card_id'),
+        'snippet': body[:450],
+        '_clean': body + ('\n' + url if url else ''),
+        'access_limited': False,
+    }
+
+
+def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, companion_scope=True, include_private_notes=False, tag=None,
+                  published_only=False, exclude_notes=False, own_only=False):
     """按 scopes 与权限批量回表加载候选；只返回允许访问的结果。"""
     if not refs:
         return {}
@@ -330,6 +377,8 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
     want_blog = 'blog' in scopes
     journal_ids = sorted({rid for kind, rid in refs if kind == 'journal'}) if want_note else []
     card_ids = sorted({rid for kind, rid in refs if kind == 'card'}) if 'card' in scopes else []
+    annotation_ids = sorted({rid for kind, rid in refs if kind == 'annotation'}) if 'annotation' in scopes else []
+    tag_text = str(tag or '').strip()[:40]
 
     start_utc, end_utc = _date_bounds_utc(start_date, end_date)
     items = {}
@@ -344,6 +393,12 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
                 params.extend(vals)
 
             _add('p.deleted_at IS NULL')
+            if published_only:
+                _add('p.is_published = 1')
+            if exclude_notes:
+                _add("COALESCE(p.type, 'post') != 'note'")
+            if own_only:
+                _add('p.author_id = ?', user_id)
             if 'knowledge' in scopes and (want_blog or want_note):
                 _add('p.post_type IN (?, ?)', 'blog', 'knowledge')
             elif 'knowledge' in scopes:
@@ -361,13 +416,20 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
                     conditions.extend(scope_cond)
                     params.extend(scope_params)
 
+            if tag_text:
+                _add(
+                    "EXISTS (SELECT 1 FROM post_tags pt JOIN tags t ON t.id = pt.tag_id "
+                    "WHERE pt.post_id = p.id AND t.name LIKE ?)",
+                    f'%{tag_text}%',
+                )
             if start_utc:
                 _add('p.created_at >= ?', start_utc)
             if end_utc:
                 _add('p.created_at < ?', end_utc)
             _add(f'p.id IN ({ph_ids})', *post_ids)
             rows = conn.execute(
-                f"SELECT p.* FROM posts p WHERE {' AND '.join(conditions)}", params,
+                f"SELECT p.*, c.name AS category_name FROM posts p "
+                f"LEFT JOIN categories c ON c.id = p.category_id WHERE {' AND '.join(conditions)}", params,
             ).fetchall()
             for row in rows:
                 d = dict(row)
@@ -416,7 +478,54 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
             for row in rows:
                 d = dict(row)
                 items[('card', d['id'])] = _card_to_item(d)
+
+        if annotation_ids:
+            ph = ','.join('?' for _ in annotation_ids)
+            conditions = [f'id IN ({ph})', 'user_id = ?']
+            params = [*annotation_ids, user_id]
+            if start_date:
+                conditions.append('created_at >= ?')
+                params.append(f'{start_date} 00:00:00')
+            if end_date:
+                conditions.append('created_at <= ?')
+                params.append(f'{end_date} 23:59:59')
+            rows = conn.execute(
+                f"SELECT * FROM card_annotations WHERE {' AND '.join(conditions)}", params,
+            ).fetchall()
+            for row in rows:
+                d = dict(row)
+                items[('annotation', d['id'])] = _annotation_to_item(d)
     return items
+
+
+def _tag_candidate_refs(user_id, tag, scopes, per_source=80):
+    tag_text = str(tag or '').strip()[:40]
+    if not tag_text or not user_id:
+        return []
+    post_types = []
+    if 'blog' in scopes or 'journal' in scopes:
+        post_types.append('blog')
+    if 'knowledge' in scopes:
+        post_types.append('knowledge')
+    if not post_types:
+        return []
+    ph = ','.join('?' for _ in post_types)
+    from backend.utils.text import escape_like
+    try:
+        with get_db_context() as conn:
+            rows = conn.execute(
+                f'''SELECT DISTINCT p.id FROM posts p
+                    JOIN post_tags pt ON pt.post_id = p.id
+                    JOIN tags t ON t.id = pt.tag_id
+                    WHERE p.author_id = ? AND p.deleted_at IS NULL AND p.post_type IN ({ph})
+                      AND t.name LIKE ? ESCAPE '\\'
+                    ORDER BY p.created_at DESC LIMIT ?''',
+                (user_id, *post_types, f'%{escape_like(tag_text)}%', per_source),
+            ).fetchall()
+        return [('post', int(r['id'])) for r in rows]
+    except Exception as exc:
+        logger.info('标签候选查询跳过: %s', exc)
+        return []
 
 
 def _lexical_coverage(like_terms, item):
@@ -479,16 +588,13 @@ def _vector_search_refs(user_id, query, scopes, limit=60):
         return []
 
 
-def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
-                   limit=8, viewer_role=None, companion_scope=True, include_private_notes=False):
-    """统一混合检索入口：关键词（trigram BM25 + LIKE）与向量 RRF 融合。
-
-    所有候选在回表加载时按业务权限过滤；无命中返回 []（不拿最近记录凑数）。
-    """
+def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
+                   viewer_role=None, companion_scope=True, include_private_notes=False,
+                   tag=None, max_results=200, published_only=False, exclude_notes=False, own_only=False):
     query = str(query or '').strip()
-    limit = min(max(int(limit or 8), 1), 20)
-    if not query or not user_id:
-        return []
+    tag_text = str(tag or '').strip()[:40]
+    if not query and not tag_text:
+        return [], []
     try:
         start_date = _valid_date(start_date)
         end_date = _valid_date(end_date)
@@ -496,37 +602,49 @@ def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
         start_date = end_date = None
     clean_scopes = []
     for s in (scopes or ALL_SCOPES):
-        if s in ALL_SCOPES and s not in clean_scopes:
+        if s == 'all':
+            for item in ALL_SCOPES:
+                if item not in clean_scopes:
+                    clean_scopes.append(item)
+        elif s in ALL_SCOPES and s not in clean_scopes:
             clean_scopes.append(s)
     if not clean_scopes:
-        return []
+        return [], []
     if viewer_role is None:
         viewer_role = _viewer_role(user_id)
 
     fts_terms, like_terms = _query_terms(query)
-    fts_refs = _fts_candidate_refs(query, fts_terms, limit=80)
-    like_refs = _like_candidate_refs(user_id, like_terms, scopes=clean_scopes, per_source=50)
-    cand_refs = list(dict.fromkeys(fts_refs + like_refs))
+    fts_refs = _fts_candidate_refs(query, fts_terms, limit=80) if query else []
+    like_refs = _like_candidate_refs(user_id, like_terms, scopes=clean_scopes, per_source=50) if like_terms else []
+    tag_refs = _tag_candidate_refs(user_id, tag_text, clean_scopes, per_source=80) if tag_text else []
+    cand_refs = list(dict.fromkeys(fts_refs + like_refs + tag_refs))
     items = _hydrate_refs(cand_refs, user_id, clean_scopes, start_date, end_date, viewer_role,
-                          companion_scope=companion_scope, include_private_notes=include_private_notes)
+                          companion_scope=companion_scope, include_private_notes=include_private_notes,
+                          tag=tag_text or None, published_only=published_only,
+                          exclude_notes=exclude_notes, own_only=own_only)
 
     kw_ranked = []
+    fts_set = set(fts_refs)
+    tag_set = set(tag_refs)
     for idx, ref in enumerate(cand_refs):
         item = items.get(ref)
         if not item:
             continue
-        cov = _lexical_coverage(like_terms, item)
-        fts_bonus = 0.2 / (1 + idx) if ref in set(fts_refs) else 0.0
-        score = cov + fts_bonus
-        if score > 0:
+        cov = _lexical_coverage(like_terms, item) if query else 0.0
+        fts_bonus = 0.2 / (1 + idx) if ref in fts_set else 0.0
+        tag_bonus = 0.35 if (ref in tag_set and tag_text) else 0.0
+        score = cov + fts_bonus + tag_bonus
+        if score > 0 or (tag_text and not query):
             kw_ranked.append((score, ref))
     kw_ranked.sort(key=lambda pair: pair[0], reverse=True)
-    kw_refs = [ref for _s, ref in kw_ranked[:60]]
+    kw_refs = [ref for _s, ref in kw_ranked[:max(max_results, 60)]]
 
-    vec_refs = _vector_search_refs(user_id, query, clean_scopes, limit=60)
+    vec_refs = _vector_search_refs(user_id, query, clean_scopes, limit=60) if (query and user_id) else []
     vec_hydrated = _hydrate_refs(
         [r for r in vec_refs if r not in items], user_id, clean_scopes, start_date,
-        end_date, viewer_role, companion_scope=companion_scope, include_private_notes=include_private_notes) if vec_refs else {}
+        end_date, viewer_role, companion_scope=companion_scope,
+        include_private_notes=include_private_notes, tag=tag_text or None,
+        published_only=published_only, exclude_notes=exclude_notes, own_only=own_only) if vec_refs else {}
     items.update(vec_hydrated)
     vec_refs_valid = [r for r in vec_refs if r in items][:60]
 
@@ -535,17 +653,100 @@ def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
         rrf[ref] = rrf.get(ref, 0.0) + 1.0 / (60 + rank + 1)
     for rank, ref in enumerate(vec_refs_valid):
         rrf[ref] = rrf.get(ref, 0.0) + 1.0 / (60 + rank + 1)
+    if tag_text and not query:
+        for rank, ref in enumerate(tag_refs[:max_results]):
+            if ref in items:
+                rrf[ref] = rrf.get(ref, 0.0) + 0.01 / (rank + 1)
 
-    ordered = sorted(rrf.keys(), key=lambda r: rrf[r], reverse=True)[:limit]
+    ordered = sorted(rrf.keys(), key=lambda r: rrf[r], reverse=True)[:max_results]
     results = []
     for ref in ordered:
         item = dict(items[ref])
         item['score'] = round(rrf[ref] * 100, 4)
         clean = item.pop('_clean', '') or item.get('snippet') or ''
-        if not item.get('access_limited') and clean:
+        if not item.get('access_limited') and clean and query:
             item['snippet'] = _snippet_around_terms(clean, like_terms, 450)
         results.append(item)
+    return results, clean_scopes
+
+
+def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
+                   limit=8, viewer_role=None, companion_scope=True, include_private_notes=False, tag=None):
+    """统一混合检索入口：关键词（FTS BM25 + LIKE）与向量 RRF 融合，支持 tag 过滤与批注空间。
+
+    所有候选在回表加载时按业务权限过滤；无命中返回 []（不拿最近记录凑数）。
+    """
+    limit = min(max(int(limit or 8), 1), 50)
+    results, _ = _search_ranked(
+        user_id, query, scopes=scopes, start_date=start_date, end_date=end_date,
+        viewer_role=viewer_role, companion_scope=companion_scope,
+        include_private_notes=include_private_notes, tag=tag, max_results=limit,
+    )
     return results
+
+
+def search_page(user_id, query, scopes=None, limit=20, offset=0, viewer_role=None,
+                companion_scope=False, include_private_notes=False, tag=None,
+                published_only=False, exclude_notes=False, own_only=False):
+    """与 search_records 同一混合排序的分页版本，返回 (当前页 items, 总命中数 total)。"""
+    limit = min(max(int(limit or 20), 1), 100)
+    offset = max(0, int(offset or 0))
+    fetch_n = min(max(offset + limit, 100), 500)
+    ranked, _ = _search_ranked(
+        user_id, query, scopes=scopes, viewer_role=viewer_role,
+        companion_scope=companion_scope, include_private_notes=include_private_notes,
+        tag=tag, max_results=fetch_n, published_only=published_only,
+        exclude_notes=exclude_notes, own_only=own_only,
+    )
+    total = len(ranked)
+    page_items = []
+    for item in ranked[offset:offset + limit]:
+        it = dict(item)
+        it.pop('_clean', None)
+        page_items.append(it)
+    return page_items, total
+
+
+def companion_allowed_post_ids(user_id, post_ids, settings):
+    """从候选 posts.id 中筛出伴侣「自动阅读范围」允许的子集（尊重私密开关、草稿开关、排除项与噪声过滤）。"""
+    ids = sorted({int(x) for x in (post_ids or []) if x})
+    if not ids or not user_id:
+        return set()
+    from backend.models.companion.settings import _int_list
+    settings = settings or {}
+    conditions = ['p.deleted_at IS NULL', 'p.author_id = ?']
+    params = [user_id]
+    if not settings.get('include_private'):
+        conditions.append("p.access_level = 'public'")
+    if not settings.get('include_unpublished'):
+        conditions.append('p.is_published = 1')
+    conditions.append('NOT EXISTS (SELECT 1 FROM companion_excluded_posts cep WHERE cep.post_id = p.id AND cep.user_id = ?)')
+    params.append(user_id)
+    conditions.append(
+        "NOT EXISTS (SELECT 1 FROM companion_observation_posts cop WHERE cop.post_id = p.id AND cop.user_id = ? AND cop.status = 'noise')"
+    )
+    params.append(user_id)
+    cat_ids = _int_list(settings.get('excluded_category_ids'))
+    if cat_ids:
+        ph = ','.join('?' for _ in cat_ids)
+        conditions.append(f'(p.category_id IS NULL OR p.category_id NOT IN ({ph}))')
+        params.extend(cat_ids)
+    tag_ids = _int_list(settings.get('excluded_tag_ids'))
+    if tag_ids:
+        ph = ','.join('?' for _ in tag_ids)
+        conditions.append(f'NOT EXISTS (SELECT 1 FROM post_tags pt2 WHERE pt2.post_id = p.id AND pt2.tag_id IN ({ph}))')
+        params.extend(tag_ids)
+    out = set()
+    with get_db_context() as conn:
+        for i in range(0, len(ids), 200):
+            chunk = ids[i:i + 200]
+            ph = ','.join('?' for _ in chunk)
+            rows = conn.execute(
+                f"SELECT p.id FROM posts p WHERE p.id IN ({ph}) AND {' AND '.join(conditions)}",
+                [*chunk, *params],
+            ).fetchall()
+            out.update(int(r['id']) for r in rows)
+    return out
 
 
 def get_timeline(user_id, start_date, end_date=None, limit=40, include_reminders=True, viewer_role=None):
@@ -555,7 +756,7 @@ def get_timeline(user_id, start_date, end_date=None, limit=40, include_reminders
         end_date = _valid_date(end_date) or start_date
     except ValueError:
         return []
-    if not start_date:
+    if not start_date or not user_id:
         return []
     if end_date < start_date:
         start_date, end_date = end_date, start_date
@@ -664,6 +865,21 @@ def get_full_document(user_id, source_type, doc_id, offset=0, max_chars=8000, vi
             'has_more': offset + max_chars < len(text),
         }
 
+    if source_type == 'annotation':
+        with get_db_context() as conn:
+            row = conn.execute('SELECT * FROM card_annotations WHERE id = ? AND user_id = ?',
+                               (doc_id, user_id)).fetchone()
+        if not row:
+            return None
+        item = _annotation_to_item(dict(row))
+        text = item.pop('_clean', '') or item['snippet']
+        item.pop('snippet', None)
+        return {
+            **item, 'total_chars': len(text), 'offset': offset,
+            'content': text[offset:offset + max_chars],
+            'has_more': offset + max_chars < len(text),
+        }
+
     post_type_filter = 'knowledge' if source_type == 'knowledge' else 'blog'
     with get_db_context() as conn:
         row = conn.execute(
@@ -679,10 +895,40 @@ def get_full_document(user_id, source_type, doc_id, offset=0, max_chars=8000, vi
     if vis != 'full':
         return None
     text = d['content'] or '' if (d.get('content_format') == 'markdown') else _author_plain(d)
-    return {
-        'source_type': post_type_filter, 'id': doc_id, 'title': d.get('title') or '未命名记录',
+    result = {
+        'source_type': 'note' if d.get('type') == 'note' else post_type_filter,
+        'id': doc_id, 'title': d.get('title') or '未命名记录',
         'date': utc_to_local(d.get('created_at'), fmt='%Y-%m-%d') or '',
         'url': _post_url(post_type_filter, doc_id),
         'total_chars': len(text), 'offset': offset, 'content': text[offset:offset + max_chars],
         'has_more': offset + max_chars < len(text),
     }
+    tags = []
+    linked_notes = []
+    with get_db_context() as conn:
+        tag_rows = conn.execute(
+            'SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = ? ORDER BY t.name',
+            (doc_id,),
+        ).fetchall()
+        tags = [r['name'] for r in tag_rows]
+        link_rows = conn.execute(
+            '''SELECT p.*, 'out' AS _rel FROM note_links nl JOIN posts p ON p.id = nl.target_post_id
+               WHERE nl.source_post_id = ? AND p.deleted_at IS NULL
+               UNION
+               SELECT p.*, 'in' AS _rel FROM note_links nl JOIN posts p ON p.id = nl.source_post_id
+               WHERE nl.target_post_id = ? AND p.deleted_at IS NULL LIMIT 20''',
+            (doc_id, doc_id),
+        ).fetchall()
+        for lr in link_rows:
+            ld = dict(lr)
+            if _doc_allowed(ld, user_id, viewer_role) and post_listing_visibility(
+                    ld, user_id=user_id, role=viewer_role) == 'full':
+                linked_notes.append({
+                    'id': ld['id'], 'title': ld.get('title') or '未命名记录',
+                    'url': _post_url(ld.get('post_type'), ld['id']),
+                    'relation': '双向链接' if ld.get('_rel') == 'out' else '被链接自',
+                })
+    result['tags'] = tags
+    if linked_notes:
+        result['linked_notes'] = linked_notes[:12]
+    return result

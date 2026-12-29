@@ -9,12 +9,16 @@ from .settings import (
 from .conversations import (
     _message_dict as _message_dict,
     add_companion_message as add_companion_message,
+    auto_title_general_conversation as auto_title_general_conversation,
+    create_general_conversation as create_general_conversation,
     get_companion_conversation as get_companion_conversation,
     get_conversation_for_post as get_conversation_for_post,
     get_general_conversation as get_general_conversation,
     get_or_create_conversation as get_or_create_conversation,
     get_or_create_general_conversation as get_or_create_general_conversation,
     list_companion_messages as list_companion_messages,
+    list_general_conversations as list_general_conversations,
+    update_general_conversation as update_general_conversation,
 )
 from .profile import (
     _mark_profile_stale as _mark_profile_stale,
@@ -54,6 +58,10 @@ __all__ = [
     'get_general_conversation',
     'get_conversation_for_post',
     'get_companion_conversation',
+    'list_general_conversations',
+    'create_general_conversation',
+    'update_general_conversation',
+    'auto_title_general_conversation',
     'add_companion_message',
     'list_companion_messages',
     'request_companion_review',

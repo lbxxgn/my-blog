@@ -408,24 +408,111 @@ def parse_local_datetime(raw):
     raise ValueError('时间格式不正确，请使用 YYYY-MM-DD HH:MM（本地时间）')
 
 
-def add_agent_reminder(user_id, content, remind_at_local, source='chat'):
+REMINDER_REPEAT_TYPES = ('none', 'daily', 'weekly')
+_WEEKDAY_CN = '一二三四五六日'
+
+
+def _normalize_weekdays(raw):
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or '[]')
+        except ValueError:
+            raw = [int(x) for x in re.split(r'[,，\s]+', raw.strip()) if x.isdigit()]
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out = []
+    for w in raw:
+        try:
+            wi = int(w)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= wi <= 6 and wi not in out:
+            out.append(wi)
+    return sorted(out)
+
+
+def repeat_label_for(repeat_type, repeat_weekdays):
+    if repeat_type == 'daily':
+        return '每天'
+    if repeat_type == 'weekly':
+        wds = _normalize_weekdays(repeat_weekdays)
+        if wds:
+            return '每周' + '、'.join(_WEEKDAY_CN[w] for w in wds)
+        return '每周'
+    return ''
+
+
+def compute_next_remind_utc(remind_at_utc, repeat_type, repeat_weekdays=None, now_utc=None):
+    """计算周期提醒下一次触发的 UTC 字符串；非周期或无法计算时返回 None。"""
+    if repeat_type not in ('daily', 'weekly'):
+        return None
+    try:
+        first_local_str = utc_to_local(remind_at_utc, fmt='%Y-%m-%d %H:%M')
+        first_local = datetime.strptime(first_local_str, '%Y-%m-%d %H:%M')
+    except (ValueError, TypeError):
+        return None
+    now_local = local_now() if now_utc is None else (now_utc + (local_now() - utc_now()))
+    hh, mm = first_local.hour, first_local.minute
+    if repeat_type == 'daily':
+        candidate = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        while candidate <= now_local or candidate <= first_local:
+            candidate = candidate + timedelta(days=1)
+        return local_to_utc(candidate).strftime(DEFAULT_FMT)
+
+    wds = _normalize_weekdays(repeat_weekdays) or [first_local.weekday()]
+    for offset in range(8):
+        day = (now_local + timedelta(days=offset)).date()
+        if day.weekday() not in wds:
+            continue
+        candidate = datetime.combine(day, datetime.min.time()).replace(hour=hh, minute=mm)
+        if candidate > now_local and candidate > first_local:
+            return local_to_utc(candidate).strftime(DEFAULT_FMT)
+    return None
+
+
+def _decorate_reminder(row):
+    item = dict(row)
+    item['remind_local'] = utc_to_local(item.get('remind_at'), fmt='%Y-%m-%d %H:%M')
+    item['repeat_type'] = item.get('repeat_type') or 'none'
+    item['repeat_weekdays'] = _normalize_weekdays(item.get('repeat_weekdays'))
+    item['repeat_label'] = repeat_label_for(item['repeat_type'], item['repeat_weekdays'])
+    return item
+
+
+def add_agent_reminder(user_id, content, remind_at_local, source='chat', repeat_type='none', repeat_weekdays=None):
     clean = str(content or '').strip()[:300]
     if not clean:
         raise ValueError('提醒内容不能为空')
-    remind_utc, _local_str = parse_local_datetime(remind_at_local) if isinstance(remind_at_local, str) else (remind_at_local.strftime(DEFAULT_FMT), '')
+    repeat_type = str(repeat_type or 'none').strip().lower()
+    if repeat_type not in REMINDER_REPEAT_TYPES:
+        raise ValueError('无效的提醒重复周期（只能是 none / daily / weekly）')
+    if isinstance(remind_at_local, str):
+        remind_utc, local_str = parse_local_datetime(remind_at_local)
+    else:
+        remind_utc, local_str = remind_at_local.strftime(DEFAULT_FMT), remind_at_local.strftime('%Y-%m-%d %H:%M')
+    wds = _normalize_weekdays(repeat_weekdays)
+    if repeat_type == 'weekly' and not wds:
+        wds = [datetime.strptime(local_str, '%Y-%m-%d %H:%M').weekday()]
+    if repeat_type == 'none':
+        wds = []
+    weekdays_json = json.dumps(wds, ensure_ascii=False)
     now_sql = utc_now().strftime(DEFAULT_FMT)
     with get_db_context() as conn:
         dup = conn.execute(
             '''SELECT id FROM agent_reminders
-               WHERE user_id = ? AND content = ? AND remind_at = ? AND status = 'pending' LIMIT 1''',
-            (user_id, clean, remind_utc),
+               WHERE user_id = ? AND content = ? AND remind_at = ? AND status = 'pending'
+                 AND COALESCE(repeat_type, 'none') = ? LIMIT 1''',
+            (user_id, clean, remind_utc, repeat_type),
         ).fetchone()
         if dup:
             return dup['id'], False
         cur = conn.execute(
-            '''INSERT INTO agent_reminders (user_id, content, remind_at, status, source, created_at, updated_at)
-               VALUES (?, ?, ?, 'pending', ?, ?, ?)''',
-            (user_id, clean, remind_utc, str(source or 'chat')[:30], now_sql, now_sql),
+            '''INSERT INTO agent_reminders
+               (user_id, content, remind_at, status, source, repeat_type, repeat_weekdays, created_at, updated_at)
+               VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?)''',
+            (user_id, clean, remind_utc, str(source or 'chat')[:30], repeat_type, weekdays_json, now_sql, now_sql),
         )
         return cur.lastrowid, True
 
@@ -433,7 +520,7 @@ def add_agent_reminder(user_id, content, remind_at_local, source='chat'):
 def get_agent_reminder(reminder_id):
     with get_db_context() as conn:
         row = conn.execute('SELECT * FROM agent_reminders WHERE id = ?', (reminder_id,)).fetchone()
-    return dict(row) if row else None
+    return _decorate_reminder(row) if row else None
 
 
 def list_agent_reminders(user_id, status=None, limit=50):
@@ -452,12 +539,7 @@ def list_agent_reminders(user_id, status=None, limit=50):
             "ORDER BY CASE WHEN status IN ('pending','sending') THEN 0 ELSE 1 END, remind_at ASC LIMIT ?",
             params,
         ).fetchall()
-    result = []
-    for row in rows:
-        item = dict(row)
-        item['remind_local'] = utc_to_local(item.get('remind_at'), fmt='%Y-%m-%d %H:%M')
-        result.append(item)
-    return result
+    return [_decorate_reminder(row) for row in rows]
 
 
 def update_agent_reminder_status(user_id, reminder_id, status):
@@ -494,25 +576,37 @@ def claim_due_reminders(limit=30, now_dt=None):
                 (now_sql, row['id']),
             )
             if cur.rowcount:
-                item = dict(row)
-                item['status'] = 'sending'
-                item['remind_local'] = utc_to_local(item.get('remind_at'), fmt='%Y-%m-%d %H:%M')
-                claimed.append(item)
+                claimed.append(_decorate_reminder(row))
     return claimed
 
 
-def finish_reminder_dispatch(reminder_id, ok=True):
-    now_sql = utc_now().strftime(DEFAULT_FMT)
+def finish_reminder_dispatch(reminder_id, ok=True, now_dt=None):
+    now_dt = now_dt or utc_now()
+    now_sql = now_dt.strftime(DEFAULT_FMT)
     with get_db_context() as conn:
-        if ok:
-            conn.execute(
-                "UPDATE agent_reminders SET status='sent', sent_at=?, updated_at=? WHERE id=?",
-                (now_sql, now_sql, reminder_id),
-            )
-        else:
+        if not ok:
             conn.execute(
                 "UPDATE agent_reminders SET status='pending', updated_at=? WHERE id=?",
                 (now_sql, reminder_id),
+            )
+            return
+        row = conn.execute(
+            'SELECT remind_at, repeat_type, repeat_weekdays FROM agent_reminders WHERE id = ?',
+            (reminder_id,),
+        ).fetchone()
+        next_utc = compute_next_remind_utc(
+            row['remind_at'], row['repeat_type'] if row else 'none',
+            row['repeat_weekdays'] if row else '[]', now_utc=now_dt,
+        ) if row else None
+        if next_utc:
+            conn.execute(
+                "UPDATE agent_reminders SET status='pending', remind_at=?, last_sent_at=?, sent_at=?, updated_at=? WHERE id=?",
+                (next_utc, now_sql, now_sql, now_sql, reminder_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE agent_reminders SET status='sent', last_sent_at=?, sent_at=?, updated_at=? WHERE id=?",
+                (now_sql, now_sql, now_sql, reminder_id),
             )
 
 
@@ -631,3 +725,178 @@ def update_agent_preferences(user_id, **fields):
                 (val, user_id),
             )
     return get_agent_preferences(user_id)
+
+
+# ---------------------------------------------------------------------------
+# 自定义周期任务 agent_scheduled_tasks 与敏感操作确认令牌 agent_confirmations
+# ---------------------------------------------------------------------------
+
+TASK_REPEAT_TYPES = ('daily', 'weekly')
+
+
+def _task_dict(row):
+    if row is None:
+        return None
+    item = dict(row)
+    item['weekdays'] = _normalize_weekdays(item.pop('weekdays_json', '[]'))
+    item['push_enabled'] = bool(item.get('push_enabled'))
+    item['enabled'] = bool(item.get('enabled'))
+    item['repeat_label'] = (
+        '每天' if item.get('repeat_type') == 'daily'
+        else ('每周' + '、'.join(_WEEKDAY_CN[w] for w in item['weekdays']))
+    )
+    return item
+
+
+def add_scheduled_task(user_id, title, prompt, repeat_type='daily', time_of_day='09:00',
+                       weekdays=None, push_enabled=True, enabled=True):
+    clean_prompt = str(prompt or '').strip()[:2000]
+    if not clean_prompt:
+        raise ValueError('周期任务指令不能为空')
+    clean_title = str(title or '').strip()[:80] or clean_prompt[:24]
+    repeat_type = str(repeat_type or 'daily').strip().lower()
+    if repeat_type not in TASK_REPEAT_TYPES:
+        raise ValueError('任务频率只能是 daily（每天）或 weekly（每周）')
+    hhmm = _valid_hhmm(time_of_day)
+    wds = _normalize_weekdays(weekdays)
+    if repeat_type == 'weekly' and not wds:
+        wds = [local_now().weekday()]
+    if repeat_type == 'daily':
+        wds = []
+    now_sql = utc_now().strftime(DEFAULT_FMT)
+    with get_db_context() as conn:
+        cur = conn.execute(
+            '''INSERT INTO agent_scheduled_tasks
+               (user_id, title, prompt, repeat_type, time_of_day, weekdays_json,
+                push_enabled, enabled, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            (user_id, clean_title, clean_prompt, repeat_type, hhmm, json.dumps(wds),
+             1 if push_enabled else 0, 1 if enabled else 0, now_sql, now_sql),
+        )
+        return cur.lastrowid
+
+
+def get_scheduled_task(user_id, task_id):
+    with get_db_context() as conn:
+        row = conn.execute(
+            'SELECT * FROM agent_scheduled_tasks WHERE id = ? AND user_id = ?',
+            (task_id, user_id),
+        ).fetchone()
+    return _task_dict(row)
+
+
+def list_scheduled_tasks(user_id, enabled_only=False):
+    sql = 'SELECT * FROM agent_scheduled_tasks WHERE user_id = ?'
+    params = [user_id]
+    if enabled_only:
+        sql += ' AND enabled = 1'
+    sql += ' ORDER BY enabled DESC, time_of_day ASC, id DESC'
+    with get_db_context() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [_task_dict(r) for r in rows]
+
+
+def list_all_enabled_scheduled_tasks():
+    with get_db_context() as conn:
+        rows = conn.execute(
+            'SELECT * FROM agent_scheduled_tasks WHERE enabled = 1 ORDER BY time_of_day ASC, id ASC'
+        ).fetchall()
+    return [_task_dict(r) for r in rows]
+
+
+def update_scheduled_task(user_id, task_id, **fields):
+    current = get_scheduled_task(user_id, task_id)
+    if not current:
+        return None
+    merged = {**current, **{k: v for k, v in fields.items() if v is not None}}
+    clean_prompt = str(merged.get('prompt') or '').strip()[:2000]
+    if not clean_prompt:
+        raise ValueError('周期任务指令不能为空')
+    clean_title = str(merged.get('title') or '').strip()[:80] or clean_prompt[:24]
+    repeat_type = str(merged.get('repeat_type') or 'daily').strip().lower()
+    if repeat_type not in TASK_REPEAT_TYPES:
+        raise ValueError('任务频率只能是 daily（每天）或 weekly（每周）')
+    hhmm = _valid_hhmm(merged.get('time_of_day'))
+    wds = _normalize_weekdays(merged.get('weekdays'))
+    if repeat_type == 'weekly' and not wds:
+        wds = [local_now().weekday()]
+    if repeat_type == 'daily':
+        wds = []
+    now_sql = utc_now().strftime(DEFAULT_FMT)
+    with get_db_context() as conn:
+        conn.execute(
+            '''UPDATE agent_scheduled_tasks
+               SET title = ?, prompt = ?, repeat_type = ?, time_of_day = ?, weekdays_json = ?,
+                   push_enabled = ?, enabled = ?, updated_at = ?
+               WHERE id = ? AND user_id = ?''',
+            (clean_title, clean_prompt, repeat_type, hhmm, json.dumps(wds),
+             1 if merged.get('push_enabled') else 0, 1 if merged.get('enabled') else 0,
+             now_sql, task_id, user_id),
+        )
+    return get_scheduled_task(user_id, task_id)
+
+
+def delete_scheduled_task(user_id, task_id):
+    with get_db_context() as conn:
+        cur = conn.execute(
+            'DELETE FROM agent_scheduled_tasks WHERE id = ? AND user_id = ?',
+            (task_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def touch_scheduled_task_run(user_id, task_id, when_sql=None):
+    with get_db_context() as conn:
+        conn.execute(
+            'UPDATE agent_scheduled_tasks SET last_run_at = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+            (when_sql or utc_now().strftime(DEFAULT_FMT), utc_now().strftime(DEFAULT_FMT), task_id, user_id),
+        )
+
+
+def create_agent_confirmation(user_id, action, target_id, ttl_minutes=30):
+    import secrets
+    token = secrets.token_urlsafe(24)
+    now_dt = utc_now()
+    now_sql = now_dt.strftime(DEFAULT_FMT)
+    expires_sql = (now_dt + timedelta(minutes=max(1, min(int(ttl_minutes or 30), 1440)))).strftime(DEFAULT_FMT)
+    with get_db_context() as conn:
+        conn.execute(
+            '''INSERT INTO agent_confirmations (user_id, action, target_id, token, status, expires_at, created_at)
+               VALUES (?, ?, ?, ?, 'pending', ?, ?)''',
+            (user_id, str(action)[:40], int(target_id), token, expires_sql, now_sql),
+        )
+    return token
+
+
+def get_agent_confirmation(user_id, token):
+    clean = str(token or '').strip()
+    if not clean or len(clean) > 120:
+        return None
+    with get_db_context() as conn:
+        row = conn.execute(
+            'SELECT * FROM agent_confirmations WHERE user_id = ? AND token = ?',
+            (user_id, clean),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def consume_agent_confirmation(user_id, token):
+    """原子把 pending 且未过期的令牌标为 consumed；成功返回令牌行，否则返回 None。"""
+    clean = str(token or '').strip()
+    if not clean or len(clean) > 120:
+        return None
+    now_dt = utc_now()
+    now_sql = now_dt.strftime(DEFAULT_FMT)
+    with get_db_context() as conn:
+        cur = conn.execute(
+            "UPDATE agent_confirmations SET status = 'consumed', consumed_at = ? "
+            "WHERE user_id = ? AND token = ? AND status = 'pending' AND expires_at > ?",
+            (now_sql, user_id, clean, now_sql),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            'SELECT * FROM agent_confirmations WHERE user_id = ? AND token = ?',
+            (user_id, clean),
+        ).fetchone()
+    return dict(row) if row else None

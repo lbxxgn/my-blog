@@ -10,6 +10,9 @@ from backend.auth_decorators import login_required
 from backend.logger import log_error
 from backend.models import (
     get_companion_settings,
+    list_general_conversations,
+    create_general_conversation,
+    update_general_conversation,
 )
 from backend.services.companion_memory import (
     classify_memory_category,
@@ -217,6 +220,54 @@ def api_companion_chat():
     return jsonify({'success': True, **result})
 
 
+def _valid_optional_thread_id(raw):
+    if raw is None or raw == '':
+        return None, True
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        return None, False
+    return raw, True
+
+
+@companion_bp.route('/api/companion/conversations', methods=['GET'])
+@login_required
+def api_companion_threads_list():
+    return jsonify({'success': True, 'conversations': list_general_conversations(session['user_id'])})
+
+
+@companion_bp.route('/api/companion/conversations', methods=['POST'])
+@login_required
+def api_companion_threads_create():
+    data = request.get_json(silent=True) or {}
+    title = data.get('title') if isinstance(data, dict) else None
+    conv = create_general_conversation(session['user_id'], title or '新对话')
+    return jsonify({
+        'success': True, 'conversation': conv,
+        'conversations': list_general_conversations(session['user_id']),
+    }), 201
+
+
+@companion_bp.route('/api/companion/conversations/<int:conversation_id>', methods=['PATCH'])
+@login_required
+def api_companion_threads_update(conversation_id):
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    try:
+        conv = update_general_conversation(
+            session['user_id'], conversation_id,
+            title=data.get('title') if 'title' in data else None,
+            is_archived=bool(data['is_archived']) if 'is_archived' in data else None,
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    if not conv:
+        return jsonify({'success': False, 'error': '对话话题不存在'}), 404
+    return jsonify({
+        'success': True, 'conversation': conv,
+        'conversations': list_general_conversations(session['user_id']),
+    })
+
+
 @companion_bp.route('/api/companion/general-conversation', methods=['GET'])
 @login_required
 def api_companion_general_conversation():
@@ -224,9 +275,15 @@ def api_companion_general_conversation():
     if not get_companion_settings(user_id)['enabled']:
         return jsonify({'success': False, 'error': '伴侣还没有开启', 'disabled': True}), 400
     limit = request.args.get('limit', default=100, type=int)
+    conversation_id = request.args.get('conversation_id', default=None, type=int)
+    try:
+        payload = general_conversation_payload(user_id, limit=limit or 100, conversation_id=conversation_id)
+    except CompanionContentError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 404
     return jsonify({
         'success': True,
-        **general_conversation_payload(user_id, limit=limit or 100),
+        'threads': list_general_conversations(user_id),
+        **payload,
     })
 
 
@@ -240,6 +297,9 @@ def api_companion_general_chat():
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    conversation_id, ok_tid = _valid_optional_thread_id(data.get('conversation_id'))
+    if not ok_tid:
+        return jsonify({'success': False, 'error': '无效的话题 ID'}), 400
     try:
         result = chat_general(
             user_id,
@@ -247,6 +307,7 @@ def api_companion_general_chat():
             mode=data.get('mode') or 'understand',
             compact=bool(data.get('compact')),
             blind=bool(data.get('blind')),
+            conversation_id=conversation_id,
         )
     except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
@@ -275,6 +336,9 @@ def api_companion_chat_stream():
         return jsonify({'success': False, 'error': '不支持的交流方式'}), 400
     if len(message.strip()) > 4000:
         return jsonify({'success': False, 'error': '这条消息不能超过 4000 字'}), 400
+    conversation_id, ok_tid = _valid_optional_thread_id(data.get('conversation_id'))
+    if not ok_tid:
+        return jsonify({'success': False, 'error': '无效的话题 ID'}), 400
     if not get_companion_settings(user_id)['enabled']:
         return jsonify({'success': False, 'error': '请先在伴侣设置中开启功能'}), 400
 
@@ -292,7 +356,8 @@ def api_companion_chat_stream():
                         user_id, post_id, message=message, mode=mode, blind=blind, on_event=on_event)
                 else:
                     result = chat_general(
-                        user_id, message=message, mode=mode, compact=compact, blind=blind, on_event=on_event)
+                        user_id, message=message, mode=mode, compact=compact, blind=blind,
+                        on_event=on_event, conversation_id=conversation_id)
                 events.put({'type': 'done', 'data': result})
             except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
                 events.put({'type': 'error', 'error': str(exc)})
