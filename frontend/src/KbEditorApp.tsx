@@ -435,6 +435,9 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
                 onDirty={handleDirty}
                 aiEnabled={aiEnabled}
                 aiConfigured={aiConfigured}
+                docId={init.doc?.id ?? null}
+                categoryId={categoryId}
+                currentTags={tags}
               />
             )}
             {activePanel === 'meta' && (

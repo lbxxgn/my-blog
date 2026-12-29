@@ -204,6 +204,9 @@ def api_companion_chat():
     post_id = data.get('post_id') if isinstance(data, dict) else None
     if isinstance(post_id, bool) or not isinstance(post_id, int) or post_id <= 0:
         return jsonify({'success': False, 'error': '无效的记录 ID'}), 400
+    images, ok_imgs = _valid_images_arg(data.get('images'))
+    if not ok_imgs:
+        return jsonify({'success': False, 'error': '图片参数不正确（最多 6 个地址）'}), 400
     try:
         result = chat_about_post(
             session['user_id'],
@@ -211,6 +214,7 @@ def api_companion_chat():
             message=data.get('message') or '',
             mode=data.get('mode') or 'understand',
             blind=bool(data.get('blind')),
+            images=images,
         )
     except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
@@ -218,6 +222,69 @@ def api_companion_chat():
         log_error(exc, context='个人伴侣文章对话失败', user_id=session['user_id'])
         return jsonify({'success': False, 'error': '伴侣暂时无法回应，请稍后重试'}), 500
     return jsonify({'success': True, **result})
+
+
+def _valid_images_arg(raw):
+    if raw is None:
+        return None, True
+    if not isinstance(raw, list) or len(raw) > 6:
+        return None, False
+    if any(not isinstance(u, str) or not u.strip() for u in raw):
+        return None, False
+    return raw, True
+
+
+@companion_bp.route('/api/companion/upload-image', methods=['POST'])
+@login_required
+def api_companion_upload_image():
+    """上传一张聊天图片供多模态对话看图；存到 static/uploads/companion/<user_id>/ 下。"""
+    import uuid as _uuid
+    from pathlib import Path as _Path
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    from backend.config import BASE_DIR
+
+    file = request.files.get('image') or request.files.get('file')
+    if file is None or not file.filename:
+        return jsonify({'success': False, 'error': '请选择要上传的图片'}), 400
+    ext = _Path(file.filename).suffix.lower()
+    if ext not in ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'):
+        return jsonify({'success': False, 'error': '仅支持 JPG / PNG / WebP / GIF / BMP 图片'}), 400
+
+    user_id = int(session['user_id'])
+    out_dir = _Path(BASE_DIR) / 'static' / 'uploads' / 'companion' / str(user_id)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp_save = out_dir / f'{_uuid.uuid4().hex}.upload_tmp'
+    final_name = f'{_uuid.uuid4().hex}.jpg'
+    final_path = out_dir / final_name
+    try:
+        file.save(str(tmp_save))
+        size = tmp_save.stat().st_size
+        if size <= 0 or size > 15 * 1024 * 1024:
+            return jsonify({'success': False, 'error': '图片大小需在 15MB 以内'}), 400
+        try:
+            with Image.open(tmp_save) as im:
+                im.verify()
+            with Image.open(tmp_save) as im:
+                if im.width * im.height > 40_000_000:
+                    return jsonify({'success': False, 'error': '图片分辨率过大，请压缩后再发'}), 400
+                im = ImageOps.exif_transpose(im)
+                if im.mode in ('RGBA', 'LA') or (im.mode == 'P' and 'transparency' in im.info):
+                    rgba = im.convert('RGBA')
+                    bg = Image.new('RGB', rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.split()[-1])
+                    rgb = bg
+                else:
+                    rgb = im.convert('RGB')
+                rgb.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+                rgb.save(str(final_path), format='JPEG', quality=90, optimize=True)
+                width, height = rgb.size
+        except (UnidentifiedImageError, OSError, ValueError):
+            return jsonify({'success': False, 'error': '文件不是有效的图片或已损坏'}), 400
+    finally:
+        tmp_save.unlink(missing_ok=True)
+
+    url = f'/static/uploads/companion/{user_id}/{final_name}'
+    return jsonify({'success': True, 'url': url, 'width': width, 'height': height}), 201
 
 
 def _valid_optional_thread_id(raw):
@@ -300,6 +367,9 @@ def api_companion_general_chat():
     conversation_id, ok_tid = _valid_optional_thread_id(data.get('conversation_id'))
     if not ok_tid:
         return jsonify({'success': False, 'error': '无效的话题 ID'}), 400
+    images, ok_imgs = _valid_images_arg(data.get('images'))
+    if not ok_imgs:
+        return jsonify({'success': False, 'error': '图片参数不正确（最多 6 个地址）'}), 400
     try:
         result = chat_general(
             user_id,
@@ -308,6 +378,7 @@ def api_companion_general_chat():
             compact=bool(data.get('compact')),
             blind=bool(data.get('blind')),
             conversation_id=conversation_id,
+            images=images,
         )
     except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
@@ -339,6 +410,9 @@ def api_companion_chat_stream():
     conversation_id, ok_tid = _valid_optional_thread_id(data.get('conversation_id'))
     if not ok_tid:
         return jsonify({'success': False, 'error': '无效的话题 ID'}), 400
+    images, ok_imgs = _valid_images_arg(data.get('images'))
+    if not ok_imgs:
+        return jsonify({'success': False, 'error': '图片参数不正确（最多 6 个地址）'}), 400
     if not get_companion_settings(user_id)['enabled']:
         return jsonify({'success': False, 'error': '请先在伴侣设置中开启功能'}), 400
 
@@ -353,11 +427,11 @@ def api_companion_chat_stream():
             try:
                 if post_id:
                     result = chat_about_post(
-                        user_id, post_id, message=message, mode=mode, blind=blind, on_event=on_event)
+                        user_id, post_id, message=message, mode=mode, blind=blind, on_event=on_event, images=images)
                 else:
                     result = chat_general(
                         user_id, message=message, mode=mode, compact=compact, blind=blind,
-                        on_event=on_event, conversation_id=conversation_id)
+                        on_event=on_event, conversation_id=conversation_id, images=images)
                 events.put({'type': 'done', 'data': result})
             except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
                 events.put({'type': 'error', 'error': str(exc)})

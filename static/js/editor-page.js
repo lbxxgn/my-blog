@@ -189,56 +189,34 @@ function appendHtmlToEditor(html) {
     }
 }
 
-// Generate AI title
+// Generate AI title（统一走 EditorCopilot Agent 副驾驶）
 async function generateAITitle() {
     const titleInput = document.getElementById('title');
     const currentTitle = titleInput?.value?.trim() || '';
-    const content = window.quill
-        ? window.quill.getText().trim()
-        : (document.getElementById('content')?.value || '').trim();
-
+    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content')?.value || '').trim();
     if (!content) {
         showAiToolsStatus('error', '❌ 请先输入文章内容');
         return;
     }
-
     if (currentTitle) {
         const confirmFn = window.showAppConfirm || ((msg) => Promise.resolve(window.confirm(msg)));
         const ok = await confirmFn('AI 生成会覆盖当前标题，继续吗？');
         if (!ok) return;
     }
-
     openAiAssistPanel();
-    showAiToolsStatus('loading', '🤖 AI正在生成标题...');
-
-    let postId = null;
-    const pathParts = window.location.pathname.split('/');
-    const maybeId = pathParts[pathParts.length - 1];
-    if (!isNaN(parseInt(maybeId, 10))) {
-        postId = parseInt(maybeId, 10);
-    }
-
-    const csrfToken = document.querySelector('meta[name="csrf_token"]')?.content || '';
-
+    showAiToolsStatus('loading', '🤖 副驾驶正在拟标题…');
     try {
-        const data = await AppHttp.postJSON('/admin/ai/generate-title', {content, post_id: postId}, {silent: true});
-        if (!data.success) {
-            throw new Error(data.error || '生成失败');
-        }
-
-        if (data.title && titleInput) {
-            titleInput.value = data.title;
+        const data = await window.EditorCopilot.run({preset: 'title'});
+        const nextTitle = data.suggested_title || (data.suggestion && data.suggestion.title) || '';
+        if (nextTitle && titleInput) {
+            titleInput.value = nextTitle;
             titleInput.dispatchEvent(new Event('input', {bubbles: true}));
             window.dispatchEvent(new CustomEvent('editor:content-change', {
                 detail: {html: window.quill ? window.quill.root.innerHTML : '', text: content}
             }));
         }
-
-        if (data.source === 'ai') {
-            showAiToolsStatus('success', `✅ 标题已生成：${data.title}`);
-        } else {
-            showAiToolsStatus('error', `⚠️ AI 未生成标题，已使用启发式标题：${data.ai_error || '未知原因'}`);
-        }
+        window.EditorCopilot.renderAssistantTurn(data, {skipCard: true});
+        showAiToolsStatus('success', nextTitle ? `✅ 已更新标题：${nextTitle}` : '副驾驶已给出标题思路');
     } catch (error) {
         showAiToolsStatus('error', `❌ 标题生成失败：${error.message}`);
     }
@@ -246,275 +224,168 @@ async function generateAITitle() {
 
 window.generateAITitle = generateAITitle;
 
-// Generate AI summary
+// Generate AI summary（统一走 EditorCopilot）
 async function generateAISummary() {
-    const title = document.getElementById('title').value.trim();
-
-    // Get content from Quill editor if available, otherwise from textarea
-    let content;
-    if (window.quill) {
-        content = window.quill.getText().trim();
-    } else {
-        content = document.getElementById('content').value.trim();
-    }
-
-    if (!title) {
-        showAiToolsStatus('error', '❌ 请先输入文章标题');
-        return;
-    }
-
+    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content').value || '').trim();
     if (!content) {
         showAiToolsStatus('error', '❌ 请先输入文章内容');
         return;
     }
-
-    // Get post ID from URL if editing
-    const pathParts = window.location.pathname.split('/');
-    let postId = pathParts[pathParts.length - 1];
-    // If postId is not a number, we're creating a new post
-    if (isNaN(parseInt(postId))) {
-        postId = null;
-    }
-
-    showAiToolsStatus('loading', '🤖 AI正在生成摘要...');
-
-    const csrfToken = document.querySelector('meta[name="csrf_token"]').content;
-
+    openAiAssistPanel();
+    showAiToolsStatus('loading', '🤖 副驾驶正在提炼摘要…');
     try {
-        const data = await AppHttp.postJSON('/admin/ai/generate-summary', {
-            post_id: postId,
-            title: title,
-            content: content
-        }, {silent: true});
-
-        if (data.success) {
-            const summary = data.summary;
-            renderAiResultText('aiSummaryResultBody', summary);
-            setAiResultCardVisibility('aiSummaryResultCard', true);
-            const applyButton = document.getElementById('applyGeneratedSummary');
-            if (applyButton) {
-                applyButton.onclick = () => {
-                    prependHtmlToEditor(`<p><strong>摘要：</strong>${escapeInlineHtml(summary)}</p><p><br></p>`);
-                    showAiToolsStatus('success', '摘要已插入到正文开头。');
-                    showEditorToast('摘要已插入正文');
-                };
-            }
-            openAiAssistPanel();
-            showAiToolsStatus('success', `✅ 摘要已生成 (${data.tokens_used} tokens, ${data.model})`);
-        } else {
-            showAiToolsStatus('error', `❌ ${data.error || '生成失败'}`);
+        const data = await window.EditorCopilot.run({preset: 'summary'});
+        const summary = data.result_text || (data.suggestion && data.suggestion.summary) || data.reply;
+        renderAiResultText('aiSummaryResultBody', summary);
+        setAiResultCardVisibility('aiSummaryResultCard', true);
+        const applyButton = document.getElementById('applyGeneratedSummary');
+        if (applyButton) {
+            applyButton.onclick = () => {
+                const html = data.result_html || `<p><strong>摘要：</strong>${escapeInlineHtml(summary)}</p><p><br></p>`;
+                prependHtmlToEditor(html);
+                showAiToolsStatus('success', '摘要已插入到正文开头。');
+                showEditorToast('摘要已插入正文');
+            };
         }
+        window.EditorCopilot.renderAssistantTurn(data, {skipCard: true});
+        showAiToolsStatus('success', '✅ 摘要已生成，预览后可插入');
     } catch (error) {
-        showAiToolsStatus('error', `❌ 网络错误: ${error.message}`);
+        showAiToolsStatus('error', `❌ 摘要生成失败：${error.message}`);
     }
 }
 
-// Generate AI recommendations
+// Generate AI recommendations（统一走 EditorCopilot 的素材检索）
 async function generateAIRecommendations() {
     const title = document.getElementById('title').value.trim();
-
-    // Get content from Quill editor if available, otherwise from textarea
-    let content;
-    if (window.quill) {
-        content = window.quill.getText().trim();
-    } else {
-        content = document.getElementById('content').value.trim();
-    }
-
-    // Get post ID from URL if editing
-    const pathParts = window.location.pathname.split('/');
-    let postId = pathParts[pathParts.length - 1];
-    if (isNaN(parseInt(postId))) {
-        postId = null;
-    }
-
-    if (!postId) {
-        showAiToolsStatus('error', '❌ 请先保存文章，然后再生成推荐');
+    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content').value || '').trim();
+    if (!title && !content) {
+        showAiToolsStatus('error', '❌ 请先输入标题或内容');
         return;
     }
-
-    if (!title || !content) {
-        showAiToolsStatus('error', '❌ 请先输入文章标题和内容');
-        return;
-    }
-
-    showAiToolsStatus('loading', '🤖 AI正在分析并推荐相关文章...');
-
-    const csrfToken = document.querySelector('meta[name="csrf_token"]').content;
-
+    openAiAssistPanel();
+    showAiToolsStatus('loading', '🤖 副驾驶正在检索你写过的相关记录…');
     try {
-        const data = await AppHttp.postJSON('/admin/ai/recommend-posts', {
-            post_id: postId,
-            title: title,
-            content: content
-        }, {silent: true});
-
-        if (data.success && data.recommendations.length > 0) {
-            renderAiRecommendationList(data.recommendations);
-            setAiResultCardVisibility('aiRecommendationResultCard', true);
-            openAiAssistPanel();
-            showAiToolsStatus('success', `✅ 已生成 ${data.recommendations.length} 条相关文章推荐 (${data.tokens_used} tokens)`);
-        } else if (data.success && data.recommendations.length === 0) {
-            renderAiRecommendationList([]);
-            setAiResultCardVisibility('aiRecommendationResultCard', true);
-            openAiAssistPanel();
-            showAiToolsStatus('success', '✅ 暂无相关文章推荐');
-        } else {
-            showAiToolsStatus('error', `❌ ${data.error || '生成失败'}`);
-        }
+        const data = await window.EditorCopilot.run({preset: 'recommend'});
+        renderAiRecommendationList(data.recommendations || []);
+        setAiResultCardVisibility('aiRecommendationResultCard', true);
+        window.EditorCopilot.renderAssistantTurn(data, {skipCard: true});
+        showAiToolsStatus('success', (data.recommendations || []).length
+            ? `✅ 找到 ${data.recommendations.length} 篇相关资料，理由见下方对话`
+            : '这次没有找到足够相关的旧记录，可以再换个方向聊聊');
     } catch (error) {
-        showAiToolsStatus('error', `❌ 网络错误: ${error.message}`);
+        showAiToolsStatus('error', `❌ 检索失败：${error.message}`);
     }
 }
 
-// Continue writing with AI
+// Continue writing with AI（统一走 EditorCopilot）
 async function continueAIWriting() {
     const title = document.getElementById('title').value.trim();
-
-    // Get content from Quill editor if available, otherwise from textarea
-    let content;
-    if (window.quill) {
-        content = window.quill.getText().trim();
-    } else {
-        content = document.getElementById('content').value.trim();
-    }
-
+    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content').value || '').trim();
     if (!title) {
         showAiToolsStatus('error', '❌ 请先输入文章标题');
         return;
     }
-
-    if (!content || content.length < 100) {
-        showAiToolsStatus('error', '❌ 文章内容太短，请至少写100字后再使用AI续写');
+    if (!content || content.length < 30) {
+        showAiToolsStatus('error', '❌ 先写一点开头（至少 30 字）再让副驾驶接着写');
         return;
     }
-
-    // Get post ID from URL if editing
-    const pathParts = window.location.pathname.split('/');
-    let postId = pathParts[pathParts.length - 1];
-    // If postId is not a number, we're creating a new post
-    if (isNaN(parseInt(postId))) {
-        postId = null;
-    }
-
-    showAiToolsStatus('loading', '🤖 AI正在续写内容...');
-
-    const csrfToken = document.querySelector('meta[name="csrf_token"]').content;
-
+    openAiAssistPanel();
+    showAiToolsStatus('loading', '🤖 副驾驶正在查素材并续写…');
     try {
-        const data = await AppHttp.postJSON('/admin/ai/continue-writing', {
-            post_id: postId,
-            title: title,
-            content: content
-        }, {silent: true});
-
-        if (data.success) {
-            const continuation = data.continuation;
-            renderAiResultText('aiContinuationResultBody', continuation);
-            setAiResultCardVisibility('aiContinuationResultCard', true);
-            const applyButton = document.getElementById('applyGeneratedContinuation');
-            if (applyButton) {
-                applyButton.onclick = () => {
-                    appendHtmlToEditor(`<p>${escapeInlineHtml(continuation)}</p>`);
-                    showAiToolsStatus('success', '续写内容已插入到正文末尾。');
-                    showEditorToast('续写内容已插入正文');
-                };
-            }
-            openAiAssistPanel();
-            showAiToolsStatus('success', `✅ 续写完成 (${data.tokens_used} tokens, ${data.model})`);
-        } else {
-            showAiToolsStatus('error', `❌ ${data.error || '生成失败'}`);
+        const data = await window.EditorCopilot.run({preset: 'continue'});
+        const continuation = data.result_text || data.reply;
+        renderAiResultText('aiContinuationResultBody', continuation);
+        setAiResultCardVisibility('aiContinuationResultCard', true);
+        const applyButton = document.getElementById('applyGeneratedContinuation');
+        if (applyButton) {
+            applyButton.dataset.applied = '';
+            applyButton.textContent = '插入到末尾';
+            applyButton.onclick = () => {
+                if (applyButton.dataset.applied === '1' && window.__lastContinueBackup != null) {
+                    replaceEditorContent(window.__lastContinueBackup);
+                    window.__lastContinueBackup = null;
+                    applyButton.dataset.applied = '';
+                    applyButton.textContent = '插入到末尾';
+                    showAiToolsStatus('success', '已撤销这次续写插入。');
+                    return;
+                }
+                const html = data.result_html || `<p>${escapeInlineHtml(continuation)}</p>`;
+                window.__lastContinueBackup = window.quill ? window.quill.root.innerHTML : null;
+                if (window.quill) {
+                    window.quill.clipboard.dangerouslyPasteHTML(Math.max(0, window.quill.getLength() - 1), html);
+                    const textarea = document.getElementById('content');
+                    if (textarea) textarea.value = window.quill.root.innerHTML;
+                    window.dispatchEvent(new CustomEvent('editor:content-change', {
+                        detail: {html: window.quill.root.innerHTML, text: window.quill.getText().trim()}
+                    }));
+                } else {
+                    appendHtmlToEditor(html);
+                }
+                applyButton.dataset.applied = '1';
+                applyButton.textContent = '撤销这次插入';
+                showAiToolsStatus('success', '续写已插入到正文末尾，点按钮可撤销。');
+                showEditorToast('续写内容已插入正文');
+            };
         }
+        window.EditorCopilot.renderAssistantTurn(data, {skipCard: true});
+        showAiToolsStatus('success', '✅ 续写完成，预览后点击插入');
     } catch (error) {
-        showAiToolsStatus('error', `❌ 网络错误: ${error.message}`);
+        showAiToolsStatus('error', `❌ 续写失败：${error.message}`);
     }
 }
 
-// Restructure full article with AI (language + formatting)
+// Restructure full article with AI（统一走 EditorCopilot）
 async function restructureAIContent() {
     const title = document.getElementById('title').value.trim();
-
-    // Send raw HTML so image/link tags can be preserved by the AI
-    let content;
-    if (window.quill) {
-        content = window.quill.root.innerHTML;
-    } else {
-        content = document.getElementById('content').value.trim();
-    }
-
+    const content = window.quill ? window.quill.root.innerHTML : (document.getElementById('content').value || '').trim();
     if (!title) {
         showAiToolsStatus('error', '❌ 请先输入文章标题');
         return;
     }
-
-    if (!content || content.replace(/<[^>]*>/g, '').trim().length < 100) {
-        showAiToolsStatus('error', '❌ 文章内容太短，请至少写100字后再使用重组');
+    if (!content || content.replace(/<[^>]*>/g, '').trim().length < 50) {
+        showAiToolsStatus('error', '❌ 文章内容太短，请先多写一点再重组');
         return;
     }
-
-    // Get post ID from URL if editing
-    const pathParts = window.location.pathname.split('/');
-    let postId = pathParts[pathParts.length - 1];
-    if (isNaN(parseInt(postId))) {
-        postId = null;
-    }
-
-    showAiToolsStatus('loading', '🤖 AI正在重组全文语言与格式...');
-
-    const csrfToken = document.querySelector('meta[name="csrf_token"]').content;
-
+    openAiAssistPanel();
+    showAiToolsStatus('loading', '🤖 副驾驶正在重组全文…');
     try {
-        const data = await AppHttp.postJSON('/admin/ai/restructure', {
-            post_id: postId,
-            title: title,
-            content: content
-        }, {silent: true});
-
-        if (data.success) {
-            const restructured = data.content;
-            const body = document.getElementById('aiRestructureResultBody');
-            if (body) {
-                body.innerHTML = restructured;
-            }
-            setAiResultCardVisibility('aiRestructureResultCard', true);
-
-            const applyButton = document.getElementById('applyRestructure');
-            if (applyButton) {
-                applyButton.textContent = '替换全文';
-                applyButton.onclick = async () => {
-                    if (!window.quill) {
-                        showAiToolsStatus('error', '❌ 编辑器未初始化');
-                        return;
-                    }
-                    // Second click after applying = undo
-                    if (applyButton.dataset.applied === '1') {
-                        if (window.__restructureBackup != null) {
-                            replaceEditorContent(window.__restructureBackup);
-                            window.__restructureBackup = null;
-                        }
-                        applyButton.dataset.applied = '';
-                        applyButton.textContent = '替换全文';
-                        showAiToolsStatus('success', '已恢复替换前的内容。');
-                        return;
-                    }
-                    const confirmFn = window.showAppConfirm || ((msg) => Promise.resolve(window.confirm(msg)));
-                    const ok = await confirmFn('将用 AI 重组后的版本替换全文，替换后可再点一次按钮恢复原内容。继续吗？');
-                    if (!ok) return;
-                    window.__restructureBackup = window.quill.root.innerHTML;
-                    replaceEditorContent(restructured);
-                    applyButton.dataset.applied = '1';
-                    applyButton.textContent = '撤销替换';
-                    showAiToolsStatus('success', '已用 AI 重组版本替换全文，可再次点击按钮撤销。');
-                    showEditorToast('全文已替换为 AI 重组版本');
-                };
-            }
-            openAiAssistPanel();
-            showAiToolsStatus('success', `✅ 重组完成，预览无误后点击"替换全文" (${data.tokens_used} tokens, ${data.model})`);
-        } else {
-            showAiToolsStatus('error', `❌ ${data.error || '生成失败'}`);
+        const data = await window.EditorCopilot.run({preset: 'restructure'});
+        const restructured = data.result_html || `<p>${escapeInlineHtml(data.result_text || data.reply)}</p>`;
+        const body = document.getElementById('aiRestructureResultBody');
+        if (body) body.innerHTML = restructured;
+        setAiResultCardVisibility('aiRestructureResultCard', true);
+        const applyButton = document.getElementById('applyRestructure');
+        if (applyButton) {
+            applyButton.dataset.applied = '';
+            applyButton.textContent = '替换全文';
+            applyButton.onclick = async () => {
+                if (!window.quill) {
+                    showAiToolsStatus('error', '❌ 编辑器未初始化');
+                    return;
+                }
+                if (applyButton.dataset.applied === '1') {
+                    if (window.__restructureBackup != null) replaceEditorContent(window.__restructureBackup);
+                    window.__restructureBackup = null;
+                    applyButton.dataset.applied = '';
+                    applyButton.textContent = '替换全文';
+                    showAiToolsStatus('success', '已恢复替换前的内容。');
+                    return;
+                }
+                const confirmFn = window.showAppConfirm || ((msg) => Promise.resolve(window.confirm(msg)));
+                const ok = await confirmFn('将用副驾驶重组后的版本替换全文（替换后可再点一次恢复原内容）。继续吗？');
+                if (!ok) return;
+                window.__restructureBackup = window.quill.root.innerHTML;
+                replaceEditorContent(restructured);
+                applyButton.dataset.applied = '1';
+                applyButton.textContent = '撤销替换';
+                showAiToolsStatus('success', '已替换全文，可再次点击按钮撤销。');
+                showEditorToast('全文已替换为副驾驶版本');
+            };
         }
+        window.EditorCopilot.renderAssistantTurn(data, {skipCard: true});
+        showAiToolsStatus('success', '✅ 重组完成，预览无误后点击“替换全文”');
     } catch (error) {
-        showAiToolsStatus('error', `❌ 网络错误: ${error.message}`);
+        showAiToolsStatus('error', `❌ 重组失败：${error.message}`);
     }
 }
 

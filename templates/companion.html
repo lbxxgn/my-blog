@@ -104,6 +104,7 @@
                 </div>
                 {% endif %}
 
+                <div class="companion-pending-images" data-chat-image-preview hidden></div>
                 <form class="companion-chat-form" data-chat-form>
                     <label class="companion-compose-box">
                         <span class="sr-only">写下你想说的</span>
@@ -111,6 +112,9 @@
                                   placeholder="{{ '读完这条，你最想说什么？' if selected_post else '此刻在你心里的是什么？' }}"></textarea>
                     </label>
                     <div class="companion-compose-bar">
+                        <input type="file" data-chat-image-input accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" multiple hidden>
+                        <button type="button" class="btn btn-sm companion-image-attach-btn" data-chat-image-btn
+                                title="发图片给我看（白板、报表截图、手帐照片），需对话模型支持多模态">🖼️ 发图</button>
                         <label class="companion-mode-label">
                             <span class="sr-only">交流方式</span>
                             <select data-chat-mode>

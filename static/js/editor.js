@@ -685,50 +685,46 @@ document.addEventListener('DOMContentLoaded', function () {
             aiGenerateBtn.style.opacity = '0.6';
         }
         try {
-            const csrfToken = document.querySelector('meta[name="csrf_token"]')
-                ? document.querySelector('meta[name="csrf_token"]').getAttribute('content')
-                : '';
-            const response = await AppHttp.request('/admin/ai/generate-tags', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-                body: JSON.stringify({ title: title, content: content, post_id: postId }),
-                acceptErrors: true,
-                silent: true
-            });
-            if (!response.ok) {
-                const responseText = await response.text();
-                console.error('Server returned error:', response.status, responseText);
-                showAIStatus('error', `❌ 服务器错误(${response.status}):${responseText.substring(0, 200)}...`);
-                return;
-            }
-            let data;
-            try {
-                data = await response.json();
-            } catch (e) {
-                const responseText = await response.text();
-                console.error('Failed to parse JSON:', responseText);
-                showAIStatus('error', `❌ 响应格式错误:${responseText.substring(0, 200)}...`);
-                return;
-            }
-            if (data.success) {
-                const newTags = data.tags.join(', ');
-                if (tagsInput) {
+            if (window.EditorCopilot) {
+                const data = await window.EditorCopilot.run({preset: 'tags'});
+                const tagList = (data.tags && data.tags.length) ? data.tags : ((data.suggestion && data.suggestion.tags) || []);
+                const newTags = tagList.join(', ');
+                if (tagsInput && newTags) {
                     const existingTags = tagsInput.value.trim();
                     tagsInput.value = existingTags ? existingTags + ', ' + newTags : newTags;
                 }
-                showAIStatus('success', `✅ 已生成标签：${data.tags.join(', ')}`);
+                showAIStatus('success', newTags ? `✅ 已生成标签：${tagList.join(', ')}` : '副驾驶已给出标签思路');
+                if (window.EditorCopilot.renderAssistantTurn) {
+                    window.EditorCopilot.renderAssistantTurn(data, {skipCard: true});
+                }
                 if (window.EditorWorkbench?.updateAiSuggestionState) {
                     window.EditorWorkbench.updateAiSuggestionState('标签已更新');
                 }
                 if (window.EditorWorkbench?.openPanel) {
                     window.EditorWorkbench.openPanel('ai');
                 }
-                setTimeout(() => {
-                    const aiStatus = document.getElementById('aiStatus') || document.getElementById('aiToolsStatus') || document.getElementById('aiOrganizeStatus');
-                    if (aiStatus) aiStatus.style.display = 'none';
-                }, 5000);
             } else {
-                showAIStatus('error', '❌ ' + data.error);
+                const csrfToken = document.querySelector('meta[name="csrf_token"]')
+                    ? document.querySelector('meta[name="csrf_token"]').getAttribute('content')
+                    : '';
+                const response = await AppHttp.request('/admin/ai/generate-tags', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+                    body: JSON.stringify({ title: title, content: content, post_id: postId }),
+                    acceptErrors: true,
+                    silent: true
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.success) {
+                    showAIStatus('error', '❌ ' + (data.error || '生成失败'));
+                    return;
+                }
+                const newTags = data.tags.join(', ');
+                if (tagsInput) {
+                    const existingTags = tagsInput.value.trim();
+                    tagsInput.value = existingTags ? existingTags + ', ' + newTags : newTags;
+                }
+                showAIStatus('success', `✅ 已生成标签：${data.tags.join(', ')}`);
             }
         } catch (error) {
             showAIStatus('error', '❌ 生成失败: ' + error.message);

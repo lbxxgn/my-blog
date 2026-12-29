@@ -670,7 +670,7 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
 
 
 def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
-                  compact=False, conversation_id=None, blind=False, on_event=None):
+                  compact=False, conversation_id=None, blind=False, on_event=None, images=None):
     from backend.models import (
         get_or_create_conversation, get_or_create_general_conversation, add_companion_message,
         get_companion_conversation, auto_title_general_conversation,
@@ -685,6 +685,22 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     if not settings['enabled']:
         raise UnderstandingScopeError('请先在伴侣设置中开启功能')
     message = (message or '').strip()
+    image_urls = []
+    if images is not None:
+        if not isinstance(images, list):
+            raise ValueError('images 必须是图片地址数组')
+        for u in images:
+            s = str(u or '').strip()
+            if len(s) > 1200:
+                raise ValueError('图片地址过长')
+            if s.startswith(('/static/uploads/', 'https://', 'http://')):
+                if s not in image_urls:
+                    image_urls.append(s)
+            else:
+                raise ValueError('只支持已上传到本站的图片或 http(s) 图片链接')
+        image_urls = image_urls[:6]
+    if not message and image_urls:
+        message = '帮我看看这几张图，说说里面有什么或帮我分析一下。'
     if len(message) > 4000:
         raise ValueError('这条消息不能超过 4000 字')
     if message:
@@ -768,13 +784,64 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     )
     from backend.services.agent.tools import build_agent_tool_executor, tool_specs_for_turn
     from backend.ai_services.companion_understanding.prompts import AGENT_TOOLS_GUIDE
-    from backend.models import get_user_by_id
+    from backend.models import get_user_by_id, get_db_context
+    from backend.services.agent import vision as vision_svc
+    from backend.services.agent.models import target_model_for_role
     viewer_role = (get_user_by_id(user_id) or {}).get('role')
+
+    check_model = (
+        getattr(provider, 'model', None)
+        or (settings.get('chat_model') or '').strip()
+        or target_model_for_role(user_id, 'chat')
+    )
+    vision_on = vision_svc.vision_enabled_for_user(user_id, settings=settings, model_name=check_model)
+    pending_image_blocks = []
+    sections['pending_image_blocks'] = pending_image_blocks
+
+    turn_image_blocks = []
+    if vision_on:
+        raw_turn_urls = list(image_urls[:4])
+        if not raw_turn_urls and post is not None:
+            raw_turn_urls = vision_svc.extract_image_urls(post.get('content') or '', limit=4)
+        elif not raw_turn_urls and vision_svc.message_has_visual_cue(message):
+            ctx_ids = [pid for pid in (sections.get('context_post_ids') or [])][:4]
+            if ctx_ids:
+                ph = ','.join('?' for _ in ctx_ids)
+                with get_db_context() as conn:
+                    rows = conn.execute(
+                        f'SELECT id, content FROM posts WHERE id IN ({ph}) AND deleted_at IS NULL', ctx_ids,
+                    ).fetchall()
+                by_id = {r['id']: r['content'] or '' for r in rows}
+                for pid in ctx_ids:
+                    for u in vision_svc.extract_image_urls(by_id.get(pid, ''), limit=4):
+                        if u not in raw_turn_urls:
+                            raw_turn_urls.append(u)
+                        if len(raw_turn_urls) >= 4:
+                            break
+                    if len(raw_turn_urls) >= 4:
+                        break
+        if raw_turn_urls:
+            turn_image_blocks, _turn_infos = vision_svc.build_image_blocks(raw_turn_urls, max_count=4)
+    if turn_image_blocks:
+        sections['vision_turn_blocks'] = turn_image_blocks
+    elif image_urls:
+        # 用户明确发了图，但当前看图能力关闭/未识别为多模态：必须明确告知模型看不到，防止装看懂
+        sections['text'] += (
+            f"\n<vision_unavailable_note>\n"
+            f"对方刚刚随消息附了 {len(image_urls)} 张图片，但当前没有可用的看图能力（看图开关关闭或对话模型未被识别为多模态模型）。"
+            f"你看不到这些图片的内容！请诚实说明自己现在看不到图片细节，并提示对方：可以在「日常随记 → 智能体设置 → 对话与人设」里把“图片识别/看图能力”设为开启，"
+            f"或换用支持多模态的对话模型；不要编造图片内容。\n"
+            f"</vision_unavailable_note>\n"
+        )
+        sections['context_text'] = sections['text']
+
     agent_executor = build_agent_tool_executor(
-        user_id, conversation_id=conversation_id, viewer_role=viewer_role)
+        user_id, conversation_id=conversation_id, viewer_role=viewer_role,
+        image_sink=pending_image_blocks if vision_on else None,
+    )
     sections['tool_executor'] = agent_executor
     sections['memory_tool_executor'] = agent_executor
-    sections['tool_specs'] = tool_specs_for_turn(user_id, message, mode=mode)
+    sections['tool_specs'] = tool_specs_for_turn(user_id, message, mode=mode, include_vision=vision_on)
     sections['tools_guide'] = AGENT_TOOLS_GUIDE
     if explicit_memory:
         if explicit_memory.get('type') == 'remember':
@@ -908,9 +975,12 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         meta['injected_memory_ids'] = sections['injected_memory_ids'][:14]
     if explicit_memory:
         meta['explicit_memory'] = explicit_memory
+    if sections.get('_vision_disabled_runtime'):
+        meta['vision_fallback'] = '当前模型接口未接受图片输入，本轮已退回文字方式回应'
     saved_user_msg = None
     if message:
-        saved_user_msg = add_companion_message(conversation_id, 'user', message)
+        user_meta = {'images': [{'url': u} for u in image_urls[:6]]} if image_urls else None
+        saved_user_msg = add_companion_message(conversation_id, 'user', message, meta=user_meta)
         if post is None:
             auto_title_general_conversation(user_id, conversation_id, message)
     assistant_msg = add_companion_message(

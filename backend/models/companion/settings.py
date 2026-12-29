@@ -50,6 +50,7 @@ def get_companion_settings(user_id):
         'reason_model': '',
         'preferred_name': '',
         'about_user': '',
+        'vision_enabled': 'auto',
     }
     try:
         with get_db_context() as conn:
@@ -80,6 +81,8 @@ def get_companion_settings(user_id):
     result['reason_model'] = (row['reason_model'] or '').strip() if 'reason_model' in keys else ''
     result['preferred_name'] = (row['preferred_name'] or '').strip() if 'preferred_name' in keys else ''
     result['about_user'] = (row['about_user'] or '') if 'about_user' in keys else ''
+    vision_val = row['vision_enabled'] if 'vision_enabled' in keys else 'auto'
+    result['vision_enabled'] = vision_val if vision_val in ('auto', 'on', 'off') else 'auto'
     return result
 
 
@@ -88,7 +91,7 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
                               excluded_tag_ids=None, proactive_enabled=None,
                               persona_prompt=None, chat_thinking_level=None, chat_model=None,
                               preferred_name=None, about_user=None,
-                              fast_model=None, reason_model=None):
+                              fast_model=None, reason_model=None, vision_enabled=None):
     current = get_companion_settings(user_id)
     excluded_categories = _int_list(
         current['excluded_category_ids'] if excluded_category_ids is None else excluded_category_ids)
@@ -122,6 +125,16 @@ def update_companion_settings(user_id, enabled=False, include_private=False,
         if len(about) > 1500:
             raise ValueError('关于我不能超过 1500 字')
         extra_updates['about_user'] = about
+    if vision_enabled is not None:
+        if vision_enabled is True:
+            v_val = 'on'
+        elif vision_enabled is False:
+            v_val = 'off'
+        else:
+            v_val = str(vision_enabled).strip().lower()
+        if v_val not in ('auto', 'on', 'off'):
+            raise ValueError('无效的看图能力设置（只能是 auto / on / off）')
+        extra_updates['vision_enabled'] = v_val
 
     with get_db_context() as conn:
         conn.execute(

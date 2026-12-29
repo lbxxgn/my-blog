@@ -102,7 +102,8 @@ def conversation_payload(user_id, post_id, limit=100):
     }
 
 
-def chat_about_post(user_id, post_id, message='', mode='understand', provider=None, blind=False, on_event=None):
+def chat_about_post(user_id, post_id, message='', mode='understand', provider=None, blind=False, on_event=None,
+                    images=None):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
@@ -110,7 +111,8 @@ def chat_about_post(user_id, post_id, message='', mode='understand', provider=No
     post = get_companion_post(user_id, post_id, settings=settings)
     try:
         return run_deep_chat(
-            user_id, message, mode=mode, provider=provider, post=post, compact=False, blind=bool(blind), on_event=on_event)
+            user_id, message, mode=mode, provider=provider, post=post, compact=False, blind=bool(blind),
+            on_event=on_event, images=images)
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc
 
@@ -221,13 +223,13 @@ def _decision_history_context(user_id, limit=6):
 
 
 def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False, on_event=None,
-                 conversation_id=None):
+                 conversation_id=None, images=None):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
     try:
         return run_deep_chat(
             user_id, message, mode=mode, provider=provider, compact=bool(compact), blind=bool(blind),
-            on_event=on_event, conversation_id=conversation_id)
+            on_event=on_event, conversation_id=conversation_id, images=images)
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc

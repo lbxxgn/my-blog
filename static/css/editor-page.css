@@ -1598,3 +1598,81 @@
         pointer-events: none;
     }
 }
+
+/* 统一 Agent 副驾驶对话框与提案卡（039） */
+.editor-copilot-box {
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-color, #e5e7eb);
+}
+.editor-copilot-messages {
+    max-height: 260px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.editor-copilot-turn.is-user .editor-copilot-bubble {
+    background: rgba(59, 118, 224, 0.12);
+}
+.editor-copilot-bubble {
+    background: var(--bg-secondary, rgba(128, 128, 128, 0.08));
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.editor-copilot-composer textarea {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--border-color, #d5d9e0);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 14px;
+    font-family: inherit;
+    resize: vertical;
+}
+.editor-copilot-actions-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+}
+.editor-copilot-trace {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--text-muted, #777);
+}
+.editor-copilot-trace ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+.editor-copilot-proposal {
+    margin-top: 8px;
+    border: 1px solid rgba(59, 118, 224, 0.3);
+    border-radius: 10px;
+    padding: 8px;
+}
+.editor-copilot-proposal-head {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+.editor-copilot-preview {
+    max-height: 220px;
+    overflow: auto;
+    background: var(--bg-secondary, rgba(128, 128, 128, 0.06));
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 13px;
+    white-space: pre-wrap;
+}
+.editor-copilot-ops {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}

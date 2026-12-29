@@ -178,6 +178,19 @@
                         <button type="button" class="btn btn-secondary" id="aiRecommendAssistBtn">相关文章</button>
                     </div>
                 </div>
+                <div class="editor-copilot-box" id="editorCopilotBox">
+                    <p class="workbench-empty" style="margin:0 0 8px;">同一个副驾驶可调用你的记忆、旧文素材、标签分类和看图工具。所有改动只生成提案，点应用才写进正文。</p>
+                    <div class="editor-copilot-messages" id="editorCopilotMessages" aria-live="polite">
+                        <div class="workbench-empty">可以直接交代：“参考我以前的笔记帮我润色这段”（先选中一段文字）、“查一下我过去对某个主题的观点”。</div>
+                    </div>
+                    <div class="editor-copilot-composer">
+                        <textarea id="editorCopilotInput" rows="2" maxlength="2000" placeholder="让副驾驶帮你做什么？（Ctrl/⌘ + Enter 发送）"></textarea>
+                        <div class="editor-copilot-actions-row">
+                            <button type="button" class="btn btn-primary btn-sm" id="editorCopilotSendBtn">发给副驾驶</button>
+                            <span class="save-status" id="editorCopilotStatus"></span>
+                        </div>
+                    </div>
+                </div>
                 <div id="aiOrganizeStatus" class="save-status"></div>
                 <div id="aiSuggestionPanel" class="ai-suggestion-panel" hidden>
                     <div class="ai-suggestion-grid">
@@ -303,6 +316,7 @@
 <!-- Quill 2.x（自托管，见 static/vendor/quill） -->
 <script src="{{ static_file('vendor/quill/quill.js') }}"></script>
 <script src="{{ static_file('js/editor.js') }}"></script>
+<script src="{{ static_file('js/editor-copilot.js') }}"></script>
 <script src="{{ static_file('js/draft-sync.js') }}"></script>
 <script src="{{ static_file('js/editor-workbench.js') }}"></script>
 

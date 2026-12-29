@@ -110,6 +110,7 @@ def api_agent_overview():
         'companion': {
             'enabled': bool(settings.get('enabled')),
             'proactive_enabled': bool(settings.get('proactive_enabled', True)),
+            'vision_enabled': settings.get('vision_enabled') or 'auto',
             'persona_prompt': settings.get('persona_prompt') or '',
             'chat_model': settings.get('chat_model') or '',
             'preferred_name': settings.get('preferred_name') or '',
@@ -530,6 +531,49 @@ def api_agent_tasks_run(task_id):
     if result.get('skipped') and not result.get('success'):
         return jsonify({'success': False, 'error': result.get('reason') or '任务不存在'}), 404
     return jsonify({'success': True, 'result': result})
+
+
+@agent_bp.route('/api/agent/copilot', methods=['POST'])
+@login_required
+def api_agent_copilot():
+    """博客 Quill 侧栏与知识库 AiPanel 共用的统一 Agent 副驾驶入口。"""
+    from backend.ai_services.companion import CompanionAINotConfigured
+    from backend.services.agent.copilot import run_editor_copilot
+
+    user_id = session['user_id']
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    raw_pid = data.get('post_id')
+    post_id = raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) and raw_pid > 0 else None
+    raw_cid = data.get('category_id')
+    category_id = raw_cid if isinstance(raw_cid, int) and not isinstance(raw_cid, bool) else None
+    raw_history = data.get('history') if isinstance(data.get('history'), list) else None
+
+    try:
+        result = run_editor_copilot(
+            user_id,
+            surface=str(data.get('surface') or 'blog_quill'),
+            preset=str(data.get('preset') or 'chat'),
+            prompt=str(data.get('prompt') or ''),
+            title=str(data.get('title') or ''),
+            content=str(data.get('content') or ''),
+            content_format=data.get('content_format') if isinstance(data.get('content_format'), str) else None,
+            selection_text=str(data.get('selection_text') or ''),
+            category_id=category_id,
+            tags=data.get('tags') if isinstance(data.get('tags'), (list, str)) else None,
+            categories=data.get('categories') if isinstance(data.get('categories'), list) else None,
+            post_id=post_id,
+            history=raw_history,
+        )
+    except CompanionAINotConfigured as exc:
+        return jsonify({'success': False, 'error': str(exc), 'ai_not_configured': True}), 400
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        logger.warning('编辑器副驾驶执行失败 user=%s: %s', user_id, exc)
+        return jsonify({'success': False, 'error': f'副驾驶这次没跑成：{str(exc)[:160]}'}), 502
+    return jsonify(result)
 
 
 @agent_bp.route('/api/agent/confirmations/<token>/execute', methods=['POST'])

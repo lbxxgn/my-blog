@@ -20,6 +20,11 @@
         var blindButton = root.querySelector('[data-chat-blind]');
         var blindArmed = false;
         var backgroundTimers = [];
+        var imageInput = root.querySelector('[data-chat-image-input]');
+        var imageBtn = root.querySelector('[data-chat-image-btn]');
+        var imagePreview = root.querySelector('[data-chat-image-preview]');
+        var pendingImages = [];
+        var uploadingImageCount = 0;
         var threadSelect = root.querySelector('[data-chat-thread-select]');
         var newThreadBtn = root.querySelector('[data-chat-thread-new]');
         var renameThreadBtn = root.querySelector('[data-chat-thread-rename]');
@@ -187,11 +192,89 @@
             }
         }
 
+        function renderPendingImages() {
+            if (!imagePreview) return;
+            imagePreview.textContent = '';
+            imagePreview.hidden = pendingImages.length === 0;
+            pendingImages.forEach(function (item, idx) {
+                var cell = document.createElement('span');
+                cell.className = 'companion-pending-image-item';
+                var img = document.createElement('img');
+                img.src = item.url;
+                img.alt = '待发送图片';
+                img.className = 'companion-pending-image-thumb';
+                var rm = document.createElement('button');
+                rm.type = 'button';
+                rm.className = 'companion-pending-image-remove';
+                rm.textContent = '×';
+                rm.setAttribute('aria-label', '移除这张图片');
+                rm.addEventListener('click', function () {
+                    pendingImages.splice(idx, 1);
+                    renderPendingImages();
+                });
+                cell.appendChild(img);
+                cell.appendChild(rm);
+                imagePreview.appendChild(cell);
+            });
+        }
+
+        async function uploadChatImages(files) {
+            var list = Array.prototype.slice.call(files || []);
+            if (!list.length) return;
+            var room = Math.max(0, 4 - pendingImages.length);
+            list = list.slice(0, room);
+            if (!list.length) {
+                setStatus('一次最多先发 4 张图片', false);
+                return;
+            }
+            for (var i = 0; i < list.length; i += 1) {
+                (function (file) {
+                    uploadingImageCount += 1;
+                    setStatus('正在上传图片…', false);
+                    var fd = new global.FormData();
+                    fd.append('image', file);
+                    global.fetch('/api/companion/upload-image', {
+                        method: 'POST',
+                        headers: { 'X-CSRFToken': global.AppHttp.getCsrfToken() },
+                        body: fd
+                    }).then(function (r) { return r.json().catch(function () { return {}; }); })
+                        .then(function (data) {
+                            if (data && data.success && data.url) {
+                                pendingImages.push({ url: data.url });
+                                renderPendingImages();
+                            } else {
+                                global.Companion.toast((data && data.error) || '图片上传失败', 'error');
+                            }
+                        }).catch(function (e) {
+                            global.Companion.toast('图片上传失败：' + (e && e.message || '网络异常'), 'error');
+                        }).finally(function () {
+                            uploadingImageCount -= 1;
+                            if (!state.busy && uploadingImageCount === 0) setStatus('', false);
+                        });
+                })(list[i]);
+            }
+            if (imageInput) imageInput.value = '';
+        }
+
+        if (imageBtn && imageInput) {
+            imageBtn.addEventListener('click', function () {
+                if (!state.busy) imageInput.click();
+            });
+            imageInput.addEventListener('change', function () {
+                uploadChatImages(imageInput.files);
+            });
+        }
+
         async function send(message, allowEmpty) {
             if (state.busy) return;
             message = String(message || '').trim();
-            if (!message && !(kind === 'post' && allowEmpty)) {
+            var imagesToSend = pendingImages.map(function (it) { return it.url; });
+            if (!message && !imagesToSend.length && !(kind === 'post' && allowEmpty)) {
                 if (input) input.focus();
+                return;
+            }
+            if (uploadingImageCount > 0) {
+                setStatus('图片还在上传中，等它传完再发～', false);
                 return;
             }
             var mode = modeSelect ? modeSelect.value : (urls.defaultMode || 'understand');
@@ -200,9 +283,11 @@
                 blindArmed = false;
                 syncBlindButton();
             }
+            pendingImages = [];
+            renderPendingImages();
             render(state.messages);
             global.Companion.appendMessageNode(
-                messagesEl, 'user', message || '请先读读这条记录', 'is-pending');
+                messagesEl, 'user', message || (imagesToSend.length ? '（发来了 ' + imagesToSend.length + ' 张图片）' : '请先读读这条记录'), 'is-pending');
             global.Companion.appendMessageNode(
                 messagesEl, 'assistant', useBlind ? '我在用两个视角分别想……' : '我在想想……', 'is-typing');
             setBusy(true, useBlind
@@ -219,6 +304,7 @@
             if (useBlind) payload.blind = true;
             if (kind === 'post') payload.post_id = postId;
             if (kind !== 'post' && conversationId) payload.conversation_id = conversationId;
+            if (imagesToSend.length) payload.images = imagesToSend;
             try {
                 var url = kind === 'post' ? urls.conversationUrl : urls.generalUrl;
                 var data = await sendSmart(url, payload);
@@ -246,6 +332,10 @@
                 if (input && message && !input.value) {
                     input.value = message;
                     resizeInput();
+                }
+                if (imagesToSend.length && !pendingImages.length) {
+                    pendingImages = imagesToSend.map(function (u) { return { url: u }; });
+                    renderPendingImages();
                 }
                 render(state.messages);
                 setBusy(false, error.message);

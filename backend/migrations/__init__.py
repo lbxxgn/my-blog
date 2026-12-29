@@ -74,6 +74,7 @@ MIGRATIONS = [
     ('036_agent_search_fts', '个人智能体统一 trigram FTS5 检索索引与同步触发器', 'backend.migrations.migrate_agent_search_fts', 'migrate'),
     ('037_fix_posts_fts_triggers', '恢复 posts_fts 标准外部内容同步触发器并重建全文索引', 'backend.migrations.migrate_fix_posts_fts_triggers', 'migrate'),
     ('038_agent_autonomy', '智能体自主性：周期任务、周期重复提醒、发布确认令牌、多会话归档与批注检索索引', 'backend.migrations.migrate_agent_autonomy', 'migrate'),
+    ('039_agent_vision_copilot', '智能体视觉多模态开关 vision_enabled（auto/on/off）与编辑器副驾驶', 'backend.migrations.migrate_agent_vision_copilot', 'migrate'),
 ]
 
 

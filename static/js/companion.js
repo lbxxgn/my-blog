@@ -177,6 +177,9 @@
                     item.appendChild(wrap);
                 } else {
                     item.appendChild(element('div', 'companion-message-content', message.content));
+                    if (message.role === 'user' && Array.isArray(meta.images) && meta.images.length) {
+                        item.appendChild(buildUserImagesBlock(meta.images));
+                    }
                     if (message.role === 'assistant' && message.sources && message.sources.length) {
                         item.appendChild(buildSourceDetails(message.sources));
                     }
@@ -262,6 +265,25 @@
             else if (act.created === false) prefix = '记起已有';
             var piece = (idx ? ' · ' : '') + prefix + (act.content ? '：' + String(act.content).slice(0, 48) : '');
             wrap.appendChild(document.createTextNode(piece));
+        });
+        return wrap;
+    }
+
+    function buildUserImagesBlock(images) {
+        var wrap = element('div', 'companion-user-images');
+        images.slice(0, 6).forEach(function (it) {
+            var url = (typeof it === 'string') ? it : (it && it.url);
+            if (!url) return;
+            var link = element('a', 'companion-user-image-link');
+            link.href = url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            var img = element('img', 'companion-user-image');
+            img.src = url;
+            img.alt = '随附图片';
+            img.loading = 'lazy';
+            link.appendChild(img);
+            wrap.appendChild(link);
         });
         return wrap;
     }
