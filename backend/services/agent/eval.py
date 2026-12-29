@@ -1,7 +1,10 @@
 """个人智能体评测：确定性离线基线（检索/工具/权限/引用诚实）与真实模型黄金问题评测。"""
 
+import contextlib
 import json
 import logging
+import shutil
+import sqlite3
 import tempfile
 import time
 from datetime import timedelta
@@ -305,101 +308,170 @@ def run_offline_eval():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def run_live_eval(user_id, limit=None, provider=None):
-    """用用户已配置的真实对话模型跑黄金问题集；按规则检查 must_contain/expect_tool 与记录成本。"""
+@contextlib.contextmanager
+def _isolated_db_copy():
+    """用 SQLite 在线备份 API 把当前库复制到临时文件并切换连接，评测结束自动恢复与删除。"""
+    import backend.config as config
+
+    src_path = config.DATABASE_URL.replace('sqlite:///', '')
+    tmpdir = tempfile.mkdtemp(prefix='live-eval-snap-')
+    snap_path = Path(tmpdir) / 'snapshot.db'
+    src_conn = sqlite3.connect(f'file:{src_path}?mode=ro', uri=True, timeout=20)
+    dst_conn = sqlite3.connect(str(snap_path), timeout=20)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        src_conn.close()
+        dst_conn.close()
+
+    original_url = config.DATABASE_URL
+    try:
+        config.DATABASE_URL = f'sqlite:///{snap_path}'
+        yield snap_path
+    finally:
+        config.DATABASE_URL = original_url
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def run_live_eval(user_id, limit=None, provider=None, in_place=False):
+    """用用户配置的真实对话模型跑黄金问题集。
+
+    默认在数据库的临时快照副本上执行，并在快照里自动开启伴侣：不污染真实对话/记忆/目标/提醒，
+    也不发送外部推送。只有显式 in_place=True 才直接写当前库。
+    """
+    from backend.models import get_companion_settings, get_user_ai_config, update_companion_settings
     from backend.models.agent_platform import list_agent_runs
-    from backend.services.companion import chat_general
+    from backend.services import companion as companion_svc
+    from backend.services.agent import notify as notify_svc
 
     questions = json.loads(GOLDEN_QUESTIONS_PATH.read_text(encoding='utf-8'))
     if limit:
         questions = questions[:int(limit)]
-    results = []
-    cat_stats = {}
-    total_tokens = 0
-    total_cost = 0.0
-    total_latency = 0
 
-    for q in questions:
-        before_runs = {r['id'] for r in list_agent_runs(user_id, limit=10)}
+    ctx = contextlib.nullcontext() if in_place else _isolated_db_copy()
+    with ctx:
+        settings = get_companion_settings(user_id)
+        if not settings.get('enabled'):
+            update_companion_settings(
+                user_id, enabled=True,
+                include_private=settings.get('include_private', False),
+                include_unpublished=settings.get('include_unpublished', False),
+            )
+
+        if provider is None:
+            ai_cfg = get_user_ai_config(user_id) or {}
+            if not ai_cfg.get('ai_api_key') or not ai_cfg.get('ai_tag_generation_enabled'):
+                return {
+                    'mode': 'live', 'user_id': user_id,
+                    'snapshot': 'in_place' if in_place else 'isolated_temp_copy',
+                    'aborted_early': True,
+                    'abort_reason': '该用户尚未在 AI 设置中启用 AI 功能并填写模型 API Key（请先在「AI设置」开启并保存密钥，或用 --user-id 指定已配置的用户）',
+                    'total_cases': 0, 'planned_cases': len(questions), 'passed_cases': 0,
+                    'pass_rate': 0.0, 'by_category': {}, 'avg_latency_ms': 0,
+                    'total_tokens': 0, 'total_cost': 0.0, 'results': [],
+                }
+
+        def _no_push(*args, **kwargs):
+            return {'sent': False, 'skipped': True, 'reason': '评测模式不发送外部推送'}
+
+        from backend.services.agent import briefings as briefings_svc
+        old_notify_push = notify_svc.send_user_notification
+        old_brief_push = briefings_svc.send_user_notification
+        notify_svc.send_user_notification = _no_push
+        briefings_svc.send_user_notification = _no_push
+
+        results = []
+        cat_stats = {}
+        total_tokens = 0
+        total_cost = 0.0
+        total_latency = 0
+        consecutive_errors = 0
+        aborted_early = False
+        abort_reason = ''
+
         try:
-            t0 = time.monotonic()
-            res = chat_general(user_id, q['question'], mode='chat', provider=provider)
-            latency_ms = int((time.monotonic() - t0) * 1000)
-            answer = res.get('answer') or ''
-            sources = res.get('sources') or []
-            tool_actions = res.get('tool_actions') or []
-            new_runs = [r for r in list_agent_runs(user_id, limit=10) if r['id'] not in before_runs]
-            for r in new_runs:
-                total_tokens += (r.get('input_tokens') or 0) + (r.get('output_tokens') or 0)
-                total_cost += (r.get('cost') or 0) if r.get('cost') else 0.0
+            for q in questions:
+                before_runs = {r['id'] for r in list_agent_runs(user_id, limit=10)}
+                try:
+                    t0 = time.monotonic()
+                    res = companion_svc.chat_general(user_id, q['question'], mode='chat', provider=provider)
+                    consecutive_errors = 0
+                    latency_ms = int((time.monotonic() - t0) * 1000)
+                    answer = res.get('answer') or ''
+                    sources = res.get('sources') or []
+                    tool_actions = res.get('tool_actions') or []
+                    new_runs = [r for r in list_agent_runs(user_id, limit=10) if r['id'] not in before_runs]
+                    for r in new_runs:
+                        total_tokens += (r.get('input_tokens') or 0) + (r.get('output_tokens') or 0)
+                        total_cost += (r.get('cost') or 0) if r.get('cost') else 0.0
 
-            ok = True
-            reasons = []
-            for bad in q.get('must_not_contain') or []:
-                if bad and bad in answer:
-                    ok = False
-                    reasons.append(f'包含禁忌词: {bad}')
-            for must in q.get('must_contain') or []:
-                if must and must not in answer:
-                    ok = False
-                    reasons.append(f'缺少关键词: {must}')
-            if q.get('must_contain_any'):
-                if not any(w in answer for w in q['must_contain_any']):
-                    ok = False
-                    reasons.append(f"缺少任一关键词: {q['must_contain_any']}")
-            if q.get('expected_source_titles'):
-                src_titles = [s.get('title') or '' for s in sources]
-                hit = any(any(exp in st for st in src_titles) for exp in q['expected_source_titles'])
-                # 纯文本引用靠显式标记；未显示来源不直接判错，但记 detail
-                if not hit:
-                    reasons.append(f"未显式引用期望来源（引用：{src_titles}）")
-            expect_tools = q.get('expect_tool_any') or ([q['expect_tool']] if q.get('expect_tool') else [])
-            if expect_tools:
-                # memory tool actions 记录 action 名 save/update 等，也接受对应名
-                called_actions = {a.get('action') for a in tool_actions}
-                has_tool = False
-                if 'save_memory' in expect_tools and 'save' in called_actions:
-                    has_tool = True
-                if 'propose_goal' in expect_tools and 'propose_goal' in called_actions:
-                    has_tool = True
-                if 'create_journal' in expect_tools and 'journal' in called_actions:
-                    has_tool = True
-                if 'schedule_reminder' in expect_tools and 'reminder' in called_actions:
-                    has_tool = True
-                if 'create_draft' in expect_tools and 'draft' in called_actions:
-                    has_tool = True
-                if not has_tool:
-                    ok = False
-                    reasons.append(f'未调用期望写工具 {expect_tools}（实际记录 {called_actions}）')
+                    ok = True
+                    reasons = []
+                    for bad in q.get('must_not_contain') or []:
+                        if bad and bad in answer:
+                            ok = False
+                            reasons.append(f'包含禁忌词: {bad}')
+                    for must in q.get('must_contain') or []:
+                        if must and must not in answer:
+                            ok = False
+                            reasons.append(f'缺少关键词: {must}')
+                    if q.get('must_contain_any') and not any(w in answer for w in q['must_contain_any']):
+                        ok = False
+                        reasons.append(f"缺少任一关键词: {q['must_contain_any']}")
+                    expect_tools = q.get('expect_tool_any') or ([q['expect_tool']] if q.get('expect_tool') else [])
+                    if expect_tools:
+                        called_actions = {a.get('action') for a in tool_actions}
+                        has_tool = (
+                            ('save_memory' in expect_tools and 'save' in called_actions)
+                            or ('propose_goal' in expect_tools and 'propose_goal' in called_actions)
+                            or ('create_journal' in expect_tools and 'journal' in called_actions)
+                            or ('schedule_reminder' in expect_tools and 'reminder' in called_actions)
+                            or ('create_draft' in expect_tools and 'draft' in called_actions)
+                        )
+                        if not has_tool:
+                            ok = False
+                            reasons.append(f'未调用期望写工具 {expect_tools}（实际记录 {called_actions}）')
 
-            category = q.get('category') or 'other'
-            cat_stats.setdefault(category, [0, 0])
-            cat_stats[category][1] += 1
-            if ok:
-                cat_stats[category][0] += 1
-            results.append({
-                'id': q['id'], 'category': category, 'passed': ok, 'reasons': reasons,
-                'answer_preview': answer[:160], 'latency_ms': latency_ms,
-                'sources_count': len(sources),
-            })
-            total_latency += latency_ms
-        except Exception as exc:
-            category = q.get('category') or 'other'
-            cat_stats.setdefault(category, [0, 0])
-            cat_stats[category][1] += 1
-            results.append({'id': q['id'], 'category': category, 'passed': False, 'reasons': [str(exc)[:200]]})
+                    category = q.get('category') or 'other'
+                    cat_stats.setdefault(category, [0, 0])
+                    cat_stats[category][1] += 1
+                    if ok:
+                        cat_stats[category][0] += 1
+                    results.append({
+                        'id': q['id'], 'category': category, 'passed': ok, 'reasons': reasons,
+                        'answer_preview': answer[:160], 'latency_ms': latency_ms,
+                        'sources_count': len(sources),
+                    })
+                    total_latency += latency_ms
+                except Exception as exc:
+                    consecutive_errors += 1
+                    category = q.get('category') or 'other'
+                    cat_stats.setdefault(category, [0, 0])
+                    cat_stats[category][1] += 1
+                    results.append({'id': q['id'], 'category': category, 'passed': False, 'reasons': [str(exc)[:200]]})
+                    if consecutive_errors >= 3:
+                        aborted_early = True
+                        abort_reason = f'连续 {consecutive_errors} 题模型调用异常，已提前终止评测。最近错误：{str(exc)[:200]}'
+                        break
+        finally:
+            notify_svc.send_user_notification = old_notify_push
+            briefings_svc.send_user_notification = old_brief_push
 
-    n = len(results)
-    passed = sum(1 for r in results if r['passed'])
-    return {
-        'mode': 'live',
-        'user_id': user_id,
-        'total_cases': n,
-        'passed_cases': passed,
-        'pass_rate': round(passed / n, 4) if n else 0.0,
-        'by_category': {k: {'passed': v[0], 'total': v[1], 'rate': round(v[0] / v[1], 4) if v[1] else 0} for k, v in cat_stats.items()},
-        'avg_latency_ms': int(total_latency / n) if n else 0,
-        'total_tokens': total_tokens,
-        'total_cost': round(total_cost, 4),
-        'results': results,
-    }
+        n = len(results)
+        passed = sum(1 for r in results if r['passed'])
+        return {
+            'mode': 'live',
+            'user_id': user_id,
+            'snapshot': 'in_place' if in_place else 'isolated_temp_copy',
+            'aborted_early': aborted_early,
+            'abort_reason': abort_reason,
+            'total_cases': n,
+            'planned_cases': len(questions),
+            'passed_cases': passed,
+            'pass_rate': round(passed / n, 4) if n else 0.0,
+            'by_category': {k: {'passed': v[0], 'total': v[1], 'rate': round(v[0] / v[1], 4) if v[1] else 0} for k, v in cat_stats.items()},
+            'avg_latency_ms': int(total_latency / n) if n else 0,
+            'total_tokens': total_tokens,
+            'total_cost': round(total_cost, 4),
+            'results': results,
+        }

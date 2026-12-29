@@ -6,6 +6,7 @@
 import json
 import logging
 import os
+import sqlite3
 import socket
 import threading
 import uuid
@@ -44,6 +45,10 @@ def enqueue(kind, payload, dedupe_key=None, delay_seconds=0, max_attempts=3, pri
                 (kind, dedupe_key, json.dumps(payload, ensure_ascii=False), max_attempts, run_after, int(priority)),
             )
             return cur.lastrowid
+    except sqlite3.IntegrityError as e:
+        # 部分唯一索引拦截重复入队属于预期的合并控制流，不打 WARNING 误导排查
+        logger.debug('跳过重复后台任务入队 kind=%s dedupe_key=%s: %s', kind, dedupe_key, e)
+        return None
     except Exception as e:
         logger.warning('enqueue background task failed: %s', e)
         return None

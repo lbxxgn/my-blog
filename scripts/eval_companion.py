@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description='个人智能体评测')
     parser.add_argument('--live', action='store_true', help='使用真实用户与模型跑黄金问题（默认离线确定性基线）')
     parser.add_argument('--user-id', type=int, default=None)
+    parser.add_argument('--in-place', action='store_true', help='直接写入当前数据库跑评测（默认复制临时快照库，不污染真实数据）')
     parser.add_argument('--limit', type=int, default=None)
     parser.add_argument('--output', type=str, default='', help='可选：把完整报告 JSON 写到指定文件')
     parser.add_argument('--fail-under', type=float, default=None, help='通过率低于该值时退出码为 1（如 0.8）')
@@ -43,7 +44,7 @@ def main():
                 with get_db_context() as conn:
                     row = conn.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone() or conn.execute('SELECT id FROM users ORDER BY id LIMIT 1').fetchone()
                 uid = row['id'] if row else 1
-            report = run_live_eval(uid, limit=args.limit)
+            report = run_live_eval(uid, limit=args.limit, in_place=args.in_place)
     else:
         from backend.services.agent.eval import run_offline_eval
         report = run_offline_eval()
@@ -62,7 +63,10 @@ def main():
         for f in report['failures']:
             print(f"  [FAIL] {f['id']}: {f.get('detail', '')}")
     else:
+        print(f"运行位置: {'当前数据库（in-place）' if report.get('snapshot') == 'in_place' else '临时快照副本（不影响真实数据）'}")
         print(f"平均耗时: {report['avg_latency_ms']} ms | 总 tokens: {report['total_tokens']} | 估算费用: {report['total_cost']}")
+        if report.get('aborted_early'):
+            print(f"[提前终止] {report.get('abort_reason')}")
         for cat, st in report['by_category'].items():
             print(f"  {cat}: {st['passed']}/{st['total']} ({st['rate'] * 100:.1f}%)")
         for r in report['results']:
@@ -72,7 +76,7 @@ def main():
     threshold = args.fail_under
     if threshold is None and report['mode'] == 'offline':
         threshold = 0.8
-    if threshold is not None and report['pass_rate'] < threshold:
+    if report.get('aborted_early') or (threshold is not None and report['pass_rate'] < threshold):
         sys.exit(1)
 
 
