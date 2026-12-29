@@ -1676,3 +1676,129 @@
     gap: 6px;
     margin-top: 8px;
 }
+
+/* Markdown 语法小问号帮助 */
+.markdown-help-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 6px;
+    min-height: 22px;
+}
+
+.markdown-help-bar[hidden] {
+    display: none !important;
+}
+
+.markdown-help-label {
+    color: var(--text-secondary, #9ca3af);
+    font-size: 11.5px;
+}
+
+.markdown-help {
+    position: relative;
+    display: inline-flex;
+}
+
+.markdown-help-btn {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--border-color, #d1d5db);
+    border-radius: 50%;
+    background: var(--code-bg, #f8fafc);
+    color: var(--text-secondary, #6b7280);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+    cursor: help;
+    transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+
+.markdown-help-btn:hover,
+.markdown-help-btn:focus-visible,
+.markdown-help.is-open .markdown-help-btn {
+    border-color: var(--primary-color, #10b981);
+    background: rgba(16, 185, 129, .1);
+    color: var(--primary-color, #10b981);
+    outline: none;
+}
+
+.markdown-help-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 1300;
+    width: min(390px, calc(100vw - 56px));
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: 12px;
+    background: var(--card-bg, #fff);
+    color: var(--text-color, #1f2937);
+    box-shadow: 0 12px 32px rgba(15, 23, 42, .16);
+    cursor: default;
+}
+
+.markdown-help-panel[hidden] {
+    display: none !important;
+}
+
+.markdown-help-title {
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.markdown-help-title span {
+    margin-left: 6px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-secondary, #9ca3af);
+}
+
+.markdown-help-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.markdown-help-table td {
+    padding: 3px 4px;
+    border: 0;
+    vertical-align: top;
+    background: transparent !important;
+}
+
+.markdown-help-table td:first-child {
+    width: 76px;
+    white-space: nowrap;
+    color: var(--text-secondary, #6b7280);
+}
+
+.markdown-help-table code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--code-bg, #f3f4f6);
+    color: var(--text-color, #111827);
+    font-size: 11.5px;
+}
+
+.dark-theme .markdown-help-btn {
+    background: #10161d;
+    border-color: rgba(230, 237, 243, .18);
+    color: #9aa8b6;
+}
+
+.dark-theme .markdown-help-panel {
+    background: #1c242d;
+    border-color: rgba(230, 237, 243, .14);
+    color: #e6edf3;
+}
+
+.dark-theme .markdown-help-table code {
+    background: #10161d;
+    color: #e6edf3;
+}

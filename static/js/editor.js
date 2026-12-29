@@ -368,6 +368,11 @@ document.addEventListener('DOMContentLoaded', function () {
         const toggleSourceBtn = document.getElementById('toggleSourceBtn');
         const contentFormatSelect = document.getElementById('contentFormat');
         const markdownPreview = document.getElementById('markdownPreview');
+        const markdownHelpBar = document.getElementById('markdownHelpBar');
+        const markdownHelpWrap = document.getElementById('markdownHelp');
+        const markdownHelpBtn = document.getElementById('markdownHelpBtn');
+        const markdownHelpPanel = document.getElementById('markdownHelpPanel');
+        let closeMarkdownHelp = null;
         let contentFormat = contentFormatSelect ? contentFormatSelect.value : 'html';
         let previewTimer = null;
 
@@ -402,6 +407,10 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         function renderFormatUI() {
+            if (markdownHelpBar) {
+                markdownHelpBar.hidden = contentFormat !== 'markdown';
+                if (markdownHelpBar.hidden && closeMarkdownHelp) closeMarkdownHelp();
+            }
             if (contentFormat === 'markdown') {
                 editorContainer.style.display = 'none';
                 textarea.style.display = 'block';
@@ -484,6 +493,52 @@ document.addEventListener('DOMContentLoaded', function () {
         if (contentFormatSelect) {
             contentFormatSelect.addEventListener('change', function (e) {
                 switchContentFormat(e.target.value);
+            });
+        }
+        if (markdownHelpWrap && markdownHelpBtn && markdownHelpPanel) {
+            let helpPinned = false;
+            let helpCloseTimer = null;
+            const setHelpOpen = function (open) {
+                markdownHelpPanel.hidden = !open;
+                markdownHelpWrap.classList.toggle('is-open', open);
+                markdownHelpBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            };
+            const openHelpFromHover = function () {
+                clearTimeout(helpCloseTimer);
+                setHelpOpen(true);
+            };
+            closeMarkdownHelp = function () {
+                clearTimeout(helpCloseTimer);
+                helpPinned = false;
+                setHelpOpen(false);
+            };
+            markdownHelpWrap.addEventListener('mouseenter', openHelpFromHover);
+            markdownHelpWrap.addEventListener('mouseleave', function () {
+                clearTimeout(helpCloseTimer);
+                helpCloseTimer = setTimeout(function () {
+                    if (!helpPinned && !markdownHelpWrap.contains(document.activeElement)) setHelpOpen(false);
+                }, 120);
+            });
+            markdownHelpBtn.addEventListener('focus', openHelpFromHover);
+            markdownHelpWrap.addEventListener('focusout', function (e) {
+                if (!markdownHelpWrap.contains(e.relatedTarget) && !helpPinned) setHelpOpen(false);
+            });
+            markdownHelpBtn.addEventListener('click', function () {
+                helpPinned = markdownHelpPanel.hidden;
+                setHelpOpen(helpPinned);
+            });
+            document.addEventListener('click', function (e) {
+                if (helpPinned && !markdownHelpWrap.contains(e.target)) closeMarkdownHelp();
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && !markdownHelpPanel.hidden) {
+                    const refocus = markdownHelpWrap.contains(document.activeElement);
+                    closeMarkdownHelp();
+                    if (refocus) {
+                        markdownHelpBtn.focus({ preventScroll: true });
+                        closeMarkdownHelp();
+                    }
+                }
             });
         }
         // 源码 / Markdown 模式下实时同步，让草稿/自动保存拿到最新内容。
