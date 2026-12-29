@@ -15,6 +15,12 @@
         </button>
     </div>
     <p class="companion-status" data-profile-status role="status" aria-live="polite"></p>
+    {% if profile.snapshot_text %}
+    <details class="companion-live-snapshot" open>
+        <summary>对话与写作中实际使用的当前画像摘要（实时一致）</summary>
+        <div style="white-space: pre-wrap; margin-top:8px;">{{ profile.snapshot_text }}</div>
+    </details>
+    {% endif %}
 
     <div class="companion-portrait-body" data-profile-content>
         {% if profile.paragraphs %}

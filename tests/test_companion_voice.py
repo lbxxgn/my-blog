@@ -64,10 +64,14 @@ def test_deepseek_thinking_level_passed_via_extra_body():
     provider.generate_text('test')
     assert 'extra_body' not in completions.kwargs[-1]
 
-    # DashScope 等非 DeepSeek 服务不强行注入 DeepSeek 思考字段
+    # DashScope 使用自己的 enable_thinking 参数，不混用 DeepSeek 字段
     ds_provider = DashscopeProvider('sk-test-key')
     ds_completions = _mock_client(ds_provider)
     ds_provider.generate_text('test', thinking_level='off')
+    assert ds_completions.kwargs[-1]['extra_body'] == {'enable_thinking': False}
+    ds_provider.generate_text('test', thinking_level='high')
+    assert ds_completions.kwargs[-1]['extra_body'] == {'enable_thinking': True}
+    ds_provider.generate_text('test')
     assert 'extra_body' not in ds_completions.kwargs[-1]
 
 

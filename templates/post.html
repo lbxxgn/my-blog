@@ -90,7 +90,7 @@
         <div class="post-companion-body" data-companion-chat
              data-kind="post" data-post-id="{{ post.id }}" data-compact="0" data-autoload="0"
              data-companion-name="{{ companion_name }}"
-             data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+             data-general-url="{{ url_for('companion.api_companion_general_conversation') }}" data-stream-url="{{ url_for('companion.api_companion_chat_stream') }}"
              data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
              data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
             <div class="companion-messages post-companion-messages" data-chat-messages aria-live="polite">

@@ -27,6 +27,9 @@ CSRF_EXEMPT_ENDPOINTS = (
     'admin.restore_backup',
     'legacy.plugin_submit',
     'legacy.plugin_sync_annotations',
+    # 个人智能体外部速记与语音入口：X-API-Key 或已登录 session（api_key_required 装饰器）
+    'agent.api_agent_journal_create',
+    'agent.api_agent_voice_upload',
 )
 
 # 关键端点的速率限制（端点名 -> 限额）。集中成表便于审查与调整。

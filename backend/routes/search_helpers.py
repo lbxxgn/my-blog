@@ -244,7 +244,7 @@ def semantic_search(user_id, query, limit=20):
         logger.error(f"embed_text failed in semantic_search: {e}")
         raise EmbeddingApiError(str(e))
 
-    matches = search_similar(vector, top_k=limit, source_types=['post', 'doc'])
+    matches = search_similar(vector, top_k=limit, source_types=['post', 'doc'], model=config.get('model'))
     return _load_semantic_entities(matches, user_id, _get_viewer_role(user_id))
 
 
@@ -266,7 +266,7 @@ def find_related(user_id, text, exclude_type=None, exclude_id=None, limit=8):
         logger.error(f"embed_text failed in find_related: {e}")
         raise EmbeddingApiError(str(e))
 
-    matches = search_similar(vector, top_k=limit + 5, source_types=['post', 'doc'])
+    matches = search_similar(vector, top_k=limit + 5, source_types=['post', 'doc'], model=config.get('model'))
     viewer_role = _get_viewer_role(user_id)
 
     items = []

@@ -113,7 +113,7 @@
                 <div class="companion-home-chat" data-companion-chat
                      data-kind="general" data-compact="1" data-autoload="1" data-default-mode="chat"
                      data-companion-name="{{ companion_name }}"
-                     data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+                     data-general-url="{{ url_for('companion.api_companion_general_conversation') }}" data-stream-url="{{ url_for('companion.api_companion_chat_stream') }}"
                      data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
                      data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">
                     <div class="companion-messages companion-home-messages" data-chat-messages aria-live="polite">

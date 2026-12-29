@@ -10,6 +10,7 @@ from .companion_understanding import (
     _json_dict,
     _provider,
     _think,
+    _json_mode,
 )
 
 _REFLECT_CATEGORIES = ('fact', 'event', 'preference', 'relationship', 'style')
@@ -28,7 +29,8 @@ def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='
     原则：只记用户亲口表达的事实/近况/喜好/约定，以及用户对伴侣说话方式的明确反馈；
     绝不把伴侣对用户的心理推断当事实入库。
     """
-    provider = _provider(user_id, provider)
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast', provider=provider)
     candidate_memories = candidate_memories or []
 
     def _mem_line(m):
@@ -88,7 +90,7 @@ def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='
         system_prompt='你是严谨的记忆管理员，只根据用户明确说过的话维护长期记忆。只输出 JSON。',
         temperature=0.2,
         max_tokens=1000,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     raw_ops = data.get('ops')
@@ -133,7 +135,8 @@ def reflect_chat_memory(user_id, user_message, assistant_reply, recent_context='
 
 def extract_style_lesson(user_id, user_message, bad_reply, good_reply='', reason='', provider=None):
     """从一次差评（或差评+重写后版本）中提炼一条带触发条件的具体说话经验。"""
-    provider = _provider(user_id, provider)
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast', provider=provider)
     good_block = ('重写后更被认可的方向（参考对照）：\n' + good_reply[:1000]) if good_reply else ''
     reason_line = ('用户补充的不满原因：' + reason[:300]) if reason else ''
     prompt = f"""请总结一条具体的“说话经验”，帮助伴侣下次避免再写出同样套路的回答。
@@ -161,7 +164,7 @@ def extract_style_lesson(user_id, user_message, bad_reply, good_reply='', reason
         system_prompt='你负责从用户反馈中总结具体可执行、带适用场景的说话经验。只返回 JSON。',
         temperature=0.3,
         max_tokens=360,
-        **_think(provider, 'off'),
+        **_json_mode(provider), **_think(provider, 'off'),
     )
     data = _json_dict(result.get('text')) or {}
     lesson = _clean_str(data.get('lesson'), 120)
@@ -269,7 +272,7 @@ def consolidate_memory_dream(user_id, active_memories, current_core_profile='', 
         system_prompt='你是谨慎、克制的长期记忆整理者（Curator）。只做增量合并与关联，不编造事实，不删减独有细节，只输出 JSON。',
         temperature=0.2,
         max_tokens=3000,
-        **_think(provider, 'low'),
+        **_json_mode(provider), **_think(provider, 'low'),
     )
     data = _json_dict(result.get('text')) or {}
     allowed_ids = {int(m['id']) for m in (active_memories or []) if m.get('id')}

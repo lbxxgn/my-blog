@@ -2,6 +2,8 @@
 
 import logging
 import re
+import time
+import uuid
 from backend.models import (
     get_db_context,
     get_companion_settings,
@@ -100,12 +102,11 @@ def build_assertion_and_hypothesis_context(user_id, query, settings, max_asserti
 
     ranked_assertions = sorted(assertions, key=lambda item: (assertion_rank(item), item['id']), reverse=True)
     chosen_assertions = []
+    # 用户明确给出的断言/纠正优先级最高：优先按相关性排序，取满上限，不因关键词差异漏掉纠正
     for item in ranked_assertions:
         if len(chosen_assertions) >= max_assertions:
             break
-        min_fill = 1 if concise else 3
-        if assertion_rank(item) > 0.15 or (generic_self and len(chosen_assertions) < min_fill):
-            chosen_assertions.append(item)
+        chosen_assertions.append(item)
     chosen_assertions.sort(key=lambda item: item['id'])
 
     assertion_lines = []
@@ -371,7 +372,12 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     misread_text = build_misread_self_check_text(user_id, message)
     own_words_text = '、'.join(own_words) if own_words else '（无特殊比喻，按用户当句自然语气即可）'
 
-    parts = [f"<interaction_rules>\n{rules_text}\n</interaction_rules>"]
+    weekday_cn = '一二三四五六日'[local_now().weekday()]
+    current_local_time = local_now().strftime(f'%Y-%m-%d %H:%M 星期{weekday_cn}')
+    parts = [
+        f"<current_local_time>\n当前本地时间：{current_local_time}（用于换算“明天/下周几/几点提醒”等相对时间）\n</current_local_time>",
+        f"<interaction_rules>\n{rules_text}\n</interaction_rules>",
+    ]
     if mode != 'chat' or agenda_key != 'open':
         parts.append(f"<agenda_hint>\n{agenda_label}\n</agenda_hint>")
     response_guides = {
@@ -388,9 +394,11 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     if agent_memory_info.get('text'):
         mem_text = agent_memory_info['text']
         parts.append(mem_text if mem_text.startswith('<agent_memories>') else f"<agent_memories>\n{mem_text}\n</agent_memories>")
-    parts.append(f"<hypotheses>\n{base['hypotheses_text']}\n</hypotheses>")
-    misread_header = '（这是你过去容易犯的误读笔记，不是用户的缺点；没有新证据支撑就别套旧框架。）\n' if '误读成' in misread_text else ''
-    parts.append(f"<ai_misread_self_check>\n{misread_header}{misread_text}\n</ai_misread_self_check>")
+    if base['allowed_hypothesis_ids']:
+        parts.append(f"<hypotheses>\n{base['hypotheses_text']}\n</hypotheses>")
+    if '我过去容易误读成' in misread_text:
+        misread_header = '（这是你过去容易犯的误读笔记，不是用户的缺点；没有新证据支撑就别套旧框架。）\n'
+        parts.append(f"<ai_misread_self_check>\n{misread_header}{misread_text}\n</ai_misread_self_check>")
     parts.append(f"<related_evidence>\n{evidence_lines}\n</related_evidence>")
 
     if mode in ('clarify', 'perspective') or (len(message) >= 30 and ('？' in message or '?' in message)):
@@ -432,7 +440,9 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     corpus_parts.append(base['assertions_text'])
     corpus_parts.extend((rules_text, misread_text, corpus_inquiries, decision_text, own_words_text))
     source_corpus = '\n'.join(corpus_parts)
+    from backend.services.agent.context import get_profile_snapshot
     return {
+        'profile_snapshot': get_profile_snapshot(user_id, settings=settings),
         'about_user': build_about_user_context(user_id, settings),
         'injected_style_ids': (agent_memory_info or {}).get('style_ids', []) if isinstance(agent_memory_info, dict) else [],
         'injected_memory_ids': (agent_memory_info or {}).get('memory_ids', []) if isinstance(agent_memory_info, dict) else [],
@@ -453,12 +463,14 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
 
 
 def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
-                  compact=False, conversation_id=None, blind=False):
+                  compact=False, conversation_id=None, blind=False, on_event=None):
     from backend.models import get_or_create_conversation, get_or_create_general_conversation, add_companion_message
     from backend.services.companion_living import (
         record_misread_from_correction, build_blind_context,
     )
 
+    if callable(on_event):
+        on_event({'type': 'status', 'text': '正在回想相关记录与记忆…'})
     settings = get_companion_settings(user_id)
     if not settings['enabled']:
         raise UnderstandingScopeError('请先在伴侣设置中开启功能')
@@ -489,7 +501,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             }
 
     from backend.services.companion_memory import (
-        build_memory_tool_executor, handle_explicit_memory_command, schedule_memory_reflection,
+        handle_explicit_memory_command, schedule_memory_reflection,
     )
     prior_history = list_companion_messages(conversation_id, limit=20)
     last_assistant_text = next(
@@ -510,12 +522,16 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             mark_profile_pipeline_pending(user_id)
             enqueue(
                 'companion_profile', {'user_id': user_id},
-                dedupe_key=f'companion-profile:{user_id}', delay_seconds=20,
+                dedupe_key=f'companion-profile:{user_id}', delay_seconds=20, priority=4,
             )
         except Exception:
             logger.info('聊天纠正已立即生效，画像稍后手动或随新观察更新')
     usage_results = []
-    summary = _prepare_conversation_summary(user_id, conversation_id, provider, usage_results)
+    from backend.services.agent.models import resolve_role_provider
+    summary = _prepare_conversation_summary(
+        user_id, conversation_id,
+        resolve_role_provider(user_id, 'fast', provider=provider), usage_results,
+    )
     history = list_companion_messages(conversation_id, limit=20)
     explicit_memory = (
         handle_explicit_memory_command(user_id, message, conversation_id=conversation_id)
@@ -526,8 +542,16 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         user_id, message, mode, settings, provider, post=post,
         prior_user_context='\n'.join(prior_user_messages),
     )
-    sections['memory_tool_executor'] = build_memory_tool_executor(
-        user_id, conversation_id=conversation_id)
+    from backend.services.agent.tools import build_agent_tool_executor, tool_specs_for_groups
+    from backend.ai_services.companion_understanding.prompts import AGENT_TOOLS_GUIDE
+    from backend.models import get_user_by_id
+    viewer_role = (get_user_by_id(user_id) or {}).get('role')
+    agent_executor = build_agent_tool_executor(
+        user_id, conversation_id=conversation_id, viewer_role=viewer_role)
+    sections['tool_executor'] = agent_executor
+    sections['memory_tool_executor'] = agent_executor
+    sections['tool_specs'] = tool_specs_for_groups()
+    sections['tools_guide'] = AGENT_TOOLS_GUIDE
     if explicit_memory:
         if explicit_memory.get('type') == 'remember':
             action_note = (
@@ -569,7 +593,8 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         blind_input = message if message else ((post.get('author_text') or post.get('text') or '')[:800] if post else message)
         blind_sections = build_blind_context(user_id, blind_input, settings)
         blind_payload, blind_usage = generate_blind_chat_response(
-            user_id, blind_sections, provider=provider)
+            user_id, blind_sections,
+            provider=resolve_role_provider(user_id, 'reason', provider=provider))
         usage_results.append(blind_usage)
         sections['blind_mode'] = True
         sections['text'] += (
@@ -586,10 +611,36 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             if pid in blind_sections['sources_by_post']
         ]
 
-    payload, answer_usage = generate_deep_chat_response(
-        user_id, sections, mode=mode, compact=compact, provider=provider)
+    from backend.models.agent_platform import record_agent_run
+    trace_id = uuid.uuid4().hex[:24]
+    t0 = time.monotonic()
+    try:
+        if callable(on_event):
+            on_event({'type': 'status', 'text': '正在组织回应…'})
+            from backend.ai_services.companion_understanding import generate_deep_chat_stream
+            payload, answer_usage = generate_deep_chat_stream(
+                user_id, sections, mode=mode, compact=compact, provider=provider,
+                on_delta=lambda piece: on_event({'type': 'delta', 'text': piece}),
+            )
+        else:
+            payload, answer_usage = generate_deep_chat_response(
+                user_id, sections, mode=mode, compact=compact, provider=provider)
+    except Exception as exc:
+        record_agent_run(
+            user_id, trace_id, run_type='chat',
+            latency_ms=int((time.monotonic() - t0) * 1000),
+            status='error', error=str(exc), meta={'mode': mode},
+        )
+        raise
     usage_results.append(answer_usage)
     total_usage = merge_usage(usage_results)
+    record_agent_run(
+        user_id, trace_id, run_type='chat', usage=total_usage,
+        latency_ms=int((time.monotonic() - t0) * 1000), status='ok',
+        tool_calls=payload.get('tool_audit') or [],
+        provider=(get_user_ai_config(user_id) or {}).get('ai_provider'),
+        meta={'mode': mode, 'agenda': sections.get('agenda_key') or '', 'post_id': post['id'] if post else 0},
+    )
 
     sources_by_post = sections['sources_by_post']
     used_post_ids = [pid for pid in payload['used_post_ids'] if not (post and pid == post['id'])]
@@ -610,8 +661,11 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             'sources': blind_sources,
         }
     memory_actions = list(payload.get('memory_actions') or [])
+    tool_actions = list(payload.get('tool_actions') or [])
     if memory_actions:
         meta['memory_actions'] = memory_actions
+    if tool_actions:
+        meta['tool_actions'] = tool_actions
     if sections.get('injected_style_ids'):
         meta['injected_style_ids'] = sections['injected_style_ids'][:6]
     if sections.get('injected_memory_ids'):
@@ -630,6 +684,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         schedule_memory_reflection(
             user_id, conversation_id, message, payload['reply'],
             message_id=saved_user_msg['id'] if saved_user_msg else None,
+            prior_tool_actions=tool_actions or memory_actions,
         )
 
     messages = list_companion_messages(conversation_id, limit=20 if compact else 100)
@@ -638,6 +693,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         'answer': payload['reply'],
         'assistant_message_id': assistant_msg['id'],
         'memory_actions': memory_actions,
+        'tool_actions': tool_actions,
         'explicit_memory': explicit_memory,
         'sources': sources,
         'messages': messages,

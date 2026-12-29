@@ -33,7 +33,7 @@ _REFLECTION_OP_LIMIT = 3
 
 
 def process_memory_reflection(user_id, user_message, assistant_reply, conversation_id=None,
-                              recent_messages=None, provider=None):
+                              recent_messages=None, provider=None, prior_tool_actions=None):
     user_message = (user_message or '').strip()
     assistant_reply = (assistant_reply or '').strip()
     if len(user_message) < 4:
@@ -57,6 +57,21 @@ def process_memory_reflection(user_id, user_message, assistant_reply, conversati
     for item in (recent_messages or [])[-6:]:
         role = '用户' if item.get('role') == 'user' else '伴侣'
         recent_lines += f"{role}：{str(item.get('content') or '')[:300]}\n"
+
+    if prior_tool_actions:
+        done_lines = []
+        for act in prior_tool_actions[:6]:
+            kind_label = {
+                'save': '已新增保存', 'update': '已更新', 'forget': '已忘掉归档',
+                'journal': '已写入日常记录', 'goal_progress': '已记录目标进展',
+            }.get(act.get('action'), '')
+            if kind_label:
+                done_lines.append(f"- {kind_label}：{str(act.get('content') or '')[:80]}")
+        if done_lines:
+            recent_lines += (
+                '本轮对话内工具已完成的记忆变更（已落库，请勿重复 add 或立即推翻）：\n'
+                + '\n'.join(done_lines) + '\n'
+            )
 
     result = None
     reflection = None
@@ -163,6 +178,12 @@ def process_memory_reflection(user_id, user_message, assistant_reply, conversati
             _record_deep_usage(user_id, 'companion_memory_reflect', usage)
         except Exception:
             pass
+        try:
+            import uuid
+            from backend.models.agent_platform import record_agent_run
+            record_agent_run(user_id, f'reflect-{uuid.uuid4().hex[:16]}', run_type='memory_reflect', usage=usage, status='ok')
+        except Exception:
+            pass
 
     return {
         'skipped': False, 'added': added, 'updated': updated,
@@ -171,7 +192,7 @@ def process_memory_reflection(user_id, user_message, assistant_reply, conversati
     }
 
 
-def run_memory_reflection_task(user_id, user_message, assistant_reply, conversation_id=None):
+def run_memory_reflection_task(user_id, user_message, assistant_reply, conversation_id=None, prior_tool_actions=None):
     """后台任务队列入口：直接按 ID 重读最近对话做反思。"""
     recent = []
     try:
@@ -188,7 +209,7 @@ def run_memory_reflection_task(user_id, user_message, assistant_reply, conversat
         pass
     result = process_memory_reflection(
         user_id, user_message, assistant_reply, conversation_id=conversation_id,
-        recent_messages=recent,
+        recent_messages=recent, prior_tool_actions=prior_tool_actions,
     )
     try:
         from backend.services.companion_dream import maybe_schedule_memory_dream
@@ -198,7 +219,7 @@ def run_memory_reflection_task(user_id, user_message, assistant_reply, conversat
     return result
 
 
-def schedule_memory_reflection(user_id, conversation_id, user_message, assistant_reply, message_id=None):
+def schedule_memory_reflection(user_id, conversation_id, user_message, assistant_reply, message_id=None, prior_tool_actions=None):
     """把反思任务异步塞进后台队列（聊天接口立即返回，零延迟增加）。"""
     if len((user_message or '').strip()) < 6:
         return None
@@ -212,9 +233,11 @@ def schedule_memory_reflection(user_id, conversation_id, user_message, assistant
             {
                 'user_id': user_id, 'conversation_id': conversation_id,
                 'user_message': user_message, 'assistant_reply': assistant_reply,
+                'prior_tool_actions': prior_tool_actions or [],
             },
             dedupe_key=dedupe,
             delay_seconds=8,
+            priority=10,
         )
     except Exception as exc:
         logger.info('伴侣记忆反思任务入队跳过: %s', exc)

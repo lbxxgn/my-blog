@@ -172,7 +172,7 @@
             if (kind === 'post') payload.post_id = postId;
             try {
                 var url = kind === 'post' ? urls.conversationUrl : urls.generalUrl;
-                var data = await global.Companion.request(url, global.Companion.jsonOptions('POST', payload, 0));
+                var data = await sendSmart(url, payload);
                 render(data.messages || []);
                 root.dataset.loaded = '1';
                 if (input && message) {
@@ -186,6 +186,8 @@
                     global.Companion.toast('已记进长期记忆，换个地方聊也会记得');
                 } else if (data.explicit_memory && data.explicit_memory.type === 'forget') {
                     global.Companion.toast('已按你说的忘掉，以后不再自动记起');
+                } else if (data.tool_actions && data.tool_actions.length) {
+                    notifyToolActions(data.tool_actions);
                 } else if (data.memory_actions && data.memory_actions.length) {
                     global.Companion.toast(displayName + '自己更新了你的长期记忆');
                 }
@@ -194,6 +196,107 @@
                 setBusy(false, error.message);
                 setStatus(error.message, error.message.indexOf('开启') !== -1);
             }
+        }
+
+        function notifyToolActions(actions) {
+            var hasDraft = false;
+            var hasReminder = false;
+            var hasJournal = false;
+            var hasOther = false;
+            (actions || []).forEach(function (act) {
+                if (act.action === 'draft') hasDraft = true;
+                else if (act.action === 'reminder') hasReminder = true;
+                else if (act.action === 'journal') hasJournal = true;
+                else if (act.action === 'save' || act.action === 'update' || act.action === 'forget') hasOther = true;
+            });
+            if (hasDraft) global.Companion.toast('已整理成未发布草稿，可点回复里的链接去编辑');
+            if (hasReminder) global.Companion.toast('已按约定设好定时提醒');
+            if (hasJournal) global.Companion.toast('已记进日常事件流');
+            if (hasOther) global.Companion.toast(displayName + '自己更新了你的长期记忆');
+        }
+
+        async function sendSmart(url, payload) {
+            var streamUrl = urls.streamUrl || '/api/companion/chat/stream';
+            try {
+                return await sendViaSse(streamUrl, payload);
+            } catch (streamError) {
+                if (streamError && streamError.noFallback) throw streamError;
+                return global.Companion.request(url, global.Companion.jsonOptions('POST', payload, 0));
+            }
+        }
+
+        async function sendViaSse(streamUrl, payload) {
+            var response = await global.fetch(streamUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'text/event-stream',
+                    'X-CSRFToken': global.AppHttp.getCsrfToken()
+                },
+                body: JSON.stringify(payload)
+            });
+            var contentType = response.headers.get('content-type') || '';
+            if (!response.ok || contentType.indexOf('text/event-stream') === -1 || !response.body) {
+                throw new Error('stream unavailable');
+            }
+            var reader = response.body.getReader();
+            var decoder = new TextDecoder('utf-8');
+            var buffer = '';
+            var acc = '';
+            var bubble = null;
+            var typingNode = messagesEl ? messagesEl.querySelector('.companion-message.is-typing') : null;
+            var result = null;
+            var streamError = null;
+
+            function applyDelta(piece) {
+                if (!piece) return;
+                acc += piece;
+                if (!bubble && messagesEl) {
+                    if (typingNode && typingNode.parentNode) typingNode.parentNode.removeChild(typingNode);
+                    bubble = global.Companion.appendMessageNode(messagesEl, 'assistant', acc, 'is-streaming');
+                }
+                if (bubble) {
+                    var contentNode = bubble.querySelector('.companion-message-content');
+                    if (contentNode) contentNode.textContent = acc;
+                    messagesEl.scrollTop = messagesEl.scrollHeight;
+                }
+            }
+
+            function handleBlock(block) {
+                var lines = block.split('\n');
+                lines.forEach(function (line) {
+                    if (line.indexOf('data:') !== 0) return;
+                    var raw = line.slice(5).replace(/^ /, '');
+                    var ev;
+                    try { ev = JSON.parse(raw); } catch (e) { return; }
+                    if (ev.type === 'status') setStatus(ev.text || '', false);
+                    else if (ev.type === 'delta') applyDelta(ev.text || '');
+                    else if (ev.type === 'done') result = ev.result;
+                    else if (ev.type === 'error') streamError = new Error(ev.error || '回应失败');
+                });
+            }
+
+            while (true) {
+                var step = await reader.read();
+                if (step.value) {
+                    buffer += decoder.decode(step.value, { stream: !step.done });
+                    var parts = buffer.split('\n\n');
+                    buffer = parts.pop();
+                    parts.forEach(function (b) { if (b.trim()) handleBlock(b); });
+                }
+                if (step.done) {
+                    if (buffer.trim()) handleBlock(buffer);
+                    break;
+                }
+            }
+            if (streamError) {
+                streamError.noFallback = true;
+                throw streamError;
+            }
+            if (!result || typeof result !== 'object') {
+                throw new Error('流式连接中断');
+            }
+            return result;
         }
 
         function resizeInput() {

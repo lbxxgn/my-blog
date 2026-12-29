@@ -158,8 +158,9 @@ def test_related_records_semantic_and_fallback_respect_scope(test_user, monkeypa
 
     calls = {}
 
-    def fake_search(vector, top_k=10, source_types=None):
+    def fake_search(vector, top_k=10, source_types=None, model=None):
         calls['source_types'] = source_types
+        calls['model'] = model
         return [
             ('post', knowledge, 0.99),
             ('post', private_post, 0.98),
@@ -179,6 +180,7 @@ def test_related_records_semantic_and_fallback_respect_scope(test_user, monkeypa
     related_ids = {post['id'] for post in related}
     assert related_ids == {allowed, newer_allowed}
     assert calls['source_types'] == ['post']
+    assert calls['model'] == 'fake-embedding'
     assert {private_post, draft, knowledge, deleted, other_post}.isdisjoint(related_ids)
 
     monkeypatch.setattr('backend.ai_services.embeddings.get_embedding_config', lambda _user_id: None)

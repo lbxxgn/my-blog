@@ -251,7 +251,7 @@ def maybe_enqueue_proactive_check(user_id):
         from backend.services.task_queue import enqueue
         return enqueue(
             'companion_proactive', {'user_id': user_id},
-            dedupe_key=f'companion-proactive:{user_id}', delay_seconds=2,
+            dedupe_key=f'companion-proactive:{user_id}', delay_seconds=2, priority=2,
         )
     except Exception as exc:
         logger.info('伴侣主动回看预检跳过: user=%s error=%s', user_id, exc)

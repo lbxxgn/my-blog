@@ -58,7 +58,7 @@ MEMORY_TOOL_SPECS = [
         'type': 'function',
         'function': {
             'name': 'save_memory',
-            'description': '主动把一件值得长期记住的事存进你的记忆库。只存对方明确说过的事实、近况/计划、持久喜好雷点或你们的约定；绝不存你对对方性格的猜测。背景里已有的记忆不要重复存。',
+            'description': '把值得跨会话长期记住的事存进长期记忆。对方要求记住、修改近况或出现重要新事实/日程/偏好且需要立即记住时调用；返回 ok=true 后才能说已记住。只存对方明确说过的事实，不存你的性格猜测，不重复存背景里已有的内容。',
             'parameters': {
                 'type': 'object',
                 'properties': {
@@ -109,7 +109,7 @@ MEMORY_TOOL_SPECS = [
 ]
 
 
-CHAT_MEMORY_TOOL_SPECS = [MEMORY_TOOL_SPECS[0]]
+CHAT_MEMORY_TOOL_SPECS = list(MEMORY_TOOL_SPECS)
 
 
 _SECRET_SKIP_RE = re.compile(
@@ -196,8 +196,8 @@ def save_memory_with_vector(user_id, content, category='fact', salience=5, sourc
             ]
             if pairs:
                 add_related_links(user_id, pairs, actor='system', reason='自动关联相近记忆', batch_id=batch_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.info('伴侣记忆自动关联跳过: memory_id=%s error=%s', mem_id, exc)
     return mem_id, created
 
 
@@ -248,8 +248,8 @@ def _find_near_duplicate(user_id, content):
 def execute_memory_tool(user_id, name, arguments, conversation_id=None):
     """执行一次记忆工具调用，返回 (JSON结果字符串, 供前端展示的meta动作或None)。
 
-    注：聊天主流程已只暴露只读 recall_memory；save/update/forget 分支保留给内部兼容与
-    旧会话测试调用，且一律强制尊重遗忘墓碑。
+    聊天主流程开放 recall/save/update/forget 四个工具，返回的 ok 严格反映真实落库结果；
+    所有写入分支一律尊重遗忘墓碑与用户亲记护栏。
     """
     if isinstance(arguments, str):
         try:
@@ -300,8 +300,13 @@ def execute_memory_tool(user_id, name, arguments, conversation_id=None):
             return serialize_tool_result(payload), {'action': 'recall', 'ids': ids, 'count': len(items)}
 
         if name == 'save_memory':
+            from backend.models.companion_memory.common import AGENT_MEMORY_CATEGORIES
             category = str(args.get('category') or 'fact').strip()
-            content = str(args.get('content') or '')
+            content = str(args.get('content') or '').strip()[:200]
+            if category not in AGENT_MEMORY_CATEGORIES:
+                return serialize_tool_result({'ok': False, 'error': f'无效的记忆分类: {category}'}), None
+            if not content:
+                return serialize_tool_result({'ok': False, 'error': '记忆内容不能为空'}), None
             mem_id, created = save_memory_with_vector(
                 user_id, category=category, content=content,
                 salience=args.get('salience', 5), source='agent_tool',
@@ -318,28 +323,35 @@ def execute_memory_tool(user_id, name, arguments, conversation_id=None):
             existing = get_agent_memory(user_id, mid)
             if not existing or existing['status'] != 'active':
                 return serialize_tool_result({'ok': False, 'error': '这条记忆不存在'}), None
+            new_content = str(args.get('content') or '').strip()[:200]
+            if 'content' in args and not new_content:
+                return serialize_tool_result({'ok': False, 'error': '记忆内容不能为空'}), None
             vector, model = (None, '')
-            if args.get('content'):
-                vector, model = _embed_memory_text(user_id, args['content'])
+            if new_content:
+                vector, model = _embed_memory_text(user_id, new_content)
             updated = update_agent_memory(
-                user_id, mid, content=args.get('content'),
+                user_id, mid, content=new_content or None,
                 salience=args.get('salience'), pinned=args.get('pinned'),
                 embedding=vector, embedding_model=model,
                 actor='agent', reason='对话中主动更新',
             )
+            if not updated:
+                return serialize_tool_result({'ok': False, 'error': '更新未生效'}), None
             record = {
                 'action': 'update', 'id': mid,
-                'content': (updated or {}).get('content', existing['content'])[:120],
+                'content': updated.get('content', existing['content'])[:120],
             }
             return serialize_tool_result({'ok': True, 'memory': updated}), record
 
         if name == 'forget_memory':
             mid = int(args.get('memory_id') or 0)
             existing = get_agent_memory(user_id, mid)
-            if not existing:
-                return serialize_tool_result({'ok': False, 'error': '这条记忆不存在'}), None
+            if not existing or existing['status'] != 'active':
+                return serialize_tool_result({'ok': False, 'error': '这条记忆不存在或已忘掉'}), None
             reason = str(args.get('reason') or '用户要求忘掉')[:200]
-            archive_agent_memory(user_id, mid, reason=reason, actor='user')
+            ok = archive_agent_memory(user_id, mid, reason=reason, actor='user')
+            if not ok:
+                return serialize_tool_result({'ok': False, 'error': '忘掉操作未生效'}), None
             record = {'action': 'forget', 'id': mid, 'content': existing['content'][:120]}
             return serialize_tool_result({'ok': True, 'forgotten': existing['content'][:100]}), record
 
@@ -447,4 +459,9 @@ def handle_explicit_memory_command(user_id, message, conversation_id=None):
 
 
 def handle_explicit_memory_command_is_pure_command(message):
-    return bool(_REMEMBER_RE.match(message))
+    text = (message or '').strip()
+    if not text or len(text) > 360:
+        return False
+    if _REMEMBER_RE.match(text):
+        return True
+    return any(p.match(text) for p in _FORGET_PATTERNS)

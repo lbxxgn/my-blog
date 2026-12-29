@@ -32,6 +32,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     ALLOW_ANY_MODEL = False            # 目录允许自定义模型时不校验模型清单
     SUPPORTS_THINKING_LEVEL = True     # 支持 generate_text/chat_messages 的 thinking_level 参数
     SUPPORTS_CHAT_TOOLS = True         # chat_messages 支持 OpenAI function calling（tools 参数）
+    SUPPORTS_RESPONSE_FORMAT = True    # chat/generate_text 支持 response_format={'type':'json_object'}
     API_KEY_PREFIX = 'sk-'             # API key 预期前缀，None 表示不检查
     CURRENCY = 'USD'
     CURRENCY_SYMBOL = '$'
@@ -109,17 +110,24 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if level in ('', 'default'):
             return None
         base_url = (self.BASE_URL or '').lower()
-        if 'deepseek' not in base_url:
-            return None
-        if level in ('off', 'none'):
-            return {'thinking': {'type': 'disabled'}, 'reasoning_effort': 'none'}
-        if level in ('low', 'high', 'max'):
-            return {'thinking': {'type': 'enabled'}, 'reasoning_effort': level}
-        raise ValueError(f"不支持的思考强度档位: {thinking_level}")
+        if 'deepseek' in base_url:
+            if level in ('off', 'none'):
+                return {'thinking': {'type': 'disabled'}, 'reasoning_effort': 'none'}
+            if level in ('low', 'high', 'max'):
+                return {'thinking': {'type': 'enabled'}, 'reasoning_effort': level}
+            raise ValueError(f"不支持的思考强度档位: {thinking_level}")
+        if 'dashscope.aliyuncs.com' in base_url or 'aliyuncs.com' in base_url:
+            if level in ('off', 'none'):
+                return {'enable_thinking': False}
+            if level in ('low', 'high', 'max'):
+                return {'enable_thinking': True}
+            raise ValueError(f"不支持的思考强度档位: {thinking_level}")
+        return None
 
     def _chat(self, system_prompt: str, user_prompt: str,
               temperature: float, max_tokens: int,
-              thinking_level: str = 'default'):
+              thinking_level: str = 'default',
+              response_format: Optional[Dict] = None):
         """发起一次 chat completion，返回 (文本, usage)"""
         kwargs = {
             'model': self.model,
@@ -130,6 +138,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             'temperature': temperature,
             'max_tokens': max_tokens,
         }
+        if response_format:
+            kwargs['response_format'] = response_format
         extra_body = self._thinking_extra_body(thinking_level)
         if extra_body:
             kwargs['extra_body'] = extra_body
@@ -204,6 +214,48 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             logger.error(f"{self.PROVIDER_NAME} chat_messages error: {str(e)}")
             raise
 
+    def chat_messages_stream(self, messages: List[Dict], temperature: float = 0.9,
+                             max_tokens: int = 2000, thinking_level: str = 'default',
+                             tools: Optional[List[Dict]] = None):
+        """流式多轮对话生成器：产出 {'type':'delta','text':...} 与最后的 {'type':'done','usage':dict}。"""
+        if not self.client:
+            self._init_client()
+        kwargs = {
+            'model': self.model,
+            'messages': list(messages),
+            'max_tokens': max_tokens,
+            'stream': True,
+            'stream_options': {'include_usage': True},
+        }
+        if temperature is not None:
+            kwargs['temperature'] = temperature
+        extra_body = self._thinking_extra_body(thinking_level)
+        if extra_body:
+            kwargs['extra_body'] = extra_body
+        if tools:
+            kwargs['tools'] = tools
+            kwargs['tool_choice'] = 'auto'
+        usage = None
+        for chunk in self.client.chat.completions.create(**kwargs):
+            chunk_usage = getattr(chunk, 'usage', None)
+            if chunk_usage is not None:
+                usage = chunk_usage
+            choices = getattr(chunk, 'choices', None) or []
+            if not choices:
+                continue
+            delta = getattr(choices[0], 'delta', None)
+            content = getattr(delta, 'content', None) if delta else None
+            if content:
+                yield {'type': 'delta', 'text': content}
+        usage_dict = {'model': self.model, 'currency': self.CURRENCY}
+        if usage is not None and getattr(usage, 'prompt_tokens', None) is not None:
+            cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens or 0)
+            usage_dict.update(self._usage_dict(usage, cost))
+            details = getattr(usage, 'prompt_tokens_details', None)
+            if details and getattr(details, 'cached_tokens', None) is not None:
+                usage_dict['cached_tokens'] = details.cached_tokens
+        yield {'type': 'done', 'usage': usage_dict}
+
     def _calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """按定价表估算调用成本（币种见 CURRENCY）"""
         pricing = self.COST_PER_1K_TOKENS.get(self.model, self.DEFAULT_PRICING)
@@ -225,17 +277,31 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         system_prompt: str = None,
         temperature: float = 0.7,
         max_tokens: int = 2000,
-        thinking_level: str = 'default'
+        thinking_level: str = 'default',
+        response_format: Optional[Dict] = None,
     ) -> Dict[str, any]:
-        """通用自由文本生成（每周回顾等无结构化输出要求的场景）"""
+        """通用自由文本生成；指定 response_format 时优先请求 JSON 模式，接口不支持则自动降级重试一次。"""
         if not self.client:
             self._init_client()
 
         try:
-            text, usage = self._chat(
-                system_prompt or "你是一个乐于助人的中文写作助手。",
-                prompt, temperature=temperature, max_tokens=max_tokens,
-                thinking_level=thinking_level)
+            try:
+                text, usage = self._chat(
+                    system_prompt or "你是一个乐于助人的中文写作助手。",
+                    prompt, temperature=temperature, max_tokens=max_tokens,
+                    thinking_level=thinking_level, response_format=response_format)
+            except Exception as first_exc:
+                if response_format and (
+                        getattr(first_exc, 'status_code', None) == 400
+                        or 'response_format' in str(first_exc).lower()):
+                    logger.info('%s 接口不支持 response_format，降级普通文本重试: %s',
+                                self.PROVIDER_NAME, first_exc)
+                    text, usage = self._chat(
+                        system_prompt or "你是一个乐于助人的中文写作助手。",
+                        prompt, temperature=temperature, max_tokens=max_tokens,
+                        thinking_level=thinking_level)
+                else:
+                    raise
 
             cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens)
 
@@ -311,12 +377,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if not self.client:
             self._init_client()
 
+        from backend.utils.text import strip_html_tags
+        clean_body = strip_html_tags(content)[:12000]
         prompt = f"""请为以下文章生成一个简洁的摘要（{max_length}字以内）：
 
 标题：{title}
 
 内容：
-{content[:2000]}
+{clean_body}
 
 要求：
 1. 摘要应该突出文章的核心观点和价值
@@ -371,7 +439,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         candidates_text = "\n".join([
             f"- ID {c['id']}: {c['title']}"
-            for c in candidates[:20]  # Limit to 20 candidates
+            for c in candidates[:30]  # Limit to 30 pre-ranked candidates
         ])
 
         prompt = f"""根据当前文章，从以下候选文章中选择{max_recommendations}篇最相关的文章。
@@ -434,19 +502,25 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self,
         title: str,
         content: str,
-        continuation_length: int = 500
+        continuation_length: int = 500,
+        author_context: str = ''
     ) -> Dict[str, any]:
-        """续写文章"""
+        """续写文章（使用正文清洗后的末尾约 8000 字作为上下文，避免 1000 字窗口断章取义）"""
         if not self.client:
             self._init_client()
 
-        # Get the last part of the content as context
-        context = content[-1000:] if len(content) > 1000 else content
+        from backend.utils.text import strip_html_tags
+        clean_text = strip_html_tags(content)
+        context = clean_text[-8000:] if len(clean_text) > 8000 else clean_text
+        author_block = (
+            f"\n作者背景与历史观点参考（仅供把握语气与观点连续性，不要照搬标签或硬塞进正文）：\n{author_context[:2500]}\n"
+            if author_context else ''
+        )
 
         prompt = f"""请续写以下文章，保持相同的风格和主题。
 
 标题：{title}
-
+{author_block}
 当前内容末尾：
 {context}
 

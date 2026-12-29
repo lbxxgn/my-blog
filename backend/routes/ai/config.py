@@ -340,6 +340,12 @@ def rebuild_embeddings():
             for row in cursor.fetchall():
                 if enqueue_embedding('card', row['id']) is not None:
                     enqueued += 1
+            from backend.utils.sqlite_schema import table_exists
+            if table_exists(conn, 'journal_entries'):
+                cursor.execute('SELECT id FROM journal_entries')
+                for row in cursor.fetchall():
+                    if enqueue_embedding('journal', row['id']) is not None:
+                        enqueued += 1
 
         if enqueued:
             message = f'已入队 {enqueued} 条内容，向量正在后台生成'

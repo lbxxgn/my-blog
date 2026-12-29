@@ -126,7 +126,7 @@ def recall_agent_memories(user_id, query, limit=8, query_vector=None, categories
                 scored.append(data)
         elif pinned:
             scored.append(data)
-        elif (relevant or cos is not None) and score >= min_score:
+        elif relevant and score >= min_score:
             scored.append(data)
     # 上面元组排序统一按：当前记忆优先（is_history=False 在前），其余分数高者在前
     scored.sort(

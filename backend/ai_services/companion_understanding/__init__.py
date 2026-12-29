@@ -15,6 +15,7 @@ from .common import (
     _provider as _provider,
     _string_list as _string_list,
     _think as _think,
+    _json_mode as _json_mode,
     merge_usage as merge_usage,
 )
 from .analysis import (
@@ -36,6 +37,7 @@ from .chat import (
     compose_proactive_note as compose_proactive_note,
     generate_blind_chat_response as generate_blind_chat_response,
     generate_deep_chat_response as generate_deep_chat_response,
+    generate_deep_chat_stream as generate_deep_chat_stream,
     summarize_conversation_context as summarize_conversation_context,
 )
 
@@ -48,6 +50,7 @@ __all__ = [
     'compose_proactive_note',
     'generate_blind_chat_response',
     'generate_deep_chat_response',
+    'generate_deep_chat_stream',
     'merge_usage',
     'propose_hypothesis_updates',
     'select_question_evidence',

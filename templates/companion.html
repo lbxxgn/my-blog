@@ -9,8 +9,14 @@
 {% endblock %}
 
 {% block content %}
+{% if migration_pending %}
+<div style="margin:12px 16px;padding:12px 16px;border:1px solid rgba(230,126,34,.4);background:rgba(230,126,34,.1);border-radius:8px;">
+    <strong>数据库迁移尚未执行（{{ migration_pending|length }} 项，最新：{{ migration_pending[-1] }}）。</strong>
+    伴侣的记忆、观察与画像表还没建好，聊天与记忆功能会无法保存。请在项目根目录执行 <code>.venv/bin/python -m backend.migrations</code> 后重启服务。
+</div>
+{% endif %}
 <div class="companion-studio" id="companion-studio" data-companion-name="{{ companion_name }}"
-     data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+     data-general-url="{{ url_for('companion.api_companion_general_conversation') }}" data-stream-url="{{ url_for('companion.api_companion_chat_stream') }}"
      data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
      data-decisions-url="{{ url_for('companion.api_companion_decisions') }}"
      data-living-context-url="{{ url_for('companion.api_companion_living_context') }}"
@@ -39,6 +45,7 @@
                     aria-selected="false" tabindex="-1" data-studio-tab="profile">自我画像</button>
         </nav>
 
+        <a class="companion-settings-link" href="{{ url_for('agent.agent_page') }}">日常速记</a>
         <a class="companion-settings-link" href="{{ url_for('companion.companion_admin_page') }}">{{ companion_name }}设置</a>
     </div>
 
@@ -58,7 +65,7 @@
                  data-kind="{{ 'post' if selected_post else 'general' }}"
                  data-post-id="{{ selected_post.id if selected_post else '' }}"
                  data-compact="0" data-autoload="1"
-                 data-general-url="{{ url_for('companion.api_companion_general_conversation') }}"
+                 data-general-url="{{ url_for('companion.api_companion_general_conversation') }}" data-stream-url="{{ url_for('companion.api_companion_chat_stream') }}"
                  data-conversation-url="{{ url_for('companion.api_companion_chat') }}"
                  data-proactive-feedback-url="{{ url_for('companion.api_companion_proactive_feedback') }}"
                  data-settings-page-url="{{ url_for('companion.companion_admin_page') }}">

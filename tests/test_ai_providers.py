@@ -161,7 +161,7 @@ class TestOpenAICompatibleGeneration:
 
     def test_continue_writing_uses_tail_of_content(self):
         provider, completions = _provider('续写内容')
-        content = '开头标记' + 'm' * 1200 + '结尾标记'
+        content = '开头标记' + 'm' * 9000 + '结尾标记'
 
         result = provider.continue_writing('标题', content)
 

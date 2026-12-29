@@ -9,6 +9,12 @@
 {% endblock %}
 
 {% block content %}
+{% if migration_pending %}
+<div style="margin:12px 16px;padding:12px 16px;border:1px solid rgba(230,126,34,.4);background:rgba(230,126,34,.1);border-radius:8px;">
+    <strong>数据库迁移尚未执行（{{ migration_pending|length }} 项，最新：{{ migration_pending[-1] }}）。</strong>
+    伴侣的记忆、观察与画像表还没建好，聊天与记忆功能会无法保存。请在项目根目录执行 <code>.venv/bin/python -m backend.migrations</code> 后重启服务。
+</div>
+{% endif %}
 <div class="container companion-admin" id="companion-admin-page" data-companion-name="{{ companion_name }}"
      data-settings-url="{{ url_for('companion.api_companion_settings') }}"
      data-bootstrap-url="{{ url_for('companion.api_companion_backfill_start') }}"

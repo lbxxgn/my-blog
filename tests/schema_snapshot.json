@@ -1,6 +1,24 @@
 [
   {
     "type": "index",
+    "name": "idx_agent_reminders_user_status_time",
+    "table": "agent_reminders",
+    "sql": "CREATE INDEX idx_agent_reminders_user_status_time\n        ON agent_reminders(user_id, status, remind_at)\n    "
+  },
+  {
+    "type": "index",
+    "name": "idx_agent_runs_trace",
+    "table": "agent_runs",
+    "sql": "CREATE INDEX idx_agent_runs_trace\n        ON agent_runs(trace_id)\n    "
+  },
+  {
+    "type": "index",
+    "name": "idx_agent_runs_user_created",
+    "table": "agent_runs",
+    "sql": "CREATE INDEX idx_agent_runs_user_created\n        ON agent_runs(user_id, created_at DESC, id DESC)\n    "
+  },
+  {
+    "type": "index",
     "name": "idx_ai_history_created",
     "table": "ai_tag_history",
     "sql": "CREATE INDEX idx_ai_history_created ON ai_tag_history(created_at DESC)"
@@ -46,6 +64,12 @@
     "name": "idx_author_id",
     "table": "posts",
     "sql": "CREATE INDEX idx_author_id ON posts(author_id)"
+  },
+  {
+    "type": "index",
+    "name": "idx_background_tasks_claim",
+    "table": "background_tasks",
+    "sql": "CREATE INDEX idx_background_tasks_claim ON background_tasks(status, priority DESC, run_after, id)"
   },
   {
     "type": "index",
@@ -283,6 +307,18 @@
   },
   {
     "type": "index",
+    "name": "idx_goals_user_status",
+    "table": "goals",
+    "sql": "CREATE INDEX idx_goals_user_status\n        ON goals(user_id, status, updated_at DESC)\n    "
+  },
+  {
+    "type": "index",
+    "name": "idx_journal_user_date",
+    "table": "journal_entries",
+    "sql": "CREATE INDEX idx_journal_user_date\n        ON journal_entries(user_id, entry_date DESC, id DESC)\n    "
+  },
+  {
+    "type": "index",
     "name": "idx_note_links_source",
     "table": "note_links",
     "sql": "CREATE INDEX idx_note_links_source ON note_links(source_post_id)"
@@ -421,6 +457,60 @@
   },
   {
     "type": "table",
+    "name": "agent_reminders",
+    "table": "agent_reminders",
+    "sql": "CREATE TABLE agent_reminders (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        content TEXT NOT NULL,\n        remind_at TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending',\n        source TEXT NOT NULL DEFAULT 'chat',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        sent_at TEXT\n    )"
+  },
+  {
+    "type": "table",
+    "name": "agent_runs",
+    "table": "agent_runs",
+    "sql": "CREATE TABLE agent_runs (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        trace_id TEXT NOT NULL,\n        run_type TEXT NOT NULL DEFAULT 'chat',\n        model TEXT,\n        provider TEXT,\n        input_tokens INTEGER NOT NULL DEFAULT 0,\n        output_tokens INTEGER NOT NULL DEFAULT 0,\n        cached_tokens INTEGER NOT NULL DEFAULT 0,\n        reasoning_tokens INTEGER NOT NULL DEFAULT 0,\n        cost REAL,\n        currency TEXT,\n        latency_ms INTEGER NOT NULL DEFAULT 0,\n        status TEXT NOT NULL DEFAULT 'ok',\n        error TEXT,\n        tool_calls_json TEXT NOT NULL DEFAULT '[]',\n        meta_json TEXT NOT NULL DEFAULT '{}',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    )"
+  },
+  {
+    "type": "table",
+    "name": "agent_schedule_runs",
+    "table": "agent_schedule_runs",
+    "sql": "CREATE TABLE agent_schedule_runs (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        schedule_type TEXT NOT NULL,\n        run_key TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'queued',\n        detail TEXT DEFAULT '',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(user_id, schedule_type, run_key)\n    )"
+  },
+  {
+    "type": "table",
+    "name": "agent_search_fts",
+    "table": "agent_search_fts",
+    "sql": "CREATE VIRTUAL TABLE agent_search_fts USING fts5(title, body, tokenize='trigram')"
+  },
+  {
+    "type": "table",
+    "name": "agent_search_fts_config",
+    "table": "agent_search_fts_config",
+    "sql": "CREATE TABLE 'agent_search_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+  },
+  {
+    "type": "table",
+    "name": "agent_search_fts_content",
+    "table": "agent_search_fts_content",
+    "sql": "CREATE TABLE 'agent_search_fts_content'(id INTEGER PRIMARY KEY, c0, c1)"
+  },
+  {
+    "type": "table",
+    "name": "agent_search_fts_data",
+    "table": "agent_search_fts_data",
+    "sql": "CREATE TABLE 'agent_search_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+  },
+  {
+    "type": "table",
+    "name": "agent_search_fts_docsize",
+    "table": "agent_search_fts_docsize",
+    "sql": "CREATE TABLE 'agent_search_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+  },
+  {
+    "type": "table",
+    "name": "agent_search_fts_idx",
+    "table": "agent_search_fts_idx",
+    "sql": "CREATE TABLE 'agent_search_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+  },
+  {
+    "type": "table",
     "name": "ai_models",
     "table": "ai_models",
     "sql": "CREATE TABLE ai_models (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        provider_id INTEGER NOT NULL,\n        model_id TEXT NOT NULL,\n        display_name TEXT,\n        description TEXT,\n        input_price REAL,\n        output_price REAL,\n        enabled BOOLEAN DEFAULT 1,\n        is_default BOOLEAN DEFAULT 0,\n        sort_order INTEGER DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(provider_id, model_id),\n        FOREIGN KEY(provider_id) REFERENCES ai_providers(id) ON DELETE CASCADE\n    )"
@@ -447,7 +537,7 @@
     "type": "table",
     "name": "background_tasks",
     "table": "background_tasks",
-    "sql": "CREATE TABLE background_tasks (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        kind TEXT NOT NULL,\n        dedupe_key TEXT,\n        payload TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending',\n        attempts INTEGER NOT NULL DEFAULT 0,\n        max_attempts INTEGER NOT NULL DEFAULT 3,\n        run_after TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        locked_at TIMESTAMP,\n        locked_by TEXT,\n        last_error TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    )"
+    "sql": "CREATE TABLE background_tasks (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        kind TEXT NOT NULL,\n        dedupe_key TEXT,\n        payload TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending',\n        attempts INTEGER NOT NULL DEFAULT 0,\n        max_attempts INTEGER NOT NULL DEFAULT 3,\n        run_after TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        locked_at TIMESTAMP,\n        locked_by TEXT,\n        last_error TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    , priority INTEGER NOT NULL DEFAULT 5)"
   },
   {
     "type": "table",
@@ -585,7 +675,7 @@
     "type": "table",
     "name": "companion_settings",
     "table": "companion_settings",
-    "sql": "CREATE TABLE companion_settings (\n        user_id INTEGER PRIMARY KEY,\n        enabled BOOLEAN NOT NULL DEFAULT 0,\n        include_private BOOLEAN NOT NULL DEFAULT 0,\n        include_unpublished BOOLEAN NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, excluded_category_ids_json TEXT NOT NULL DEFAULT '[]', excluded_tag_ids_json TEXT NOT NULL DEFAULT '[]', proactive_enabled INTEGER NOT NULL DEFAULT 1, last_proactive_at TEXT NOT NULL DEFAULT '', persona_prompt TEXT NOT NULL DEFAULT '', chat_thinking_level TEXT NOT NULL DEFAULT 'auto', chat_model TEXT NOT NULL DEFAULT '', preferred_name TEXT NOT NULL DEFAULT '', about_user TEXT NOT NULL DEFAULT '',\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE companion_settings (\n        user_id INTEGER PRIMARY KEY,\n        enabled BOOLEAN NOT NULL DEFAULT 0,\n        include_private BOOLEAN NOT NULL DEFAULT 0,\n        include_unpublished BOOLEAN NOT NULL DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, excluded_category_ids_json TEXT NOT NULL DEFAULT '[]', excluded_tag_ids_json TEXT NOT NULL DEFAULT '[]', proactive_enabled INTEGER NOT NULL DEFAULT 1, last_proactive_at TEXT NOT NULL DEFAULT '', persona_prompt TEXT NOT NULL DEFAULT '', chat_thinking_level TEXT NOT NULL DEFAULT 'auto', chat_model TEXT NOT NULL DEFAULT '', preferred_name TEXT NOT NULL DEFAULT '', about_user TEXT NOT NULL DEFAULT '', fast_model TEXT NOT NULL DEFAULT '', reason_model TEXT NOT NULL DEFAULT '', asr_model TEXT NOT NULL DEFAULT '', asr_base_url TEXT NOT NULL DEFAULT '', notify_provider TEXT NOT NULL DEFAULT '', notify_webhook_url TEXT NOT NULL DEFAULT '', notify_telegram_chat_id TEXT NOT NULL DEFAULT '', morning_briefing_enabled INTEGER NOT NULL DEFAULT 0, morning_briefing_time TEXT NOT NULL DEFAULT '07:30', evening_review_enabled INTEGER NOT NULL DEFAULT 0, evening_review_time TEXT NOT NULL DEFAULT '22:00', weekly_audit_enabled INTEGER NOT NULL DEFAULT 0,\n        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
@@ -610,6 +700,54 @@
     "name": "embeddings",
     "table": "embeddings",
     "sql": "CREATE TABLE embeddings (\n        id INTEGER PRIMARY KEY,\n        source_type TEXT NOT NULL,\n        source_id INTEGER NOT NULL,\n        model TEXT,\n        vector BLOB,\n        content_hash TEXT,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(source_type, source_id)\n    )"
+  },
+  {
+    "type": "table",
+    "name": "goals",
+    "table": "goals",
+    "sql": "CREATE TABLE goals (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        title TEXT NOT NULL,\n        horizon TEXT NOT NULL DEFAULT 'quarter',\n        status TEXT NOT NULL DEFAULT 'active',\n        metric TEXT DEFAULT '',\n        target_value REAL,\n        current_value REAL DEFAULT 0,\n        start_at TEXT,\n        end_at TEXT,\n        notes_json TEXT NOT NULL DEFAULT '[]',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    )"
+  },
+  {
+    "type": "table",
+    "name": "journal_entries",
+    "table": "journal_entries",
+    "sql": "CREATE TABLE journal_entries (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        entry_date TEXT NOT NULL,\n        recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        kind TEXT NOT NULL DEFAULT 'moment',\n        raw_text TEXT,\n        clean_text TEXT NOT NULL,\n        mood TEXT DEFAULT '',\n        energy INTEGER,\n        tags_json TEXT NOT NULL DEFAULT '[]',\n        source TEXT NOT NULL DEFAULT 'web',\n        audio_path TEXT DEFAULT '',\n        duration_sec REAL,\n        visibility TEXT NOT NULL DEFAULT 'private',\n        transcript_status TEXT NOT NULL DEFAULT 'done',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    )"
+  },
+  {
+    "type": "table",
+    "name": "journal_fts",
+    "table": "journal_fts",
+    "sql": "CREATE VIRTUAL TABLE journal_fts USING fts5(\n        content\n    )"
+  },
+  {
+    "type": "table",
+    "name": "journal_fts_config",
+    "table": "journal_fts_config",
+    "sql": "CREATE TABLE 'journal_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+  },
+  {
+    "type": "table",
+    "name": "journal_fts_content",
+    "table": "journal_fts_content",
+    "sql": "CREATE TABLE 'journal_fts_content'(id INTEGER PRIMARY KEY, c0)"
+  },
+  {
+    "type": "table",
+    "name": "journal_fts_data",
+    "table": "journal_fts_data",
+    "sql": "CREATE TABLE 'journal_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+  },
+  {
+    "type": "table",
+    "name": "journal_fts_docsize",
+    "table": "journal_fts_docsize",
+    "sql": "CREATE TABLE 'journal_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+  },
+  {
+    "type": "table",
+    "name": "journal_fts_idx",
+    "table": "journal_fts_idx",
+    "sql": "CREATE TABLE 'journal_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
   },
   {
     "type": "table",
@@ -694,5 +832,77 @@
     "name": "users",
     "table": "users",
     "sql": "CREATE TABLE users (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            username TEXT UNIQUE NOT NULL,\n            password_hash TEXT NOT NULL,\n            role TEXT NOT NULL DEFAULT 'author',\n            display_name TEXT,\n            bio TEXT,\n            avatar_url TEXT,\n            is_active BOOLEAN DEFAULT 1,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            ai_tag_generation_enabled BOOLEAN DEFAULT 1,\n            ai_provider TEXT DEFAULT 'dashscope',\n            ai_api_key TEXT,\n            ai_model TEXT DEFAULT 'qwen-turbo',\n            ai_base_url TEXT\n        , ai_embedding_enabled INTEGER DEFAULT 0, ai_embedding_base_url TEXT, ai_embedding_api_key TEXT, ai_embedding_model TEXT)"
+  },
+  {
+    "type": "trigger",
+    "name": "posts_ad",
+    "table": "posts",
+    "sql": "CREATE TRIGGER posts_ad AFTER DELETE ON posts BEGIN\n        INSERT INTO posts_fts(posts_fts, rowid, title, content) VALUES('delete', old.id, old.title, old.content);\n    END"
+  },
+  {
+    "type": "trigger",
+    "name": "posts_ai",
+    "table": "posts",
+    "sql": "CREATE TRIGGER posts_ai AFTER INSERT ON posts BEGIN\n        INSERT INTO posts_fts(rowid, title, content) VALUES (new.id, new.title, new.content);\n    END"
+  },
+  {
+    "type": "trigger",
+    "name": "posts_au",
+    "table": "posts",
+    "sql": "CREATE TRIGGER posts_au AFTER UPDATE ON posts BEGIN\n        INSERT INTO posts_fts(posts_fts, rowid, title, content) VALUES('delete', old.id, old.title, old.content);\n        INSERT INTO posts_fts(rowid, title, content) VALUES (new.id, new.title, new.content);\n    END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_cards_delete",
+    "table": "cards",
+    "sql": "CREATE TRIGGER trg_agent_fts_cards_delete AFTER DELETE ON cards BEGIN DELETE FROM agent_search_fts WHERE rowid = 200000000 + OLD.id; END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_cards_insert",
+    "table": "cards",
+    "sql": "CREATE TRIGGER trg_agent_fts_cards_insert AFTER INSERT ON cards BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (200000000 + NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,'')); END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_cards_update",
+    "table": "cards",
+    "sql": "CREATE TRIGGER trg_agent_fts_cards_update AFTER UPDATE ON cards BEGIN DELETE FROM agent_search_fts WHERE rowid = 200000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (200000000 + NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,'')); END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_journal_entries_delete",
+    "table": "journal_entries",
+    "sql": "CREATE TRIGGER trg_agent_fts_journal_entries_delete AFTER DELETE ON journal_entries BEGIN DELETE FROM agent_search_fts WHERE rowid = 100000000 + OLD.id; END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_journal_entries_insert",
+    "table": "journal_entries",
+    "sql": "CREATE TRIGGER trg_agent_fts_journal_entries_insert AFTER INSERT ON journal_entries BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (100000000 + NEW.id, NEW.entry_date, COALESCE(NEW.clean_text,'')); END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_journal_entries_update",
+    "table": "journal_entries",
+    "sql": "CREATE TRIGGER trg_agent_fts_journal_entries_update AFTER UPDATE ON journal_entries BEGIN DELETE FROM agent_search_fts WHERE rowid = 100000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (100000000 + NEW.id, NEW.entry_date, COALESCE(NEW.clean_text,'')); END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_posts_delete",
+    "table": "posts",
+    "sql": "CREATE TRIGGER trg_agent_fts_posts_delete AFTER DELETE ON posts BEGIN DELETE FROM agent_search_fts WHERE rowid = OLD.id; END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_posts_insert",
+    "table": "posts",
+    "sql": "CREATE TRIGGER trg_agent_fts_posts_insert AFTER INSERT ON posts BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,'')); END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_posts_update",
+    "table": "posts",
+    "sql": "CREATE TRIGGER trg_agent_fts_posts_update AFTER UPDATE ON posts BEGIN DELETE FROM agent_search_fts WHERE rowid = OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,'')); END"
   }
 ]

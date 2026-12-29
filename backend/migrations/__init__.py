@@ -68,6 +68,11 @@ MIGRATIONS = [
     ('030_ai_provider_api_key', '供应商目录增加加密 API 密钥字段（ai_providers.api_key）', 'backend.migrations.migrate_ai_provider_api_key', 'migrate'),
     ('031_drop_user_ai_providers', '移除冗余的用户多供应商密钥表，密钥统一挂在供应商上', 'backend.migrations.migrate_drop_user_ai_providers', 'migrate'),
     ('032_remove_custom_provider', '移除内置自定义 (OpenAI 兼容) 供应商种子', 'backend.migrations.migrate_remove_custom_provider', 'migrate'),
+    ('033_task_queue_priority', '后台任务队列优先级列与索引（配合 running 租约回收）', 'backend.migrations.migrate_task_queue_priority', 'migrate'),
+    ('034_agent_platform', '个人智能体平台：模型分层/推送配置、agent_runs 审计、提醒与定时幂等表', 'backend.migrations.migrate_agent_platform', 'migrate'),
+    ('035_agent_journal_goals', '个人智能体日常事件流 journal_entries（含 FTS）与目标 goals', 'backend.migrations.migrate_agent_journal_goals', 'migrate'),
+    ('036_agent_search_fts', '个人智能体统一 trigram FTS5 检索索引与同步触发器', 'backend.migrations.migrate_agent_search_fts', 'migrate'),
+    ('037_fix_posts_fts_triggers', '恢复 posts_fts 标准外部内容同步触发器并重建全文索引', 'backend.migrations.migrate_fix_posts_fts_triggers', 'migrate'),
 ]
 
 

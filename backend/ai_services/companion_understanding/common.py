@@ -77,6 +77,8 @@ def merge_usage(results):
         'tokens_used': 0,
         'input_tokens': 0,
         'output_tokens': 0,
+        'cached_tokens': 0,
+        'reasoning_tokens': 0,
         'model': None,
         'cost': 0,
         'currency': 'CNY',
@@ -85,7 +87,7 @@ def merge_usage(results):
     for result in results:
         if not isinstance(result, dict):
             continue
-        for key in ('tokens_used', 'input_tokens', 'output_tokens'):
+        for key in ('tokens_used', 'input_tokens', 'output_tokens', 'cached_tokens', 'reasoning_tokens'):
             value = result.get(key)
             if isinstance(value, (int, float)):
                 merged[key] += value
@@ -100,3 +102,10 @@ def merge_usage(results):
         merged['cost'] = None
     merged.pop('cost_seen', None)
     return merged
+
+
+def _json_mode(provider):
+    """仅对声明支持 response_format 的真实 Provider 传 JSON 模式，兼容旧测试桩签名。"""
+    if getattr(provider, 'SUPPORTS_RESPONSE_FORMAT', False):
+        return {'response_format': {'type': 'json_object'}}
+    return {}

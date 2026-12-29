@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 logger = logging.getLogger(__name__)
 
 # 正文截断长度：标题 + 正文前 N 字符参与向量化
-MAX_CONTENT_CHARS = 2000
+MAX_CONTENT_CHARS = 4000
 
 # “是否有用户启用 Embedding”的轻量缓存 TTL（秒）
 _ENABLED_CACHE_TTL = 60.0
@@ -87,7 +87,7 @@ def enqueue_embedding(source_type, source_id):
                        全局未启用或参数非法时快速返回 None
     """
     try:
-        if source_type not in ('post', 'card', 'doc') or not source_id:
+        if source_type not in ('post', 'card', 'doc', 'journal') or not source_id:
             return None
         if not _any_embedding_enabled():
             return None
@@ -99,7 +99,7 @@ def enqueue_embedding(source_type, source_id):
         enqueue('embedding', {
             'source_type': source_type,
             'source_id': source_id,
-        }, dedupe_key=f'embedding:{source_type}:{source_id}')
+        }, dedupe_key=f'embedding:{source_type}:{source_id}', priority=6)
         return True
     except Exception as e:
         logger.warning(f"enqueue_embedding({source_type}, {source_id}) failed: {e}")
@@ -143,6 +143,20 @@ def _load_entity(source_type, source_id):
                     'owner_id': row['author_id'],
                     'source_type': 'doc' if row['post_type'] == 'knowledge' else 'post',
                 }
+            if source_type == 'journal':
+                cursor.execute(
+                    'SELECT id, entry_date, kind, clean_text, raw_text, user_id FROM journal_entries WHERE id = ?',
+                    (source_id,)
+                )
+                row = cursor.fetchone()
+                if not row:
+                    return None
+                return {
+                    'title': f"{row['entry_date']} 日常记录",
+                    'content': row['clean_text'] or row['raw_text'] or '',
+                    'owner_id': row['user_id'],
+                    'source_type': 'journal',
+                }
             if source_type == 'card':
                 cursor.execute(
                     'SELECT id, title, content, user_id FROM cards WHERE id = ?',
@@ -163,7 +177,9 @@ def _load_entity(source_type, source_id):
 
 
 def _build_text(title, content):
-    return f"{title or ''}\n{(content or '')[:MAX_CONTENT_CHARS]}".strip()
+    from backend.utils.text import strip_html_tags
+    clean_body = strip_html_tags(content or '')
+    return f"{title or ''}\n{clean_body[:MAX_CONTENT_CHARS]}".strip()
 
 
 def process_embedding(source_type, source_id):
