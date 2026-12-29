@@ -85,11 +85,30 @@ def test_search_pagination_total_counts_only_real_matches(client, test_user):
     for i in range(5):
         create_post(f'无关茶文章{i}', '<p>今天泡了绿茶。</p>', True, None, uid)
 
-    r1 = _plain(client.get('/search?q=咖啡&per_page=20&page=1').get_data(as_text=True))
+    import re
+
+    r1_resp = client.get('/search?q=咖啡&per_page=20&page=1')
+    r2_resp = client.get('/search?q=咖啡&per_page=20&page=2')
+    r3_resp = client.get('/search?q=咖啡&per_page=20&page=3')
+    assert r1_resp.status_code == r2_resp.status_code == r3_resp.status_code == 200
+
+    r1 = _plain(r1_resp.get_data(as_text=True))
+    r2 = _plain(r2_resp.get_data(as_text=True))
+    r3 = _plain(r3_resp.get_data(as_text=True))
     assert '共 25 篇' in r1 or '· 25 条结果' in r1
-    r2 = _plain(client.get('/search?q=咖啡&per_page=20&page=2').get_data(as_text=True))
-    assert '咖啡日记第24篇' in r2 or '咖啡日记第23篇' in r2  # 第 2 页能取到第 21~25 条
-    assert '无关茶文章' not in r1 and '无关茶文章' not in r2
+
+    # 同秒创建时间戳相同，排序打平时不能假定标题编号顺序；验证分页不变量：
+    # 第 1 页 20 条、第 2 页剩余 5 条、两页不重复、合集恰好是全部命中、越界页为空。
+    titles1 = set(re.findall(r'咖啡日记第\d+篇', r1))
+    titles2 = set(re.findall(r'咖啡日记第\d+篇', r2))
+    titles3 = set(re.findall(r'咖啡日记第\d+篇', r3))
+    expected = {f'咖啡日记第{i}篇' for i in range(25)}
+    assert len(titles1) == 20
+    assert len(titles2) == 5
+    assert titles1.isdisjoint(titles2)
+    assert titles1 | titles2 == expected
+    assert not titles3
+    assert '无关茶文章' not in r1 and '无关茶文章' not in r2 and '无关茶文章' not in r3
 
 
 def test_strict_keyword_exact_phrase_not_crowded_out_by_bigram_noise(client, test_user):
