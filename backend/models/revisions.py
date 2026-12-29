@@ -5,6 +5,8 @@
 
 import json
 import logging
+import threading
+import time
 
 from .db import get_db_context, _safe_replace_post_fts, _safe_delete_post_fts
 
@@ -21,8 +23,12 @@ __all__ = [
     'get_deleted_posts',
     'purge_deleted_post',
     'publish_due_posts',
+    'publish_due_posts_throttled',
     'cleanup_post_relations',
 ]
+
+_due_publish_lock = threading.Lock()
+_due_publish_last_run = 0.0
 
 
 def ensure_revisions_table():
@@ -254,3 +260,15 @@ def publish_due_posts(limit=100):
             cursor.execute('UPDATE posts SET is_published = 1, publish_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?', (row['id'],))
             _safe_replace_post_fts(cursor, row['id'], row['title'], row['content'])
         return len(rows)
+
+
+def publish_due_posts_throttled(min_interval=15):
+    """页面请求里的定时发布兜底：短窗口内合并检查，避免每次 GET 都跑一轮。"""
+    global _due_publish_last_run
+    now = time.monotonic()
+    with _due_publish_lock:
+        if now - _due_publish_last_run < min_interval:
+            return 0
+        _due_publish_last_run = now
+    from backend.models import publish_due_posts
+    return publish_due_posts()

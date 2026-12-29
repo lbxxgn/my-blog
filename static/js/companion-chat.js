@@ -427,25 +427,32 @@
                 });
             }
 
-            while (true) {
-                var step = await reader.read();
-                if (step.value) {
-                    buffer += decoder.decode(step.value, { stream: !step.done });
-                    var parts = buffer.split('\n\n');
-                    buffer = parts.pop();
-                    parts.forEach(function (b) { if (b.trim()) handleBlock(b); });
+            try {
+                while (true) {
+                    var step = await reader.read();
+                    if (step.value) {
+                        buffer += decoder.decode(step.value, { stream: !step.done });
+                        var parts = buffer.split('\n\n');
+                        buffer = parts.pop();
+                        parts.forEach(function (b) { if (b.trim()) handleBlock(b); });
+                    }
+                    if (step.done) {
+                        if (buffer.trim()) handleBlock(buffer);
+                        break;
+                    }
                 }
-                if (step.done) {
-                    if (buffer.trim()) handleBlock(buffer);
-                    break;
-                }
+            } catch (readError) {
+                readError.noFallback = true;
+                throw readError;
             }
             if (streamError) {
                 streamError.noFallback = true;
                 throw streamError;
             }
             if (!result || typeof result !== 'object') {
-                throw new Error('流式连接中断');
+                var interrupted = new Error('流式连接中断');
+                interrupted.noFallback = true;
+                throw interrupted;
             }
             return result;
         }

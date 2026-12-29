@@ -175,7 +175,8 @@ export interface RelatedResponse {
 export async function requestRelated(
   url: string,
   csrfToken: string,
-  payload: { text: string; exclude_type?: string; exclude_id?: number; limit?: number }
+  payload: { text: string; exclude_type?: string; exclude_id?: number; limit?: number },
+  signal?: AbortSignal
 ): Promise<RelatedResponse> {
   const res = await fetch(url, {
     method: 'POST',
@@ -185,6 +186,7 @@ export async function requestRelated(
       Accept: 'application/json',
     },
     body: JSON.stringify(payload),
+    signal,
   });
   const data = (await res.json().catch(() => ({}))) as RelatedResponse['data'];
   return { ok: res.ok, status: res.status, data };

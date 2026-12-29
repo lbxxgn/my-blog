@@ -6,8 +6,13 @@ Embedding 服务 - 语义搜索向量生成
 （ai_embedding_* 列，见迁移 009），与对话类 AI 配置相互独立。
 """
 
+import hashlib
 import logging
+import os
 import sqlite3
+import threading
+import time
+from collections import OrderedDict
 
 from backend.utils.secret_box import decrypt_secret, encrypt_secret, is_encrypted
 
@@ -18,6 +23,18 @@ DEFAULT_MODEL = 'BAAI/bge-m3'
 
 # 单次请求的输入截断（字符），避免超长内容打爆 token 上限
 MAX_INPUT_CHARS = 8000
+
+EMBEDDING_TIMEOUT = float(os.environ.get('AI_EMBEDDING_TIMEOUT', '15'))
+EMBEDDING_MAX_RETRIES = int(os.environ.get('AI_EMBEDDING_MAX_RETRIES', '1'))
+EMBEDDING_QUERY_CACHE_TTL = float(os.environ.get('AI_EMBEDDING_CACHE_TTL', '120'))
+
+# 复用 OpenAI 客户端（底层 httpx 连接池），避免每次向量请求重做 TCP/TLS 握手
+_client_cache = {}
+_client_cache_lock = threading.Lock()
+
+# 检索类查询向量的短 TTL 缓存；内容写入向量仍直接走 embed_text
+_query_cache = OrderedDict()
+_query_cache_lock = threading.Lock()
 
 
 def get_embedding_config(user_id):
@@ -149,12 +166,22 @@ def create_embedding_client(config):
     base_url = (config or {}).get('base_url') or DEFAULT_BASE_URL
     validate_ai_base_url(base_url)
 
-    return OpenAI(
+    cache_key = (OpenAI, api_key, base_url, EMBEDDING_TIMEOUT, EMBEDDING_MAX_RETRIES)
+    with _client_cache_lock:
+        cached = _client_cache.get(cache_key)
+        if cached is not None:
+            return cached
+    client = OpenAI(
         api_key=api_key,
         base_url=base_url,
-        timeout=30.0,
-        max_retries=2,
+        timeout=EMBEDDING_TIMEOUT,
+        max_retries=EMBEDDING_MAX_RETRIES,
     )
+    with _client_cache_lock:
+        if len(_client_cache) >= 32 and cache_key not in _client_cache:
+            _client_cache.pop(next(iter(_client_cache)))
+        _client_cache[cache_key] = client
+    return client
 
 
 def embed_text(text, config):
@@ -175,6 +202,39 @@ def embed_text(text, config):
         input=(text or '')[:MAX_INPUT_CHARS],
     )
     return list(response.data[0].embedding)
+
+
+def embed_query_text(text, config):
+    """检索查询专用的短 TTL 向量缓存，相同查询不重复请求外部接口。"""
+    payload = (text or '')[:MAX_INPUT_CHARS]
+    if not payload.strip():
+        return embed_text(text, config)
+
+    model = (config or {}).get('model') or DEFAULT_MODEL
+    base_url = (config or {}).get('base_url') or DEFAULT_BASE_URL
+    key = (
+        embed_text, model, base_url,
+        hashlib.sha256(payload.encode('utf-8')).hexdigest(),
+    )
+    now = time.monotonic()
+    with _query_cache_lock:
+        hit = _query_cache.get(key)
+        if hit and hit[1] > now:
+            _query_cache.move_to_end(key)
+            return hit[0]
+
+    vector = embed_text(text, config)
+
+    with _query_cache_lock:
+        if len(_query_cache) >= 512 and key not in _query_cache:
+            for old_key, entry in list(_query_cache.items()):
+                if entry[1] <= now:
+                    _query_cache.pop(old_key, None)
+            while len(_query_cache) >= 512:
+                _query_cache.popitem(last=False)
+        _query_cache[key] = (vector, now + EMBEDDING_QUERY_CACHE_TTL)
+        _query_cache.move_to_end(key)
+    return vector
 
 
 def test_embedding_connection(config):

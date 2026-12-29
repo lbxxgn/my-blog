@@ -7,6 +7,7 @@ Database Model Functions
 import sqlite3
 import logging
 import os
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 import backend.config as config
@@ -21,6 +22,11 @@ __all__ = [
     'init_db',
     'rebuild_fts_index',
 ]
+
+# journal_mode 是数据库文件级持久属性，每个进程对同一库设置一次即可；
+# 避免每次新建连接都执行 PRAGMA journal_mode=WAL 带来的文件头锁检查。
+_wal_configured_paths = set()
+_wal_configured_lock = threading.Lock()
 
 
 def _has_posts_fts_triggers(cursor):
@@ -87,9 +93,15 @@ def get_db_connection(db_path=None):
     # 在测试环境中禁用WAL模式以避免锁定问题
     # 生产环境启用WAL以提高并发性能
     if os.environ.get('TESTING') != '1':
-        # 启用WAL（Write-Ahead Logging）模式，提高并发性能
-        conn.execute('PRAGMA journal_mode=WAL')
-        # 设置同步模式为NORMAL（在每次事务时同步，但不是每次写入）
+        # 启用WAL（Write-Ahead Logging）模式，提高并发性能（每进程每库一次）
+        resolved_db = str(Path(db_path).resolve())
+        with _wal_configured_lock:
+            need_wal = resolved_db not in _wal_configured_paths
+        if need_wal:
+            conn.execute('PRAGMA journal_mode=WAL')
+            with _wal_configured_lock:
+                _wal_configured_paths.add(resolved_db)
+        # synchronous 是连接级设置，每个连接都需要配置
         conn.execute('PRAGMA synchronous=NORMAL')
 
     return conn

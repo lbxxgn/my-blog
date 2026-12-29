@@ -8,6 +8,7 @@ EXPECTED_BUILTIN_TASK_KINDS = {
     'embedding',
     'companion_monthly',
     'companion_profile',
+    'companion_summary',
     'companion_observe',
     'companion_consolidate',
     'companion_backfill_batch',

@@ -237,26 +237,53 @@ def _decision_context_text(user_id):
     return '\n'.join(lines) or '（暂无历史决策结果）'
 
 
-def _prepare_conversation_summary(user_id, conversation_id, provider, usage_results):
-    from backend.models import get_companion_conversation
-    conversation = get_companion_conversation(user_id, conversation_id) or {}
-    total, _max_id = count_companion_messages(conversation_id)
-    until_id = conversation.get('summary_until_id') or 0
-    if total < 22:
-        return conversation.get('summary_text') or ''
+def _pending_summary_batch(conversation_id):
     with get_db_context() as conn:
+        conv_row = conn.execute(
+            'SELECT summary_text, summary_until_id FROM companion_conversations WHERE id = ?',
+            (conversation_id,),
+        ).fetchone()
+        until_id = (conv_row['summary_until_id'] or 0) if conv_row else 0
         rows = conn.execute(
             'SELECT * FROM companion_messages WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 40',
             (conversation_id, until_id),
         ).fetchall()
-    if len(rows) < 14:
-        return conversation.get('summary_text') or ''
-    to_summarize = [dict(row) for row in rows[:-8]]
+    if not conv_row or len(rows) < 14:
+        return None
+    return (conv_row['summary_text'] or ''), [dict(row) for row in rows[:-8]]
+
+
+def _prepare_conversation_summary(user_id, conversation_id, provider, usage_results):
+    from backend.models import get_companion_conversation
+    conversation = get_companion_conversation(user_id, conversation_id) or {}
+    total, _max_id = count_companion_messages(conversation_id)
+    summary_text = conversation.get('summary_text') or ''
+    if total < 22 or not _pending_summary_batch(conversation_id):
+        return summary_text
+    try:
+        from backend.services.task_queue import enqueue
+        enqueue(
+            'companion_summary', {'user_id': user_id, 'conversation_id': conversation_id},
+            dedupe_key=f'companion-summary:{conversation_id}', delay_seconds=0, priority=6,
+        )
+    except Exception as exc:
+        logger.info('对话摘要后台任务入队跳过: %s', exc)
+    return summary_text
+
+
+def process_conversation_summary(user_id, conversation_id):
+    """后台滚动摘要任务：不在对话首字前同步等待模型。"""
+    batch = _pending_summary_batch(conversation_id)
+    if not batch:
+        return {'skipped': True}
+    prev_summary, to_summarize = batch
+    from backend.services.agent.models import resolve_role_provider
+    provider = resolve_role_provider(user_id, 'fast')
     summary, result = summarize_conversation_context(
-        user_id, to_summarize, conversation.get('summary_text') or '', provider=provider)
-    usage_results.append(result)
+        user_id, to_summarize, prev_summary, provider=provider)
     update_companion_conversation_summary(conversation_id, user_id, summary, to_summarize[-1]['id'])
-    return summary
+    _record_deep_usage(user_id, 'companion_summary', result)
+    return {'updated': True, 'summary_until_id': to_summarize[-1]['id']}
 
 
 PAST_CUE_RE = re.compile(r'以前|过去|之前|上次|当年|那年|总是|一直|模式|为什么我总|你觉得我|了解我|老样子')

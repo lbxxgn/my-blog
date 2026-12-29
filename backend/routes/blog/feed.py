@@ -38,8 +38,8 @@ def index():
     模板可通过 post.type 判断内容类型并选择不同的渲染方式。
     """
     try:
-        from backend.models import publish_due_posts
-        publish_due_posts()
+        from backend.models import publish_due_posts_throttled
+        publish_due_posts_throttled()
     except Exception:
         pass
 

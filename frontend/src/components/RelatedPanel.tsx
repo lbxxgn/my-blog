@@ -43,21 +43,32 @@ export function RelatedPanel({ editor, csrfToken, relatedUrl, excludeId }: Relat
   const [state, setState] = useState<PanelState>({ kind: 'idle' });
   const timerRef = useRef<number | null>(null);
   const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const lastRequestedTextRef = useRef('');
 
   useEffect(() => {
     if (!editor) return;
 
     const loadRelated = async (text: string) => {
       const seq = ++seqRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      lastRequestedTextRef.current = text;
       setState({ kind: 'loading' });
       try {
-        const { ok, status, data } = await requestRelated(relatedUrl, csrfToken, {
-          text,
-          exclude_type: 'doc',
-          exclude_id: excludeId,
-          limit: 8,
-        });
-        if (seq !== seqRef.current) return;
+        const { ok, status, data } = await requestRelated(
+          relatedUrl,
+          csrfToken,
+          {
+            text,
+            exclude_type: 'doc',
+            exclude_id: excludeId,
+            limit: 8,
+          },
+          controller.signal
+        );
+        if (seq !== seqRef.current || controller.signal.aborted) return;
         if (status === 400 && data.error === 'embedding_not_configured') {
           setState({ kind: 'not_configured' });
           return;
@@ -68,7 +79,7 @@ export function RelatedPanel({ editor, csrfToken, relatedUrl, excludeId }: Relat
         }
         setState({ kind: 'done', items: data.items || [] });
       } catch (e) {
-        if (seq !== seqRef.current) return;
+        if (seq !== seqRef.current || controller.signal.aborted) return;
         setState({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
       }
     };
@@ -78,9 +89,11 @@ export function RelatedPanel({ editor, csrfToken, relatedUrl, excludeId }: Relat
       timerRef.current = window.setTimeout(() => {
         const text = extractPlainText(editor);
         if (text.length < MIN_TEXT_LENGTH) {
+          lastRequestedTextRef.current = '';
           setState({ kind: 'too_short' });
           return;
         }
+        if (text === lastRequestedTextRef.current) return;
         loadRelated(text);
       }, DEBOUNCE_MS);
     };
@@ -89,6 +102,7 @@ export function RelatedPanel({ editor, csrfToken, relatedUrl, excludeId }: Relat
     return () => {
       unsub();
       if (timerRef.current) window.clearTimeout(timerRef.current);
+      abortRef.current?.abort();
     };
   }, [editor, csrfToken, relatedUrl, excludeId]);
 
