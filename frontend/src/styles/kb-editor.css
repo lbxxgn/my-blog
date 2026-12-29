@@ -21,7 +21,7 @@ body[data-page="kb-editor"] main {
 
 .kb-editor-right {
   width: 320px;
-  flex-shrink: 0;
+  flex: 0 0 320px;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -37,10 +37,11 @@ body[data-page="kb-editor"] main {
 }
 
 .kb-editor-sidebar {
-  flex-shrink: 0;
   position: sticky;
   top: 1rem;
-  align-self: flex-start;
+  align-self: stretch;
+  width: 100%;
+  box-sizing: border-box;
   background: var(--gradient-card, #fff);
   border: 1px solid var(--border-color, #e5e7eb);
   border-radius: 12px;
@@ -270,8 +271,13 @@ body[data-page="kb-editor"] main {
 
 .kb-panel-content {
   padding: 1rem;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
   max-height: calc(100vh - 180px);
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
 }
 
 .kb-panel-empty {
@@ -457,10 +463,45 @@ body[data-page="kb-editor"] main {
   border-radius: 6px;
 }
 
+.kb-ai-bottom-panel {
+  margin-top: 0.5rem;
+  padding: 1.25rem 1.5rem;
+  background: var(--bg-color, #fff);
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 12px;
+}
+
+.kb-ai-bottom-panel .kb-ai-panel h4 {
+  font-size: 1rem;
+}
+
+.kb-ai-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+
+.kb-ai-bottom-panel .kb-ai-input {
+  border: 1px solid var(--border-color, #e5e7eb);
+  background: var(--bg-color, #fff);
+  color: var(--text-color, #111);
+  font-size: 0.9rem;
+  font-family: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
 /* 响应式 */
 @media (max-width: 900px) {
   .kb-editor-layout {
     flex-direction: column;
+  }
+  .kb-editor-right {
+    width: 100%;
+    flex: 0 0 auto;
+  }
+  .kb-editor-main {
+    width: 100%;
   }
   .kb-editor-sidebar {
     position: relative;
@@ -476,7 +517,8 @@ body[data-page="kb-editor"] main {
 @media (prefers-color-scheme: dark) {
   .kb-editor-canvas,
   .kb-editor-sidebar,
-  .kb-editor-footer-actions {
+  .kb-editor-footer-actions,
+  .kb-ai-bottom-panel {
     background: var(--bg-color, #1f2937);
   }
 }

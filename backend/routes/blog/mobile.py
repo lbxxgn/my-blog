@@ -16,7 +16,7 @@ def mobile_my_posts():
         return jsonify({'success': False, 'message': '请先登录'}), 401
 
     tab = request.args.get('tab', 'published')
-    page = request.args.get('page', 1, type=int)
+    page = max(1, request.args.get('page', 1, type=int) or 1)
     per_page = request.args.get('per_page', 10, type=int)
 
     if per_page not in [5, 10, 20, 40]:
@@ -46,6 +46,8 @@ def mobile_my_posts():
             for post in posts
         ],
         'page': page,
+        'per_page': per_page,
         'total': total,
-        'total_pages': total_pages
+        'total_pages': total_pages,
+        'has_more': page < total_pages
     })
