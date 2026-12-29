@@ -116,14 +116,16 @@ def api_agent_journal_list():
     start_date = request.args.get('start_date', '').strip() or (date_arg or None)
     end_date = request.args.get('end_date', '').strip() or (date_arg or None)
     limit = min(max(request.args.get('limit', 100, type=int) or 100, 1), 500)
+    desc = request.args.get('desc', '0') in ('1', 'true', 'True')
     try:
-        entries = list_journal_entries(user_id, start_date=start_date, end_date=end_date, limit=limit)
+        entries = list_journal_entries(user_id, start_date=start_date, end_date=end_date, limit=limit, desc=desc)
     except ValueError:
         return jsonify({'success': False, 'error': '日期格式不正确（YYYY-MM-DD）'}), 400
     return jsonify({
         'success': True,
         'entries': [_public_journal(e) for e in entries],
         'date': date_arg or start_date or '',
+        'today': _today_local_str(),
     })
 
 
