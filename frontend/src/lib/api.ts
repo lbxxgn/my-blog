@@ -1,14 +1,5 @@
 import { Category } from '../types';
 
-export interface AiSuggestion {
-  title?: string;
-  summary?: string;
-  tags?: string[];
-  category?: Category;
-  content_type?: string;
-  source?: string;
-}
-
 async function postJson(url: string, body: object, csrfToken: string) {
   const res = await fetch(url, {
     method: 'POST',
@@ -199,29 +190,62 @@ export async function requestRelated(
   return { ok: res.ok, status: res.status, data };
 }
 
-export async function organizeContent(
-  url: string,
-  csrfToken: string,
-  payload: { title?: string; content: string; categories: Category[] }
-): Promise<AiSuggestion> {
-  const data = await postJson(url, payload, csrfToken);
-  return data.suggestion || {};
+export interface CopilotToolStep {
+  name?: string;
+  ok?: boolean;
+  summary?: string;
 }
 
-export async function generateSummary(
-  url: string,
-  csrfToken: string,
-  payload: { title?: string; content: string }
-): Promise<string> {
-  const data = await postJson(url, payload, csrfToken);
-  return data.summary || '';
+export interface CopilotEditProposal {
+  mode: string;
+  content: string;
+  format?: string;
+  note?: string;
 }
 
-export async function continueWriting(
-  url: string,
+export interface CopilotSuggestion {
+  title?: string;
+  summary?: string;
+  tags?: string[];
+  category?: Category | null;
+  content_type?: string;
+  source?: string;
+}
+
+export interface CopilotResult {
+  success: boolean;
+  reply: string;
+  result_text?: string;
+  result_html?: string;
+  edit_mode?: string;
+  edit_proposal?: CopilotEditProposal | null;
+  suggestion?: CopilotSuggestion | null;
+  tags?: string[];
+  suggested_title?: string;
+  recommendations?: Array<{ id?: number; title?: string; url?: string; excerpt?: string }>;
+  tool_trace?: CopilotToolStep[];
+}
+
+export interface CopilotRequestBody {
+  surface: 'blog_quill' | 'knowledge_blocknote';
+  preset?: string;
+  prompt?: string;
+  title?: string;
+  content?: string;
+  content_format?: 'markdown' | 'html';
+  selection_text?: string;
+  category_id?: number | null;
+  tags?: string[];
+  categories?: Array<{ id: number; name: string }>;
+  post_id?: number | null;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+/** 知识库编辑器与博客 Quill 侧栏共用的统一 Agent 副驾驶入口。 */
+export async function runAgentCopilot(
+  body: CopilotRequestBody,
   csrfToken: string,
-  payload: { title?: string; content: string }
-): Promise<string> {
-  const data = await postJson(url, payload, csrfToken);
-  return data.continuation || '';
+  url = '/api/agent/copilot'
+): Promise<CopilotResult> {
+  return postJson(url, body, csrfToken) as Promise<CopilotResult>;
 }

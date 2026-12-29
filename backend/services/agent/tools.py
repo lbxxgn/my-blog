@@ -91,6 +91,16 @@ _AGENT_TOOL_DEFS = [
         required=['source_type', 'id'],
     ),
     _tool(
+        'look_at_images', TOOL_GROUP_READ,
+        '真正查看某篇记录里的图片像素内容（而不只是标题/alt）：传入 source_type（blog/note/knowledge）和记录 id（来自 search_records/get_full_document/get_timeline）。当对方问某篇里的照片、截图、白板、图表内容或让你看图分析时调用。图片会在下一轮自动进入你的视野。',
+        {
+            'source_type': {'type': 'string', 'enum': ['blog', 'note', 'knowledge'], 'description': '记录类型，普通文章传 blog，笔记传 note，知识库传 knowledge'},
+            'id': {'type': 'integer', 'description': '记录 ID'},
+            'limit': {'type': 'integer', 'description': '最多看几张，默认 4（最多 4 张）'},
+        },
+        required=['source_type', 'id'],
+    ),
+    _tool(
         'list_tags', TOOL_GROUP_READ,
         '列出对方记录里最常用的标签及使用次数，方便按标签检索或归类前确认已有标签名。',
         {
@@ -248,6 +258,7 @@ _WRITE_ACTION_LABELS = {
 }
 
 TOOL_STATUS_LABELS = {
+    'look_at_images': '正在加载图片准备看图…',
     'recall_memory': '正在回忆相关长期记忆…',
     'save_memory': '正在记住这条…',
     'update_memory': '正在更新这条记忆…',
@@ -287,11 +298,13 @@ _BASE_TURN_TOOL_NAMES = (
 )
 
 
-def tool_specs_for_turn(user_id=None, message='', mode='chat'):
+def tool_specs_for_turn(user_id=None, message='', mode='chat', include_vision=False):
     """按本轮问题意图给出精简且够用的工具子集，减少 schema token 与误选。"""
     import re
     text = str(message or '')
     names = list(_BASE_TURN_TOOL_NAMES)
+    if include_vision:
+        names.append('look_at_images')
     if re.search(r'提醒|闹钟|叫我|定时|别忘了|每周|每天.{0,8}(?:点|提醒|起|睡|喝水|吃药)', text):
         names.extend(['schedule_reminder', 'list_reminders'])
     if mode in ('decision', 'perspective') or re.search(r'目标|计划|进展|复盘|习惯|坚持|打卡|规划', text):
@@ -328,13 +341,42 @@ def _compact_goal(g):
     }
 
 
-def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_role=None):
+def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_role=None, image_sink=None):
     from backend.services.agent.search import (
         ALL_SCOPES,
         get_full_document,
         get_timeline,
         search_records,
     )
+
+    if name == 'look_at_images':
+        if image_sink is None:
+            return {'ok': False, 'error': '当前对话未开启看图能力（可在智能体设置里开启或切换支持多模态的对话模型）'}
+        try:
+            doc_id = int(args.get('id'))
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'id 必须是整数'}
+        from backend.services.agent.vision import build_image_blocks, get_post_images_for_viewer
+        max_imgs = min(max(int(args.get('limit') or 4), 1), 4)
+        found = get_post_images_for_viewer(
+            user_id, str(args.get('source_type') or 'blog'), doc_id,
+            limit=max_imgs, viewer_role=viewer_role,
+        )
+        if not found:
+            return {'ok': False, 'error': '找不到这条记录或当前无权查看它的图片'}
+        if not found['images']:
+            return {'ok': True, 'count': 0, 'title': found['title'], 'message': '这篇记录正文里没有图片，直接按文字内容回答即可'}
+        blocks, infos = build_image_blocks(found['images'], max_count=max_imgs)
+        if not blocks:
+            return {'ok': False, 'error': '图片文件暂时读不出来（可能已被清理或格式不支持）'}
+        image_sink.extend(blocks)
+        return {
+            'ok': True, 'count': len(blocks), 'title': found['title'],
+            'images': [{'url': it['url'], 'alt': it['alt']} for it in infos],
+            'note': '图片已加载到下一轮对话里，请直接观察图片内容回答，不要复述本提示。',
+            '_record': {'action': 'look_images', 'id': doc_id, 'count': len(blocks),
+                        'content': f"查看了《{found['title']}》的 {len(blocks)} 张图片"},
+        }
 
     if name == 'search_records':
         query = str(args.get('query') or '').strip()[:300]
@@ -722,7 +764,8 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
     return None
 
 
-def execute_agent_tool(user_id, name, arguments, conversation_id=None, viewer_role=None, allowed_groups=None, allowed_tool_names=None):
+def execute_agent_tool(user_id, name, arguments, conversation_id=None, viewer_role=None, allowed_groups=None, allowed_tool_names=None,
+                       image_sink=None):
     """统一工具执行入口：返回 (JSON 结果字符串, meta 动作记录或 None)。
 
     ok 字段严格反映执行结果；_record 键在执行器内部剥离后转为 meta 记录返回。
@@ -749,7 +792,10 @@ def execute_agent_tool(user_id, name, arguments, conversation_id=None, viewer_ro
         if entry['group'] == TOOL_GROUP_MEMORY:
             return execute_memory_tool(user_id, name, args, conversation_id=conversation_id)
 
-        result = _execute_read_or_write(user_id, name, args, conversation_id=conversation_id, viewer_role=viewer_role)
+        result = _execute_read_or_write(
+            user_id, name, args, conversation_id=conversation_id,
+            viewer_role=viewer_role, image_sink=image_sink,
+        )
         if result is None:
             return _ok({'ok': False, 'error': f'未知工具: {name}'}), None
         record = result.pop('_record', None)
@@ -759,11 +805,12 @@ def execute_agent_tool(user_id, name, arguments, conversation_id=None, viewer_ro
         return _ok({'ok': False, 'error': f'工具执行失败：{str(exc)[:160]}'}), None
 
 
-def build_agent_tool_executor(user_id, conversation_id=None, viewer_role=None, allowed_groups=None, allowed_tool_names=None):
+def build_agent_tool_executor(user_id, conversation_id=None, viewer_role=None, allowed_groups=None, allowed_tool_names=None,
+                              image_sink=None):
     def executor(name, arguments):
         return execute_agent_tool(
             user_id, name, arguments, conversation_id=conversation_id,
             viewer_role=viewer_role, allowed_groups=allowed_groups,
-            allowed_tool_names=allowed_tool_names,
+            allowed_tool_names=allowed_tool_names, image_sink=image_sink,
         )
     return executor

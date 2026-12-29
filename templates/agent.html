@@ -231,6 +231,15 @@
                 <span>对话专用模型（选填，覆盖默认对话模型）</span>
                 <input type="text" id="persona-chat-model" class="agent-input" placeholder="留空则沿用默认对话模型">
             </div>
+            <div class="agent-field">
+                <span>图片识别 / 看图能力（多模态）</span>
+                <select id="persona-vision-enabled" class="agent-input">
+                    <option value="auto">自动识别对话模型（推荐）</option>
+                    <option value="on">强制开启（我的模型支持看图）</option>
+                    <option value="off">关闭（不发送图片给模型）</option>
+                </select>
+                <p class="agent-muted" style="margin:4px 0 0;">开启后：点输入框旁「🖼️ 发图」直接发图、聊到截图/白板/报表时自动附图，或让我用“看图工具”翻某篇记录里的图片看。</p>
+            </div>
             <label class="agent-check-row">
                 <input type="checkbox" id="persona-proactive-enabled"> <span>允许我主动接话（白天、间隔至少 3 天，你刚聊过时不打扰）</span>
             </label>

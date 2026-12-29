@@ -99,12 +99,16 @@
             <div class="companion-opening">
                 <button type="button" class="btn btn-sm" data-chat-start>让{{ companion_name }}先读读这条</button>
             </div>
+            <div class="companion-pending-images" data-chat-image-preview hidden></div>
             <form class="companion-chat-form" data-chat-form>
                 <label class="companion-compose-box">
                     <span class="sr-only">围绕这条记录说点什么</span>
                     <textarea rows="3" maxlength="4000" data-chat-input placeholder="这条记录让你想到了什么？也可以告诉{{ companion_name }}哪里理解得不对…"></textarea>
                 </label>
                 <div class="companion-compose-bar">
+                    <input type="file" data-chat-image-input accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" multiple hidden>
+                    <button type="button" class="btn btn-sm companion-image-attach-btn" data-chat-image-btn
+                            title="发图片一起看（需对话模型支持多模态）">🖼️</button>
                     <select data-chat-mode aria-label="交流方式">
                         <option value="chat" selected>随便聊聊</option>
                         <option value="understand">先理解我，不急着建议</option>

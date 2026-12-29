@@ -929,6 +929,13 @@ def get_full_document(user_id, source_type, doc_id, offset=0, max_chars=8000, vi
                     'relation': '双向链接' if ld.get('_rel') == 'out' else '被链接自',
                 })
     result['tags'] = tags
+    try:
+        from backend.services.agent.vision import extract_image_urls
+        imgs = extract_image_urls(d.get('content') or '', limit=4)
+        result['images'] = imgs
+        result['images_count'] = len(imgs)
+    except Exception:
+        pass
     if linked_notes:
         result['linked_notes'] = linked_notes[:12]
     return result

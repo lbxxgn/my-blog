@@ -143,3 +143,57 @@ describe('requestRelated', () => {
     });
   });
 });
+
+describe('runAgentCopilot', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('向统一副驾驶接口发送带 CSRF 的 JSON 请求并返回结构化提案', async () => {
+    const fakeResp = {
+      success: true,
+      reply: '已整理修改方案',
+      edit_mode: 'append',
+      result_text: '续写段落',
+      edit_proposal: { mode: 'append', content: '续写段落' },
+      tool_trace: [{ name: 'search_records', ok: true, summary: '检索到 1 篇相关资料' }],
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => fakeResp,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { runAgentCopilot } = await import('./api');
+    const res = await runAgentCopilot(
+      { surface: 'knowledge_blocknote', preset: 'continue', title: '测试', content: '正文' },
+      'csrf-123'
+    );
+    expect(res.success).toBe(true);
+    expect(res.edit_mode).toBe('append');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, opts] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/agent/copilot');
+    expect(opts.method).toBe('POST');
+    expect((opts.headers as Record<string, string>)['X-CSRFToken']).toBe('csrf-123');
+    expect(JSON.parse(String(opts.body)).surface).toBe('knowledge_blocknote');
+  });
+
+  it('后端返回 success=false 时抛出错误信息', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ success: false, error: '请先输入想让副驾驶帮你做什么' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { runAgentCopilot } = await import('./api');
+    await expect(
+      runAgentCopilot({ surface: 'knowledge_blocknote', preset: 'chat', prompt: '' }, 'csrf')
+    ).rejects.toThrow('请先输入想让副驾驶帮你做什么');
+  });
+});

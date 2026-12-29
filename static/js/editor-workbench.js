@@ -18,12 +18,36 @@ function initAiOrganizer(){const trigger=document.getElementById('aiOrganizeBtn'
 state.autoOrganizeTimer=window.setTimeout(()=>{const content=getEditorText();const title=document.getElementById('title')?.value?.trim()||'';const fingerprint=`${title}::${content.slice(0,500)}`;if(content.length<120||fingerprint===state.lastOrganizedFingerprint){return;}
 organizeContent({auto:true});},1400);});}
 function initAiAssistActions(){document.getElementById('aiTitleAssistBtn')?.addEventListener('click',()=>window.generateAITitle?.());document.getElementById('aiTagAssistBtn')?.addEventListener('click',()=>window.generateAITags?.());document.getElementById('aiSummaryAssistBtn')?.addEventListener('click',()=>window.generateAISummary?.());document.getElementById('aiContinueAssistBtn')?.addEventListener('click',()=>window.continueAIWriting?.());document.getElementById('aiRestructureBtn')?.addEventListener('click',()=>window.restructureAIContent?.());document.getElementById('aiRecommendAssistBtn')?.addEventListener('click',()=>window.generateAIRecommendations?.());}
-async function organizeContent(options={}){if(state.isOrganizing){return;}
-const title=document.getElementById('title')?.value?.trim()||'';const content=getEditorText();const categories=Array.from(document.querySelectorAll('#category_id option')).filter(option=>option.value).map(option=>({id:option.value,name:option.textContent.trim()}));if(!content){if(options.manual){showStatus('aiOrganizeStatus','请先输入内容，再让 AI 整理。','error');}
+async function organizeContent(options={}){
+if(state.isOrganizing){return;}
+const title=document.getElementById('title')?.value?.trim()||'';
+const content=getEditorText();
+const categories=Array.from(document.querySelectorAll('#category_id option')).filter(option=>option.value).map(option=>({id:option.value,name:option.textContent.trim()}));
+if(!content){if(options.manual){showStatus('aiOrganizeStatus','请先输入内容，再让 AI 整理。','error');}return;}
+if(!options.manual||!window.EditorCopilot){
+// 输入停顿自动预填保留轻量整理接口，避免每次敲字都跑多工具 Agent 循环；手动按钮统一走副驾驶。
+const response=await AppHttp.request('/admin/ai/organize-content',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':getCsrfToken()},body:JSON.stringify({title,content,categories}),acceptErrors:true,silent:true});
+const data=await readJsonResponse(response);
+if(!response.ok||!data.success){if(options.manual)showStatus('aiOrganizeStatus',data.error||'整理失败','error');return;}
+state.aiSuggestion=data.suggestion;state.lastOrganizedFingerprint=`${title}::${content.slice(0,500)}`;renderAiSuggestion(data.suggestion);
+if(options.manual){setActivePanel('ai');updateAiSuggestionState(data.suggestion.source==='ai'?'建议已更新':'基础建议');showStatus('aiOrganizeStatus',`${data.suggestion.source==='ai'?'AI':'启发式'}建议已准备好，可以一键应用。`,'saved');}
 return;}
-const trigger=document.getElementById('aiOrganizeBtn');state.isOrganizing=true;updateAiSuggestionState(options.auto?'整理中':'正在整理');if(trigger)trigger.disabled=true;showStatus('aiOrganizeStatus',options.auto?'AI 正在后台更新建议...':'AI 正在整理标题、摘要和分类建议...','saving');try{const response=await AppHttp.request('/admin/ai/organize-content',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':getCsrfToken()},body:JSON.stringify({title,content,categories}),acceptErrors:true,silent:true});const data=await readJsonResponse(response);if(!response.ok||!data.success){throw new Error(data.error||'整理失败');}
-state.aiSuggestion=data.suggestion;state.lastOrganizedFingerprint=`${title}::${content.slice(0,500)}`;renderAiSuggestion(data.suggestion);if(options.manual){setActivePanel('ai');}
-const sourceLabel=data.suggestion.source==='ai'?'AI':'启发式';updateAiSuggestionState(sourceLabel==='AI'?'建议已更新':'基础建议');showStatus('aiOrganizeStatus',`${sourceLabel}建议已准备好，可以一键应用。`,'saved');}catch(error){updateAiSuggestionState('整理失败');showStatus('aiOrganizeStatus',`整理失败：${error.message}`,'error');}finally{state.isOrganizing=false;if(trigger)trigger.disabled=false;}}
+const trigger=document.getElementById('aiOrganizeBtn');
+state.isOrganizing=true;updateAiSuggestionState('副驾驶整理中');
+if(trigger)trigger.disabled=true;
+showStatus('aiOrganizeStatus','副驾驶正在结合你的记忆和旧文整理…','saving');
+setActivePanel('ai');
+try{
+const data=await window.EditorCopilot.run({preset:'organize'});
+const sug=data.suggestion||{title:title,summary:'',tags:[],category:null,source:'agent'};
+state.aiSuggestion=sug;state.lastOrganizedFingerprint=`${title}::${content.slice(0,500)}`;
+renderAiSuggestion(sug);updateAiSuggestionState('副驾驶建议已更新');
+showStatus('aiOrganizeStatus','整理建议已准备好，可以一键应用或按单项应用。','saved');
+if(window.EditorCopilot.renderAssistantTurn){window.EditorCopilot.renderAssistantTurn(data,{skipCard:true});}
+}catch(error){
+updateAiSuggestionState('整理失败');
+showStatus('aiOrganizeStatus',`整理失败：${error.message}`,'error');
+}finally{state.isOrganizing=false;if(trigger)trigger.disabled=false;}}
 function renderAiSuggestion(suggestion){const panel=document.getElementById('aiSuggestionPanel');if(!panel||!suggestion)return;document.getElementById('suggestedTitle').textContent=suggestion.title||'-';document.getElementById('suggestedType').textContent=formatContentType(suggestion.content_type);document.getElementById('suggestedCategory').textContent=suggestion.category?.name||'暂不调整';document.getElementById('suggestedSummary').textContent=suggestion.summary||'未生成摘要';document.getElementById('suggestedTags').innerHTML=(suggestion.tags||[]).map(tag=>`<span class="suggestion-tag">#${escapeHtml(tag)}</span>`).join('')||'<span class="suggestion-value">暂无标签建议</span>';panel.hidden=false;}
 function applyAiSuggestion(){const suggestion=state.aiSuggestion;if(!suggestion)return;const titleInput=document.getElementById('title');const tagsInput=document.getElementById('tags');const categorySelect=document.getElementById('category_id');if(titleInput&&suggestion.title){titleInput.value=suggestion.title;}
 if(tagsInput&&Array.isArray(suggestion.tags)&&suggestion.tags.length>0){tagsInput.value=suggestion.tags.join(', ');}

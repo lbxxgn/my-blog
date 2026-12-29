@@ -516,6 +516,7 @@
             setVal('persona-about-user', comp.about_user || '');
             setVal('persona-prompt', comp.persona_prompt || '');
             setVal('persona-chat-model', comp.chat_model || '');
+            setVal('persona-vision-enabled', comp.vision_enabled || 'auto');
             setChk('persona-proactive-enabled', comp.proactive_enabled !== false);
         }
 
@@ -565,6 +566,7 @@
                     about_user: document.getElementById('persona-about-user').value,
                     persona_prompt: document.getElementById('persona-prompt').value,
                     chat_model: document.getElementById('persona-chat-model').value,
+                    vision_enabled: document.getElementById('persona-vision-enabled').value,
                     proactive_enabled: document.getElementById('persona-proactive-enabled').checked,
                 });
                 if (statusEl) statusEl.textContent = '已保存，下一轮对话立即生效。';
