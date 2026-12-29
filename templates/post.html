@@ -64,7 +64,7 @@
         </div>
         {% endif %}
 
-        <div class="post-content">{{ post.content_html|safe }}</div>
+        <div class="post-content{% if post.content_format == 'markdown' %} markdown-content{% endif %}">{{ post.content_html|safe }}</div>
 
         {% if post.tags %}
         <div class="post-tags">

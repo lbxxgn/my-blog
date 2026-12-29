@@ -57,6 +57,18 @@ class TestViewPostAccess:
 
         assert '私密文章' in response.get_data(as_text=True)
 
+    def test_markdown_post_body_overrides_prewrap_spacing(self, client, temp_db):
+        md_id = create_post('MD Spacing', '第一段\n\n第二段', True, None, None,
+                            content_format='markdown')
+        html_id = create_post('HTML Spacing', '<p>第一段</p><p>第二段</p>', True, None, None,
+                              content_format='html')
+
+        md_page = client.get(f'/post/{md_id}').get_data(as_text=True)
+        html_page = client.get(f'/post/{html_id}').get_data(as_text=True)
+
+        assert 'class="post-content markdown-content"' in md_page
+        assert 'class="post-content markdown-content"' not in html_page
+
     def test_unknown_deny_reason_redirects_home(self, client, temp_db, monkeypatch):
         post_id = create_post('Denied', '<p>x</p>', True, None, None)
         monkeypatch.setattr(detail, 'check_post_access', _deny('banned'))
