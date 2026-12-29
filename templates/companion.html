@@ -74,9 +74,19 @@
                     <select class="companion-thread-select" data-chat-thread-select aria-label="切换对话话题">
                         <option value="">加载话题中…</option>
                     </select>
-                    <button type="button" class="btn btn-sm" data-chat-thread-new>＋ 新话题</button>
-                    <button type="button" class="btn btn-sm" data-chat-thread-rename>重命名</button>
-                    <button type="button" class="btn btn-sm" data-chat-thread-archive>归档</button>
+                    <button type="button" class="btn btn-sm companion-thread-new-btn" data-chat-thread-new
+                            aria-label="新话题" title="新建一个独立话题">＋<span class="thread-new-text"> 新话题</span></button>
+                    <button type="button" class="btn btn-sm companion-rail-toggle-btn" data-chat-rail-toggle
+                            aria-expanded="false" aria-controls="companion-living-rail"
+                            title="查看长期问题便签与我的画像">便签</button>
+                    <div class="companion-thread-more" data-chat-thread-more>
+                        <button type="button" class="btn btn-sm companion-thread-more-summary" data-chat-thread-more-btn
+                                aria-expanded="false" aria-haspopup="true">管理</button>
+                        <div class="companion-thread-more-menu" role="menu">
+                            <button type="button" class="btn btn-sm" data-chat-thread-rename>重命名</button>
+                            <button type="button" class="btn btn-sm" data-chat-thread-archive>归档</button>
+                        </div>
+                    </div>
                 </div>
                 {% endif %}
                 <div class="companion-conversation-intro">
@@ -114,7 +124,8 @@
                     <div class="companion-compose-bar">
                         <input type="file" data-chat-image-input accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" multiple hidden>
                         <button type="button" class="btn btn-sm companion-image-attach-btn" data-chat-image-btn
-                                title="发图片给我看（白板、报表截图、手帐照片），需对话模型支持多模态">🖼️ 发图</button>
+                                aria-label="发图片"
+                                title="发图片给我看（白板、报表截图、手帐照片），需对话模型支持多模态">🖼️<span class="companion-attach-text"> 发图</span></button>
                         <label class="companion-mode-label">
                             <span class="sr-only">交流方式</span>
                             <select data-chat-mode>
@@ -128,7 +139,7 @@
                         <span class="companion-status" data-chat-status role="status" aria-live="polite"></span>
                         <button type="button" class="btn btn-sm companion-blind-toggle" data-chat-blind
                                 aria-pressed="false"
-                                title="只用你此刻说的处境与权限允许的作者原文片段独立判断；不看画像、既有标签、偏好结论或历史对话印象">不带过去印象看一次</button>
+                                title="只用你此刻说的处境与权限允许的作者原文片段独立判断；不看画像、既有标签、偏好结论或历史对话印象"><span class="companion-blind-full">不带过去印象看一次</span><span class="companion-blind-short">不带过去印象</span></button>
                         <button type="button" class="btn btn-sm companion-make-decision" data-make-decision hidden>整理成决策卡</button>
                         <button type="submit" class="btn btn-primary" data-chat-send>发送</button>
                     </div>
@@ -137,7 +148,7 @@
             </div>
 
             {% if not selected_post %}
-            <aside class="companion-living-rail" aria-label="我们最近的便签">
+            <aside class="companion-living-rail" id="companion-living-rail" aria-label="我们最近的便签">
                 <details class="companion-living-card" data-living-notes-card open>
                     <summary>我们最近在弄明白的</summary>
                     <div class="companion-living-notes" data-living-notes>

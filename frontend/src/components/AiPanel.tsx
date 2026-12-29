@@ -316,7 +316,7 @@ export function AiPanel({
       </div>
 
       <div className="kb-ai-section">
-        <div style={{ display: 'grid', gap: 6 }}>
+        <div className="kb-ai-quick-actions">
           <button className="kb-ai-btn" onClick={() => runPreset('organize', '整理', 'organize')} disabled={loading !== null}>
             {loading === 'organize' ? '整理中...' : '整理标题/摘要/标签'}
           </button>

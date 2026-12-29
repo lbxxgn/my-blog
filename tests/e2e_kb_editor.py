@@ -306,39 +306,29 @@ def verify_image_upload(cdp: CDPClient) -> dict:
 
 
 def verify_ai_panel(cdp: CDPClient) -> None:
-    """Open the AI side panel and confirm it renders without throwing."""
+    """Confirm the AI panel renders below the editor and sidebar keeps 3 fixed tabs."""
     print("Verifying AI panel wiring...")
-    result = eval_async(
-        cdp,
-        """
-        (function() {
-            const tabs = document.querySelectorAll('.kb-editor-sidebar button');
-            for (const tab of tabs) {
-                if (tab.textContent.includes('AI')) {
-                    tab.click();
-                    return true;
-                }
-            }
-            return false;
-        })();
-        """,
-    )
-    opened = result.get("result", {}).get("result", {}).get("value", False)
-    if not opened:
-        print("WARN: AI tab not found, skipping AI panel check")
-        return
-    time.sleep(0.5)
     panel_visible = cdp.send(
         "Runtime.evaluate",
         {
-            "expression": "!!document.querySelector('.kb-ai-panel')",
+            "expression": "!!document.querySelector('.kb-ai-bottom-panel .kb-ai-panel')",
             "returnByValue": True,
         },
     )
     visible = panel_visible.get("result", {}).get("result", {}).get("value", False)
     if not visible:
-        raise RuntimeError("AI panel did not render after clicking the AI tab")
-    print("✅ AI panel opens and renders")
+        raise RuntimeError("AI panel did not render below the editor")
+    tabs = cdp.send(
+        "Runtime.evaluate",
+        {
+            "expression": "Array.from(document.querySelectorAll('.kb-panel-tabs button')).map(b => b.textContent.trim()).join(',')",
+            "returnByValue": True,
+        },
+    )
+    tab_text = tabs.get("result", {}).get("result", {}).get("value", "")
+    if tab_text != "大纲,信息,相关":
+        raise RuntimeError(f"Unexpected sidebar tabs: {tab_text}")
+    print("✅ AI panel renders below editor and sidebar has 大纲/信息/相关")
 
 
 def main() -> int:

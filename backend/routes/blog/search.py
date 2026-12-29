@@ -81,7 +81,7 @@ def search():
                          annotation_results=annotation_results)
 
 def _hybrid_blog_posts_page(query, user_id, user_role, page, per_page):
-    """博客搜索页走统一混合检索（FTS + 词法 + 向量 RRF），保持模板字段与分页结构。"""
+    """博客搜索页关键词模式：只返回标题/正文真实包含关键词的结果（向量分仅参与命中项排序），保持模板字段与分页结构。"""
     from backend.services.agent.search import search_page
 
     page = max(1, int(page or 1))
@@ -89,7 +89,7 @@ def _hybrid_blog_posts_page(query, user_id, user_role, page, per_page):
     raw_items, total = search_page(
         user_id, query, scopes=['blog'], limit=per_page, offset=(page - 1) * per_page,
         viewer_role=user_role, companion_scope=False, include_private_notes=True,
-        published_only=True,
+        published_only=True, strict_keyword=True,
     )
     posts_list = []
     for it in raw_items:

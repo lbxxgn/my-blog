@@ -29,6 +29,9 @@
         var newThreadBtn = root.querySelector('[data-chat-thread-new]');
         var renameThreadBtn = root.querySelector('[data-chat-thread-rename]');
         var archiveThreadBtn = root.querySelector('[data-chat-thread-archive]');
+        var railToggleBtn = root.querySelector('[data-chat-rail-toggle]');
+        var threadMore = root.querySelector('[data-chat-thread-more]');
+        var threadMoreBtn = root.querySelector('[data-chat-thread-more-btn]');
         var threadsList = [];
         var conversationId = null;
         var state = { messages: [], busy: false, loading: false };
@@ -300,6 +303,7 @@
                 resizeInput();
             }
 
+            setRailOpen(false);
             var payload = { message: message, mode: mode, compact: compact };
             if (useBlind) payload.blind = true;
             if (kind === 'post') payload.post_id = postId;
@@ -560,8 +564,61 @@
             var found = threadsList.find(function (t) { return t.id === conversationId; });
             return found ? (found.title || '') : '';
         }
+        var railEl = global.document.getElementById('companion-living-rail');
+        function setRailOpen(open) {
+            var layout = root.closest ? root.closest('.companion-chat-layout') : null;
+            if (layout) layout.classList.toggle('is-rail-open', !!open);
+            if (railToggleBtn) {
+                railToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                railToggleBtn.classList.toggle('is-active', !!open);
+            }
+            if (open) closeThreadMore();
+        }
+
+        if (railToggleBtn) {
+            railToggleBtn.addEventListener('click', function (event) {
+                event.stopPropagation();
+                var layout = root.closest ? root.closest('.companion-chat-layout') : null;
+                var isOpen = layout ? layout.classList.contains('is-rail-open') : false;
+                setRailOpen(!isOpen);
+            });
+        }
+        function closeThreadMore() {
+            if (threadMore) threadMore.classList.remove('is-open');
+            if (threadMoreBtn) threadMoreBtn.setAttribute('aria-expanded', 'false');
+        }
+        if (threadMoreBtn && threadMore) {
+            threadMoreBtn.addEventListener('click', function (event) {
+                event.stopPropagation();
+                var willOpen = !threadMore.classList.contains('is-open');
+                if (willOpen) setRailOpen(false);
+                threadMore.classList.toggle('is-open', willOpen);
+                threadMoreBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+            });
+        }
+        document.addEventListener('click', function (event) {
+            if (threadMore && threadMore.classList.contains('is-open') && !threadMore.contains(event.target)) {
+                closeThreadMore();
+            }
+            var layout = root.closest ? root.closest('.companion-chat-layout') : null;
+            if (layout && layout.classList.contains('is-rail-open') && global.innerWidth <= 768
+                    && railEl && !railEl.contains(event.target)) {
+                setRailOpen(false);
+            }
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape') return;
+            closeThreadMore();
+            setRailOpen(false);
+        });
+        if (global.innerWidth <= 768) {
+            var livingDetails = global.document.querySelectorAll('[data-living-notes-card][open]');
+            livingDetails.forEach(function (d) { d.open = false; });
+        }
+
         if (renameThreadBtn) {
             renameThreadBtn.addEventListener('click', async function () {
+                closeThreadMore();
                 if (!conversationId || renameThreadBtn.disabled) return;
                 var nextTitle = global.prompt('给这段对话起个名字：', currentThreadTitle());
                 if (!nextTitle || !nextTitle.trim()) return;
@@ -581,6 +638,7 @@
         }
         if (archiveThreadBtn) {
             archiveThreadBtn.addEventListener('click', async function () {
+                closeThreadMore();
                 if (!conversationId || archiveThreadBtn.disabled) return;
                 if (global.confirm && !global.confirm('归档后这段对话会从话题列表收起（消息记录仍保留在数据库里）。确定归档吗？')) return;
                 archiveThreadBtn.disabled = true;

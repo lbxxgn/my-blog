@@ -30,7 +30,7 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
   );
   const [editorInstance, setEditorInstance] = useState<BlockNoteEditor | null>(null);
   const editorRef = useRef<BlockNoteEditor | null>(null);
-  const [activePanel, setActivePanel] = useState<'ai' | 'toc' | 'meta' | 'related' | null>('toc');
+  const [activePanel, setActivePanel] = useState<'toc' | 'meta' | 'related'>('toc');
   const [isSaving, setIsSaving] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [aiConfigured, setAiConfigured] = useState(false);
@@ -387,59 +387,57 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
             </button>
           </div>
         </div>
+
+        <section className="kb-ai-bottom-panel" aria-label="AI 写作副驾驶">
+          <AiPanel
+            editor={editorInstance}
+            title={title}
+            csrfToken={init.csrfToken}
+            aiOrganizeUrl={init.aiOrganizeUrl}
+            aiSummaryUrl={init.aiSummaryUrl}
+            aiContinueUrl={init.aiContinueUrl}
+            aiRecommendUrl={init.aiRecommendUrl}
+            tree={init.tree}
+            onTitleChange={setTitle}
+            onTagsChange={setTags}
+            onCategoryChange={setCategoryId}
+            onDirty={handleDirty}
+            aiEnabled={aiEnabled}
+            aiConfigured={aiConfigured}
+            docId={docId ?? null}
+            categoryId={categoryId}
+            currentTags={tags}
+          />
+        </section>
       </main>
 
       <div className="kb-editor-right">
         <aside className="kb-editor-sidebar">
           <div className="kb-panel-tabs">
             <button
+              type="button"
               className={activePanel === 'toc' ? 'active' : ''}
               onClick={() => setActivePanel('toc')}
             >
               大纲
             </button>
             <button
-              className={activePanel === 'ai' ? 'active' : ''}
-              onClick={() => setActivePanel('ai')}
-            >
-              AI
-            </button>
-            <button
+              type="button"
               className={activePanel === 'meta' ? 'active' : ''}
               onClick={() => setActivePanel('meta')}
             >
               信息
             </button>
             <button
+              type="button"
               className={activePanel === 'related' ? 'active' : ''}
               onClick={() => setActivePanel('related')}
             >
-              🔗 相关
+              相关
             </button>
           </div>
           <div className="kb-panel-content">
             {activePanel === 'toc' && <TocPanel editor={editorInstance} />}
-            {activePanel === 'ai' && (
-              <AiPanel
-                editor={editorInstance}
-                title={title}
-                csrfToken={init.csrfToken}
-                aiOrganizeUrl={init.aiOrganizeUrl}
-                aiSummaryUrl={init.aiSummaryUrl}
-                aiContinueUrl={init.aiContinueUrl}
-                aiRecommendUrl={init.aiRecommendUrl}
-                tree={init.tree}
-                onTitleChange={setTitle}
-                onTagsChange={setTags}
-                onCategoryChange={setCategoryId}
-                onDirty={handleDirty}
-                aiEnabled={aiEnabled}
-                aiConfigured={aiConfigured}
-                docId={init.doc?.id ?? null}
-                categoryId={categoryId}
-                currentTags={tags}
-              />
-            )}
             {activePanel === 'meta' && (
               <MetaPanel
                 title={title}

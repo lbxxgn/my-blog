@@ -1632,7 +1632,7 @@ body[data-page="companion_full"] main {
     .post-companion-action-row {
         align-items: flex-start;
         flex-direction: column;
-        gap: 8px;
+        gap: 6px;
     }
 
     .post-companion-panel {
@@ -1647,40 +1647,158 @@ body[data-page="companion_full"] main {
 
     .companion-studio-bar {
         flex-wrap: wrap;
-        gap: 8px;
-        padding: 9px 12px;
+        align-items: center;
+        gap: 5px 8px;
+        min-height: 0;
+        padding: 6px 10px;
     }
 
     .companion-studio-brand {
         order: 1;
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 8px;
+    }
+
+    .companion-back-link {
+        width: 30px;
+        height: 30px;
+        font-size: 17px;
+        border-radius: 8px;
+    }
+
+    .companion-studio-brand strong {
+        font-size: 15px;
+        margin: 0;
     }
 
     .companion-settings-link {
         order: 2;
+        min-width: 0;
+        padding: 4px 8px;
+        font-size: 12px;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
     }
 
     .companion-studio-tabs {
         order: 3;
         overflow-x: auto;
         width: 100%;
+        padding: 2px;
+        border-radius: 9px;
     }
 
     .companion-studio-tabs button {
         flex: 1;
-        padding: 8px 10px;
+        padding: 5px 8px;
+        font-size: 12px;
     }
 
     .companion-studio-main {
-        padding: 9px 9px 12px;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        min-height: 0;
+        overflow: hidden;
     }
 
     .companion-chat-surface {
         border-radius: 12px;
-        padding: 12px;
+        padding: 8px 10px;
+        overflow: hidden;
+        min-height: 0;
+    }
+
+    .companion-thread-bar {
+        flex-wrap: nowrap;
+        gap: 5px;
+        margin-bottom: 4px;
+        flex-shrink: 0;
+    }
+
+    .companion-thread-select {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: none;
+        height: 32px;
+        padding: 4px 6px;
+        font-size: 13px;
+    }
+
+    .companion-thread-bar .btn {
+        width: auto;
+        flex: 0 0 auto;
+        min-height: 32px;
+        margin: 0;
+        padding: 4px 8px;
+        font-size: 12px;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+
+    .companion-thread-bar .thread-new-text {
+        display: none;
+    }
+
+    .companion-thread-bar .companion-rail-toggle-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .companion-thread-bar .companion-rail-toggle-btn.is-active {
+        border-color: var(--primary-color, #3b76e0);
+        background: rgba(59, 118, 224, .16);
+    }
+
+    .companion-thread-bar .companion-thread-more {
+        display: block;
+        position: relative;
+        flex: 0 0 auto;
+    }
+
+    .companion-thread-bar .companion-thread-more-summary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 32px;
+        padding: 4px 8px;
+        font-size: 12px;
+    }
+
+    .companion-thread-bar .companion-thread-more-menu {
+        display: none;
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        z-index: 60;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 112px;
+        padding: 6px;
+        background: var(--bg-color);
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, .2);
+    }
+
+    .companion-thread-bar .companion-thread-more.is-open .companion-thread-more-menu {
+        display: flex;
+    }
+
+    .companion-thread-bar .companion-thread-more-menu .btn {
+        width: 100%;
+        text-align: left;
+    }
+
+    .companion-conversation-intro {
+        padding: 0;
+        margin-bottom: 2px;
     }
 
     .companion-conversation-intro h1 {
-        font-size: 18px;
+        font-size: 14px;
+        font-weight: 600;
+        margin: 0 0 2px;
     }
 
     .companion-conversation-intro p {
@@ -1690,11 +1808,16 @@ body[data-page="companion_full"] main {
     .companion-prompt-chips {
         flex-wrap: nowrap;
         overflow-x: auto;
-        padding-bottom: 4px;
+        gap: 5px;
+        margin: 3px 0 0;
+        padding-bottom: 2px;
+        flex-shrink: 0;
     }
 
     .companion-prompt-chips button {
         flex-shrink: 0;
+        padding: 4px 10px;
+        font-size: 11.5px;
     }
 
     .companion-message {
@@ -1702,8 +1825,14 @@ body[data-page="companion_full"] main {
     }
 
     .companion-compose-bar .companion-status {
-        flex-basis: 100%;
-        order: 4;
+        flex-basis: auto;
+        order: 6;
+        min-width: 0;
+        font-size: 12px;
+    }
+
+    .companion-compose-bar .companion-status:empty {
+        display: none;
     }
 
     .companion-section-heading {
@@ -2216,7 +2345,20 @@ body[data-page="companion_full"] main {
     }
 
     .post-companion-row-actions {
-        width: 100%;
+        width: auto;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 8px;
+    }
+
+    .post-companion-row-actions .btn {
+        width: auto;
+        flex: 0 0 auto;
+        min-width: 0;
+        padding: 5px 11px;
+        font-size: 12px;
+        line-height: 1.4;
+        white-space: nowrap;
     }
 }
 
@@ -2822,6 +2964,19 @@ body[data-page="companion_full"] main {
     color: inherit;
     font-size: 13px;
 }
+.companion-thread-more,
+.companion-thread-more-menu {
+    display: contents;
+}
+.companion-thread-more-summary {
+    display: none;
+}
+.companion-blind-short {
+    display: none;
+}
+.companion-rail-toggle-btn {
+    display: none;
+}
 .companion-tool-cards {
     margin-top: 8px;
     display: grid;
@@ -2966,4 +3121,188 @@ body[data-page="companion_full"] main {
 
 .companion-pending-images[hidden] {
     display: none;
+}
+
+/* 移动端伴侣独立适配与按钮宽度修复（覆盖全局 .btn{width:100%} 在弹性工具栏内的副作用） */
+@media (max-width: 768px) {
+    .companion-chat-layout {
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: hidden;
+        gap: 0;
+        position: relative;
+    }
+
+    .companion-chat-layout .companion-chat-surface {
+        flex: 1 1 auto;
+        min-height: 0;
+        margin: 0;
+        max-width: none;
+    }
+
+    .companion-living-rail {
+        display: none;
+    }
+
+    .companion-chat-layout.is-rail-open .companion-living-rail {
+        display: flex;
+        position: absolute;
+        top: 44px;
+        left: 6px;
+        right: 6px;
+        z-index: 45;
+        max-height: calc(100% - 54px);
+        overflow-y: auto;
+        overflow-x: hidden;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        background: var(--bg-color);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, .28);
+    }
+
+    .companion-chat-layout.is-rail-open .companion-living-card {
+        flex: none;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .companion-chat-surface .companion-studio-messages {
+        flex: 1 1 auto;
+        min-height: 80px;
+        max-height: none;
+        margin: 4px 0;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .companion-chat-surface .companion-chat-form {
+        flex-shrink: 0;
+        margin-top: auto;
+        padding-top: 6px;
+    }
+
+    .companion-chat-surface .companion-compose-box textarea {
+        min-height: 40px;
+        max-height: 92px;
+        padding: 8px 10px;
+        font-size: 15px;
+        line-height: 1.45;
+        border-radius: 10px;
+    }
+
+    .companion-compose-bar {
+        align-items: center;
+        gap: 6px;
+        margin-top: 6px;
+    }
+
+    .companion-compose-bar .btn {
+        width: auto;
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 5px 10px;
+        font-size: 12px;
+        line-height: 1.3;
+        white-space: nowrap;
+    }
+
+    .companion-compose-bar .companion-mode-label {
+        order: 1;
+        min-width: 0;
+    }
+
+    .companion-compose-bar .companion-mode-label select {
+        max-width: 122px;
+        padding: 5px 6px;
+        font-size: 12px;
+    }
+
+    .companion-compose-bar .companion-image-attach-btn {
+        order: 2;
+        padding: 5px 8px;
+    }
+
+    .companion-compose-bar [data-chat-send] {
+        order: 4;
+        margin-left: auto;
+        padding: 5px 14px;
+    }
+
+    .companion-compose-bar .companion-blind-toggle {
+        order: 3;
+        margin-left: 0;
+        padding: 5px 8px;
+    }
+
+    .companion-compose-bar .companion-blind-full,
+    .companion-compose-bar .companion-attach-text {
+        display: none;
+    }
+
+    .companion-compose-bar .companion-blind-short {
+        display: inline;
+    }
+
+    .companion-compose-bar .companion-make-decision {
+        order: 5;
+    }
+
+    .companion-chat-footnote {
+        display: none;
+    }
+
+    .companion-chat-surface .companion-compose-box textarea:placeholder-shown {
+        height: 44px;
+    }
+
+    .companion-opening .btn {
+        width: auto;
+        flex: 0 0 auto;
+    }
+
+    .companion-studio .companion-section-heading .btn {
+        width: auto;
+        align-self: flex-start;
+    }
+
+    .companion-create-header .btn {
+        width: auto;
+        flex: 0 0 auto;
+    }
+
+    .hypothesis-card-actions .btn {
+        width: auto;
+        flex: 0 0 auto;
+    }
+
+    .hypothesis-card-actions summary.btn {
+        width: auto;
+        display: inline-flex;
+    }
+
+    .companion-active-question-actions {
+        flex-wrap: wrap;
+    }
+
+    .companion-active-question-actions .btn {
+        width: auto;
+        flex: 0 0 auto;
+    }
+
+    .companion-living-note .btn {
+        width: auto;
+    }
+
+    .companion-thread-form .btn {
+        width: auto;
+        flex: 0 0 auto;
+    }
+
+    .companion-bubble-correct-form .btn {
+        width: auto;
+    }
 }

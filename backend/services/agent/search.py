@@ -192,16 +192,49 @@ def _fts_candidate_refs(query, fts_terms, limit=80):
         return []
 
 
-def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
+def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50, strict_query=None):
     from backend.utils.text import escape_like
-    terms = [t for t in like_terms if len(t) >= 2][:10]
+    terms = [t for t in like_terms if len(t) >= (1 if strict_query else 2)][:10]
+    if strict_query and not terms:
+        q_text = str(strict_query).strip()
+        terms = [s for s in _strict_query_segments(q_text) if len(s) >= 1][:10] or ([q_text[:20]] if q_text else [])
     if not terms:
         return []
     refs = []
+    priority = []
     patterns = [f'%{escape_like(t)}%' for t in terms]
     try:
         with get_db_context() as conn:
             allowed_types = ['blog' if s == 'blog' else 'knowledge' for s in scopes if s in ('blog', 'knowledge')]
+            if allowed_types and strict_query:
+                q_clean = str(strict_query).strip()
+                ph_types = ','.join('?' for _ in allowed_types)
+                owner_clause = 'author_id = ? AND ' if user_id else ''
+                owner_params = [user_id] if user_id else []
+                pat_full = f'%{escape_like(q_clean)}%'
+                prows = conn.execute(
+                    f'SELECT id FROM posts WHERE {owner_clause}deleted_at IS NULL AND post_type IN ({ph_types}) '
+                    "AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\') "
+                    'ORDER BY created_at DESC LIMIT ?',
+                    [*owner_params, *allowed_types, pat_full, pat_full, per_source],
+                ).fetchall()
+                priority.extend(('post', r['id']) for r in prows)
+                segs = [s for s in _strict_query_segments(q_clean) if s != q_clean.lower()][:4]
+                if len(segs) >= 2:
+                    seg_conds = ' AND '.join(
+                        "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')" for _ in segs
+                    )
+                    seg_params = []
+                    for s in segs:
+                        sp = f'%{escape_like(s)}%'
+                        seg_params.extend([sp, sp])
+                    srows = conn.execute(
+                        f'SELECT id FROM posts WHERE {owner_clause}deleted_at IS NULL AND post_type IN ({ph_types}) '
+                        f'AND ({seg_conds}) ORDER BY created_at DESC LIMIT ?',
+                        [*owner_params, *allowed_types, *seg_params, per_source],
+                    ).fetchall()
+                    priority.extend(('post', r['id']) for r in srows)
+
             if allowed_types:
                 conds = ' OR '.join("(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')" for _ in terms)
                 params = []
@@ -218,7 +251,7 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
                 refs.extend(('post', r['id']) for r in rows)
 
             if not user_id:
-                return list(dict.fromkeys(refs))
+                return list(dict.fromkeys(priority + refs))
 
             if 'journal' in scopes:
                 jconds = ' OR '.join("(clean_text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')" for _ in terms)
@@ -259,7 +292,7 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50):
         logger.info('LIKE 兜底召回跳过: %s', exc)
     seen = set()
     result = []
-    for ref in refs:
+    for ref in (priority + refs):
         if ref not in seen:
             seen.add(ref)
             result.append(ref)
@@ -528,6 +561,36 @@ def _tag_candidate_refs(user_id, tag, scopes, per_source=80):
         return []
 
 
+def _strict_query_segments(query):
+    segs = [
+        s.lower()
+        for s in re.split(r'[\s，。！？、,.!?；;：:（）()【】\[\]《》〈〉「」“”‘’"\'…—~\-_/\\|]+', str(query or '').strip().lower())
+        if s.strip()
+    ]
+    return [s for s in segs if len(s) >= 2 or s.isascii()]
+
+
+def _matches_strict_keyword(query, item):
+    """严格关键词命中判定（供博客搜索页/命令面板使用）：
+
+    - 查询整串在标题或正文里出现（不区分大小写）直接命中；
+    - 否则按空白/常见标点切成多个关键词段时，要求**每一段**都出现在标题或正文里，
+      不允许只命中一个泛化 bigram 或仅靠向量相似度就把不含关键词的条目混进来。
+    """
+    q = str(query or '').strip().lower()
+    if not q:
+        return True
+    title = str(item.get('title') or '').lower()
+    body = str(item.get('_clean') if item.get('_clean') is not None else (item.get('snippet') or '')).lower()
+    hay = title + '\n' + body
+    if q in hay:
+        return True
+    segs = _strict_query_segments(q)
+    if not segs:
+        return q in hay
+    return all(s in hay for s in segs)
+
+
 def _lexical_coverage(like_terms, item):
     text = (item.get('title') or '') + '\n' + (item.get('_clean') or item.get('snippet') or '')
     low = text.lower()
@@ -590,7 +653,8 @@ def _vector_search_refs(user_id, query, scopes, limit=60):
 
 def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
                    viewer_role=None, companion_scope=True, include_private_notes=False,
-                   tag=None, max_results=200, published_only=False, exclude_notes=False, own_only=False):
+                   tag=None, max_results=200, published_only=False, exclude_notes=False, own_only=False,
+                   strict_keyword=False):
     query = str(query or '').strip()
     tag_text = str(tag or '').strip()[:40]
     if not query and not tag_text:
@@ -614,18 +678,24 @@ def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
         viewer_role = _viewer_role(user_id)
 
     fts_terms, like_terms = _query_terms(query)
-    fts_refs = _fts_candidate_refs(query, fts_terms, limit=80) if query else []
-    like_refs = _like_candidate_refs(user_id, like_terms, scopes=clean_scopes, per_source=50) if like_terms else []
+    fts_refs = _fts_candidate_refs(query, fts_terms, limit=200 if strict_keyword else 80) if query else []
+    like_refs = _like_candidate_refs(
+        user_id, like_terms, scopes=clean_scopes, per_source=120 if strict_keyword else 50,
+        strict_query=query if strict_keyword else None,
+    ) if (like_terms or (strict_keyword and query)) else []
     tag_refs = _tag_candidate_refs(user_id, tag_text, clean_scopes, per_source=80) if tag_text else []
     cand_refs = list(dict.fromkeys(fts_refs + like_refs + tag_refs))
     items = _hydrate_refs(cand_refs, user_id, clean_scopes, start_date, end_date, viewer_role,
                           companion_scope=companion_scope, include_private_notes=include_private_notes,
                           tag=tag_text or None, published_only=published_only,
                           exclude_notes=exclude_notes, own_only=own_only)
+    if strict_keyword and query:
+        items = {ref: it for ref, it in items.items() if _matches_strict_keyword(query, it)}
 
     kw_ranked = []
     fts_set = set(fts_refs)
     tag_set = set(tag_refs)
+    q_low = query.lower() if query else ''
     for idx, ref in enumerate(cand_refs):
         item = items.get(ref)
         if not item:
@@ -633,7 +703,15 @@ def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
         cov = _lexical_coverage(like_terms, item) if query else 0.0
         fts_bonus = 0.2 / (1 + idx) if ref in fts_set else 0.0
         tag_bonus = 0.35 if (ref in tag_set and tag_text) else 0.0
-        score = cov + fts_bonus + tag_bonus
+        exact_bonus = 0.0
+        if strict_keyword and q_low:
+            t_low = (item.get('title') or '').lower()
+            body_low = (item.get('_clean') or item.get('snippet') or '').lower()
+            if q_low in t_low:
+                exact_bonus = 0.6
+            elif q_low in body_low:
+                exact_bonus = 0.25
+        score = cov + fts_bonus + tag_bonus + exact_bonus
         if score > 0 or (tag_text and not query):
             kw_ranked.append((score, ref))
     kw_ranked.sort(key=lambda pair: pair[0], reverse=True)
@@ -644,7 +722,7 @@ def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
         [r for r in vec_refs if r not in items], user_id, clean_scopes, start_date,
         end_date, viewer_role, companion_scope=companion_scope,
         include_private_notes=include_private_notes, tag=tag_text or None,
-        published_only=published_only, exclude_notes=exclude_notes, own_only=own_only) if vec_refs else {}
+        published_only=published_only, exclude_notes=exclude_notes, own_only=own_only) if (vec_refs and not strict_keyword) else {}
     items.update(vec_hydrated)
     vec_refs_valid = [r for r in vec_refs if r in items][:60]
 
@@ -671,32 +749,37 @@ def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
 
 
 def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
-                   limit=8, viewer_role=None, companion_scope=True, include_private_notes=False, tag=None):
+                   limit=8, viewer_role=None, companion_scope=True, include_private_notes=False, tag=None,
+                   strict_keyword=False):
     """统一混合检索入口：关键词（FTS BM25 + LIKE）与向量 RRF 融合，支持 tag 过滤与批注空间。
 
     所有候选在回表加载时按业务权限过滤；无命中返回 []（不拿最近记录凑数）。
+    strict_keyword=True 时只返回标题/正文真实包含关键词（或所有分段关键词）的条目。
     """
     limit = min(max(int(limit or 8), 1), 50)
     results, _ = _search_ranked(
         user_id, query, scopes=scopes, start_date=start_date, end_date=end_date,
         viewer_role=viewer_role, companion_scope=companion_scope,
         include_private_notes=include_private_notes, tag=tag, max_results=limit,
+        strict_keyword=strict_keyword,
     )
     return results
 
 
 def search_page(user_id, query, scopes=None, limit=20, offset=0, viewer_role=None,
                 companion_scope=False, include_private_notes=False, tag=None,
-                published_only=False, exclude_notes=False, own_only=False):
+                published_only=False, exclude_notes=False, own_only=False, strict_keyword=False):
     """与 search_records 同一混合排序的分页版本，返回 (当前页 items, 总命中数 total)。"""
     limit = min(max(int(limit or 20), 1), 100)
     offset = max(0, int(offset or 0))
-    fetch_n = min(max(offset + limit, 100), 500)
+    cap = 2000 if strict_keyword else 500
+    floor = 500 if strict_keyword else 100
+    fetch_n = min(max(offset + limit, floor), cap)
     ranked, _ = _search_ranked(
         user_id, query, scopes=scopes, viewer_role=viewer_role,
         companion_scope=companion_scope, include_private_notes=include_private_notes,
         tag=tag, max_results=fetch_n, published_only=published_only,
-        exclude_notes=exclude_notes, own_only=own_only,
+        exclude_notes=exclude_notes, own_only=own_only, strict_keyword=strict_keyword,
     )
     total = len(ranked)
     page_items = []

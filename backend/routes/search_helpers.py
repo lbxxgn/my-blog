@@ -43,7 +43,8 @@ def doc_url(doc_id):
 
 def unified_search(user_id, query, limit=6, user_role=None):
     """
-    混合检索（FTS + 词法 + 向量 RRF）统一关键词/语义搜索：已发布博客文章 + 当前用户知识库文档。
+    严格关键词检索（混合排序）：只返回标题/正文真实包含关键词的已发布博客与当前用户知识库文档，
+    纯语义相似的无关条目不会混入（语义搜索请走 semantic 接口/标签）。
 
     Returns:
         dict: {'posts': [...], 'docs': [...]}
@@ -63,7 +64,7 @@ def unified_search(user_id, query, limit=6, user_role=None):
     post_items, _ = search_page(
         user_id, query, scopes=['blog'], limit=limit, offset=0,
         viewer_role=user_role, companion_scope=False, include_private_notes=True,
-        published_only=True,
+        published_only=True, strict_keyword=True,
     )
     for item in post_items:
         result['posts'].append({
@@ -78,7 +79,7 @@ def unified_search(user_id, query, limit=6, user_role=None):
     doc_items, _ = search_page(
         user_id, query, scopes=['knowledge'], limit=limit, offset=0,
         viewer_role=user_role, companion_scope=False, include_private_notes=True,
-        own_only=True,
+        own_only=True, strict_keyword=True,
     )
     for item in doc_items:
         result['docs'].append({
