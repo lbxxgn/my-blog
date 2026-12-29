@@ -166,6 +166,10 @@
                 : (kind === 'post' && allowEmpty
                     ? displayName + '正在读这条记录…'
                     : displayName + '正在听，也在想你说过的话…'));
+            if (input) {
+                input.value = '';
+                resizeInput();
+            }
 
             var payload = { message: message, mode: mode, compact: compact };
             if (useBlind) payload.blind = true;
@@ -175,10 +179,6 @@
                 var data = await sendSmart(url, payload);
                 render(data.messages || []);
                 root.dataset.loaded = '1';
-                if (input && message) {
-                    input.value = '';
-                    resizeInput();
-                }
                 setBusy(false, '');
                 if (data.assertion_saved) {
                     global.Companion.toast('已把你的这句纠正记入长期理解，可在后台撤销');
@@ -192,6 +192,10 @@
                     global.Companion.toast(displayName + '自己更新了你的长期记忆');
                 }
             } catch (error) {
+                if (input && message && !input.value) {
+                    input.value = message;
+                    resizeInput();
+                }
                 render(state.messages);
                 setBusy(false, error.message);
                 setStatus(error.message, error.message.indexOf('开启') !== -1);
