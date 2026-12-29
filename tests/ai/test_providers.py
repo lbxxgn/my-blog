@@ -494,3 +494,43 @@ class TestSupportedProviders:
         assert providers
         assert all('default_model' in provider for provider in providers)
         assert all('currency_symbol' in provider for provider in providers)
+
+
+class TestGlmThinkingMapping:
+
+    @staticmethod
+    def _provider(model, base_url='https://open.bigmodel.cn/api/paas/v4'):
+        prov = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
+        prov.model = model
+        prov.BASE_URL = base_url
+        return prov
+
+    def test_glm54_off_and_low_never_disable_forced_thinking(self):
+        p = self._provider('glm-5.4')
+        for level in ('off', 'low'):
+            body = p._thinking_extra_body(level)
+            assert body == {'thinking': {'type': 'enabled'}, 'reasoning_effort': 'low'}
+
+    def test_glm52_can_disable_and_older_glm_skips_effort(self):
+        p52 = self._provider('glm-5.2')
+        assert p52._thinking_extra_body('off') == {'thinking': {'type': 'disabled'}}
+        assert p52._thinking_extra_body('low')['reasoning_effort'] == 'low'
+
+        p46 = self._provider('glm-4.6')
+        assert p46._thinking_extra_body('off') == {'thinking': {'type': 'disabled'}}
+        assert p46._thinking_extra_body('low') == {'thinking': {'type': 'enabled'}}
+
+    def test_glm47_forced_thinking_and_dashscope_glm_payload(self):
+        p47 = self._provider('glm-4.7-flash')
+        assert p47._thinking_extra_body('off') == {
+            'thinking': {'type': 'enabled'}, 'reasoning_effort': 'low',
+        }
+
+        ds_glm = self._provider('ZHIPU/GLM-5.4', base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')
+        assert ds_glm._thinking_extra_body('off') == {
+            'enable_thinking': True, 'reasoning_effort': 'low',
+        }
+
+    def test_custom_bigmodel_base_url_recognizes_glm_without_model_name(self):
+        p = self._provider('my-glm-alias', base_url='https://open.bigmodel.cn/api/coding/paas/v4')
+        assert 'thinking' in p._thinking_extra_body('low')

@@ -119,12 +119,32 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         DeepSeek（含自建/反代指向 api.deepseek.com 的 custom provider）支持：
         - off / none：关闭思考，避免思维链占用输出额度与「公文腔」；
         - low / high / max：开启思考并指定强度。
+        智谱 GLM 支持 thinking.type 与 reasoning_effort（其中 GLM-4.7、GLM-5.3+ 强制思考，
+        不能传 disabled，off 退化为 reasoning_effort='low'）。
         其他服务商暂不强行注入私有参数，保持原有行为。
         """
         level = (thinking_level or 'default').strip().lower()
         if level in ('', 'default'):
             return None
         base_url = (self.BASE_URL or '').lower()
+        model = (self.model or '').lower()
+        if 'glm' in model or 'bigmodel.cn' in base_url or 'z.ai' in base_url:
+            forced = bool(re.search(r'glm-(?:4\.7|5\.(?:[3-9]|\d{2,}))', model))
+            supports_effort = bool(re.search(r'glm-(?:4\.7|5\.(?:[2-9]|\d{2,}))', model))
+            is_dashscope = 'aliyuncs.com' in base_url
+            if level in ('off', 'none'):
+                if forced:
+                    body = {'enable_thinking': True} if is_dashscope else {'thinking': {'type': 'enabled'}}
+                    if supports_effort:
+                        body['reasoning_effort'] = 'low'
+                    return body
+                return {'enable_thinking': False} if is_dashscope else {'thinking': {'type': 'disabled'}}
+            if level in ('low', 'high', 'max'):
+                body = {'enable_thinking': True} if is_dashscope else {'thinking': {'type': 'enabled'}}
+                if supports_effort:
+                    body['reasoning_effort'] = level
+                return body
+            raise ValueError(f"不支持的思考强度档位: {thinking_level}")
         if 'deepseek' in base_url:
             if level in ('off', 'none'):
                 return {'thinking': {'type': 'disabled'}, 'reasoning_effort': 'none'}
