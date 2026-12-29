@@ -228,19 +228,48 @@ create_directories() {
     log "目录创建完成 ✓"
 }
 
+# 检测是否存在 systemd 单元文件（不要求当前处于 active 状态）
+has_systemd_unit() {
+    local service_name="${1:-${SERVICE_NAME:-simple-blog}}"
+    command -v systemctl > /dev/null 2>&1 && systemctl cat "${service_name}.service" > /dev/null 2>&1
+}
+
 # 停止现有应用
 stop_application() {
     log "停止现有应用..."
+    local service_name="${SERVICE_NAME:-simple-blog}"
 
-    # 查找并杀死Flask进程
+    if has_systemd_unit "$service_name"; then
+        # 必须走 systemctl stop，不能直接 kill -9 端口进程（否则 Restart=always 会立即拉起，且 is-active 处于瞬态）
+        systemctl stop "$service_name"
+        local waited=0
+        while [ "$waited" -lt 10 ] && lsof -ti:5001 > /dev/null 2>&1; do
+            sleep 1
+            waited=$((waited + 1))
+        done
+        # systemctl stop 完成后仍占着端口的，是游离残留进程（如旧版本脚本 nohup 拉起的实例），清理掉释放端口
+        if lsof -ti:5001 > /dev/null 2>&1; then
+            log_warning "端口 5001 仍被残留游离进程占用，正在清理..."
+            lsof -ti:5001 | xargs -r kill 2>/dev/null || true
+            sleep 2
+            if lsof -ti:5001 > /dev/null 2>&1; then
+                lsof -ti:5001 | xargs -r kill -9 2>/dev/null || true
+            fi
+        fi
+        log "应用已停止（systemd 托管）✓"
+        return 0
+    fi
+
     if lsof -ti:5001 > /dev/null 2>&1; then
-        lsof -ti:5001 | xargs kill -9 2>/dev/null || true
+        lsof -ti:5001 | xargs -r kill 2>/dev/null || true
+        sleep 2
+        if lsof -ti:5001 > /dev/null 2>&1; then
+            lsof -ti:5001 | xargs -r kill -9 2>/dev/null || true
+        fi
         log "应用已停止 ✓"
     else
         log_info "没有运行在端口5001的应用"
     fi
-
-    sleep 2
 }
 
 # 启动应用
@@ -248,38 +277,46 @@ start_application() {
     log "启动应用..."
 
     source .venv/bin/activate
+    export DATABASE_URL="${DATABASE_URL:-sqlite:///db/simple_blog.db}"
+
+    local service_name="${SERVICE_NAME:-simple-blog}"
+    if has_systemd_unit "$service_name"; then
+        # reset-failed 清除 StartLimitBurst 锁定，避免此前启动失败后直接 restart 被拒绝
+        systemctl reset-failed "$service_name" > /dev/null 2>&1 || true
+        systemctl restart "$service_name"
+        APP_PID="systemd:$service_name"
+
+        local waited=0
+        while [ "$waited" -lt 30 ]; do
+            if systemctl is-active --quiet "$service_name" && \
+               curl -sf -o /dev/null "http://127.0.0.1:5001/" 2>/dev/null; then
+                log "systemd 服务已重启 ($service_name) ✓"
+                return 0
+            fi
+            sleep 1
+            waited=$((waited + 1))
+        done
+
+        log_error "systemd 服务启动失败: $service_name"
+        journalctl -u "$service_name" -n 30 --no-pager >> "$LOG_FILE" 2>&1 || true
+        return 1
+    fi
+
+    # 仅在没有 systemd 单元的环境才直接拉起进程，避免与 systemd 抢占端口
     export ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
-    # 不再提供硬编码默认密码：后端强制要求 ADMIN_PASSWORD，未设置时给出提示并失败
     if [ -z "$ADMIN_PASSWORD" ]; then
         log_error "请先设置 ADMIN_PASSWORD 环境变量（至少12位，含大小写字母和数字）"
         return 1
     fi
     export ADMIN_PASSWORD
-    export DATABASE_URL="${DATABASE_URL:-sqlite:///db/simple_blog.db}"
 
-    SERVICE_NAME="${SERVICE_NAME:-simple-blog}"
-    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE_NAME"; then
-        systemctl restart "$SERVICE_NAME"
-        APP_PID="systemd:$SERVICE_NAME"
-    else
-        nohup python3 backend/app.py > /tmp/flask.log 2>&1 &
-        APP_PID=$!
-    fi
-
-    # 等待应用启动
+    nohup python3 backend/app.py > /tmp/flask.log 2>&1 &
+    APP_PID=$!
     sleep 5
 
-    # 检查应用是否运行
-    if [[ "$APP_PID" == systemd:* ]]; then
-        if systemctl is-active --quiet "$SERVICE_NAME"; then
-            log "systemd 服务已重启 ($SERVICE_NAME) ✓"
-        else
-            log_error "systemd 服务启动失败: $SERVICE_NAME"
-            return 1
-        fi
-    elif ps -p $APP_PID > /dev/null 2>&1; then
+    if ps -p "$APP_PID" > /dev/null 2>&1; then
         log "应用启动成功 (PID: $APP_PID) ✓"
-        echo $APP_PID > "$BACKUP_DIR/app.pid"
+        echo "$APP_PID" > "$BACKUP_DIR/app.pid"
     else
         log_error "应用启动失败，请检查日志: /tmp/flask.log"
         return 1
@@ -292,8 +329,15 @@ verify_upgrade() {
 
     local errors=0
 
-    # 1. 检查应用是否运行
-    if ! lsof -ti:5001 > /dev/null 2>&1; then
+    # 1. 检查应用是否运行（systemd 模式下要求本服务 active，避免游离进程占着端口被误判正常）
+    if has_systemd_unit; then
+        if systemctl is-active --quiet "${SERVICE_NAME:-simple-blog}" && lsof -ti:5001 > /dev/null 2>&1; then
+            log_info "✓ systemd 服务运行正常，端口5001监听中"
+        else
+            log_error "systemd 服务未处于 active 或端口5001未监听"
+            ((errors++))
+        fi
+    elif ! lsof -ti:5001 > /dev/null 2>&1; then
         log_error "应用未在端口5001运行"
         ((errors++))
     else
@@ -490,8 +534,10 @@ EOF
     fi
 }
 
-# 捕获错误
-trap 'log_error "升级过程中断，请检查日志: $LOG_FILE"; exit 1' ERR
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    # 捕获错误
+    trap 'log_error "升级过程中断，请检查日志: $LOG_FILE"; exit 1' ERR
 
-# 运行主流程
-main "$@"
+    # 运行主流程（仅在直接执行脚本时运行；被 source 时只加载函数供测试/调用）
+    main "$@"
+fi
