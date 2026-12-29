@@ -7,7 +7,7 @@
 
 import pytest
 
-from backend.routes import blog as blog_routes
+from backend.services import post_media as post_media
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def project(tmp_path, monkeypatch):
     optimized = tmp_path / 'static' / 'uploads' / 'optimized'
     images.mkdir(parents=True)
     optimized.mkdir(parents=True)
-    monkeypatch.setattr(blog_routes, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(post_media, 'BASE_DIR', tmp_path)
     return tmp_path
 
 
@@ -52,7 +52,7 @@ class TestOptimizedLookup:
             medium_path=str(media),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
@@ -67,7 +67,7 @@ class TestOptimizedLookup:
             large_path=str(large),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
@@ -81,7 +81,7 @@ class TestOptimizedLookup:
             medium_path=str(medium),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'feed'
         )
 
@@ -97,7 +97,7 @@ class TestOptimizedLookup:
             feed_path=str(feed),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'feed'
         )
 
@@ -115,7 +115,7 @@ class TestOriginalPathMismatch:
             medium_path=str(project / 'static/uploads/optimized/hash123_medium.webp'),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
@@ -129,7 +129,7 @@ class TestOriginalPathMismatch:
             medium_path='static/uploads/optimized/hash123_medium.webp',
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
@@ -144,7 +144,7 @@ class TestOriginalPathMismatch:
             medium_path=str(medium),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
@@ -159,7 +159,7 @@ class TestOriginalPathMismatch:
             medium_path=str(outside),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'medium'
         )
 
@@ -175,7 +175,7 @@ class TestPassThrough:
         '/static/uploads/optimized/abcdef1_medium.webp',
     ])
     def test_untracked_paths_are_returned_unchanged(self, project, temp_db, url):
-        assert blog_routes.get_optimized_image_url(url) == url
+        assert post_media.get_optimized_image_url(url) == url
 
     def test_invalid_size_falls_back_to_medium(self, project, temp_db):
         _touch(project, 'static/uploads/images/photo.jpg')
@@ -185,7 +185,7 @@ class TestPassThrough:
             medium_path=str(medium),
         )
 
-        result = blog_routes.get_optimized_image_url(
+        result = post_media.get_optimized_image_url(
             '/static/uploads/images/photo.jpg', 'bogus; DROP TABLE posts'
         )
 

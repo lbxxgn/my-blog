@@ -9,7 +9,7 @@ from flask import Blueprint, request, jsonify, url_for, current_app, session
 from backend.auth_decorators import login_required
 from backend.models import get_all_posts_cursor, sanitize_posts_for_viewer
 from backend.logger import api_internal_error
-from backend.routes.search_helpers import (
+from backend.services.web_search import (
     EmbeddingApiError,
     EmbeddingNotConfigured,
     find_related,

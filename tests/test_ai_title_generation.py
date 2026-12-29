@@ -9,7 +9,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_async_ai_title_updates_post(temp_db, test_admin_user, monkeypatch):
-    from backend.routes import admin as admin_pkg
+    from backend.services import post_ai as post_ai_service
 
     update_user_ai_config(test_admin_user['id'], {
         'ai_tag_generation_enabled': True,
@@ -22,7 +22,7 @@ def test_async_ai_title_updates_post(temp_db, test_admin_user, monkeypatch):
         False, None, test_admin_user['id'])
 
     monkeypatch.setattr(
-        admin_pkg,
+        post_ai_service,
         '_run_structured_prompt',
         lambda *args, **kwargs: {
             'content': 'AI 生成的标题',
@@ -34,18 +34,18 @@ def test_async_ai_title_updates_post(temp_db, test_admin_user, monkeypatch):
     )
 
     from backend.app import app
-    admin_pkg._async_ai_title(app, post_id, '正文内容', test_admin_user['id'])
+    post_ai_service.run_ai_title(app, post_id, '正文内容', test_admin_user['id'])
 
     assert get_post_by_id(post_id)['title'] == 'AI 生成的标题'
 
 
 def test_new_post_with_empty_title_starts_ai_title_task(
         client, test_admin_user, monkeypatch):
-    from backend.routes.admin import posts as posts_module
+    from backend.services import post_ai as posts_module
 
     calls = []
     monkeypatch.setattr(
-        posts_module, '_async_ai_title',
+        posts_module, 'run_ai_title',
         lambda *args: calls.append(args),
     )
 
@@ -83,10 +83,10 @@ def _wait_for_calls(calls, app):
 
 def test_whitespace_title_still_triggers_ai_title(
         client, test_admin_user, monkeypatch):
-    from backend.routes.admin import posts as posts_module
+    from backend.services import post_ai as posts_module
 
     calls = []
-    monkeypatch.setattr(posts_module, '_async_ai_title', lambda *args: calls.append(args))
+    monkeypatch.setattr(posts_module, 'run_ai_title', lambda *args: calls.append(args))
 
     response = _post_new(client, test_admin_user, '   ')
     assert response.status_code in (302, 200)
@@ -96,10 +96,10 @@ def test_whitespace_title_still_triggers_ai_title(
 
 def test_user_title_does_not_trigger_ai_title(
         client, test_admin_user, monkeypatch):
-    from backend.routes.admin import posts as posts_module
+    from backend.services import post_ai as posts_module
 
     calls = []
-    monkeypatch.setattr(posts_module, '_async_ai_title', lambda *args: calls.append(args))
+    monkeypatch.setattr(posts_module, 'run_ai_title', lambda *args: calls.append(args))
 
     response = _post_new(client, test_admin_user, '我自己写的标题')
     assert response.status_code in (302, 200)
@@ -110,7 +110,7 @@ def test_user_title_does_not_trigger_ai_title(
 
 def test_new_post_thread_updates_title_and_history(
         client, test_admin_user, temp_db, monkeypatch):
-    from backend.routes import admin as admin_module
+    from backend.services import post_ai as admin_module
     from backend.models import get_ai_tag_history, get_post_by_id, update_user_ai_config
 
     update_user_ai_config(test_admin_user['id'], {

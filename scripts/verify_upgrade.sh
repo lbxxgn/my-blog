@@ -68,7 +68,7 @@ check_files() {
     local files=(
         # 2026-09 个人效率功能版本
         "backend/routes/review.py"
-        "backend/routes/search_helpers.py"
+        "backend/services/web_search.py"
         "backend/services/weekly_review.py"
         "backend/models/embeddings.py"
         "backend/tasks/embedding_task.py"

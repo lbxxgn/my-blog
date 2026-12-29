@@ -195,7 +195,7 @@ class TestImageURLConversion:
 
     def test_extract_post_image_urls_feed_size(self):
         """测试提取feed尺寸图片URL"""
-        from backend.routes.blog import extract_post_image_urls
+        from backend.services.post_media import extract_post_image_urls
 
         content = '''
         <p>测试内容</p>
@@ -209,7 +209,7 @@ class TestImageURLConversion:
 
     def test_extract_post_image_urls_medium_size(self):
         """测试提取medium尺寸图片URL"""
-        from backend.routes.blog import extract_post_image_urls
+        from backend.services.post_media import extract_post_image_urls
 
         content = '''
         <p>测试内容</p>
@@ -221,14 +221,14 @@ class TestImageURLConversion:
 
     def test_extract_post_image_urls_empty_content(self):
         """测试空内容的图片URL提取"""
-        from backend.routes.blog import extract_post_image_urls
+        from backend.services.post_media import extract_post_image_urls
 
         urls = extract_post_image_urls('', size='feed')
         assert urls == []
 
     def test_extract_post_image_urls_no_images(self):
         """测试无图片的内容"""
-        from backend.routes.blog import extract_post_image_urls
+        from backend.services.post_media import extract_post_image_urls
 
         content = '<p>纯文本内容，没有图片</p>'
         urls = extract_post_image_urls(content, size='feed')
@@ -359,7 +359,7 @@ class TestPostCardImagePayload:
 
     def test_build_post_card_payload_with_images(self, client, temp_db):
         """测试构建包含图片的文章卡片负载"""
-        from backend.routes.blog import build_post_card_payload
+        from backend.services.post_media import build_post_card_payload
         from backend.models import create_user, create_post
         from werkzeug.security import generate_password_hash
 
@@ -388,7 +388,7 @@ class TestPostCardImagePayload:
 
     def test_build_post_card_payload_without_images(self, client, temp_db):
         """测试构建不包含图片的文章卡片负载"""
-        from backend.routes.blog import build_post_card_payload
+        from backend.services.post_media import build_post_card_payload
         from backend.models import create_user, create_post
         from werkzeug.security import generate_password_hash
 

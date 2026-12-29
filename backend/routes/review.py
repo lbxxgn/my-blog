@@ -6,17 +6,15 @@
 - GET  /api/review/activity           写作热力图数据（按本地日期聚合 posts）
 - GET  /api/review/weekly             历史每周回顾文档列表
 - GET  /api/review/weekly/status      当前用户每周回顾生成任务状态
-- POST /api/review/weekly/generate    异步触发每周回顾生成（202 + 后台线程）
+- POST /api/review/weekly/generate    异步触发每周回顾生成（202 + 持久化后台队列任务）
 """
 
 import logging
-import threading
 from datetime import datetime, timedelta
 
 from flask import Blueprint, jsonify, render_template, request, session
 
 from backend.auth_decorators import login_required
-from backend.logger import log_error
 from backend.models import get_db_context, truncate_text
 from backend.services import weekly_review as weekly_review_service
 from backend.utils.timezone import LOCAL_OFFSET, local_now
@@ -122,41 +120,6 @@ def api_review_activity():
 # 每周回顾
 # =============================================================================
 
-# 生成任务状态（单进程内存态；进程重启后以「本周文档是否已存在」兜底防重）
-_weekly_tasks = {}
-_weekly_tasks_lock = threading.Lock()
-
-
-def _set_weekly_task(user_id, **fields):
-    with _weekly_tasks_lock:
-        state = _weekly_tasks.setdefault(user_id, {'status': 'idle'})
-        state.update(fields)
-
-
-def _get_weekly_task(user_id):
-    with _weekly_tasks_lock:
-        return dict(_weekly_tasks.get(user_id, {'status': 'idle'}))
-
-
-def _run_weekly_review(app, user_id):
-    """后台线程：生成每周回顾并回写任务状态"""
-    with app.app_context():
-        try:
-            result = weekly_review_service.generate_weekly_review(user_id)
-            if result.get('success'):
-                _set_weekly_task(user_id, status='done',
-                                 doc_id=result.get('doc_id'),
-                                 url=result.get('url'),
-                                 ai_used=result.get('ai_used', False))
-            else:
-                _set_weekly_task(user_id, status='error',
-                                 error=result.get('error', '生成失败'))
-        except Exception as e:
-            logger.error('每周回顾生成失败: %s', e)
-            log_error(e, context='每周回顾生成失败', user_id=user_id)
-            _set_weekly_task(user_id, status='error', error='生成失败，请稍后重试')
-
-
 @review_bp.route('/api/review/weekly')
 @login_required
 def api_review_weekly():
@@ -170,7 +133,7 @@ def api_review_weekly():
 def api_review_weekly_status():
     """当前用户的生成任务状态（前端轮询用）"""
     user_id = session['user_id']
-    state = _get_weekly_task(user_id)
+    state = weekly_review_service.get_weekly_task(user_id)
     if state.get('status') == 'idle':
         existing = weekly_review_service.find_current_week_review(user_id)
         if existing:
@@ -185,7 +148,7 @@ def api_review_weekly_generate():
     """异步触发本周回顾生成：立即返回 202，LLM 调用放后台线程"""
     user_id = session['user_id']
 
-    if _get_weekly_task(user_id).get('status') == 'running':
+    if weekly_review_service.get_weekly_task(user_id).get('status') == 'running':
         return jsonify({'success': True, 'status': 'running'}), 202
 
     # 防重入：本周已生成则直接返回已存在
@@ -195,7 +158,7 @@ def api_review_weekly_generate():
                         'doc_id': existing['id'],
                         'url': f"/knowledge/doc/{existing['id']}"}), 200
 
-    _set_weekly_task(user_id, status='running', doc_id=None, url=None, error=None)
+    weekly_review_service.set_weekly_task(user_id, status='running', doc_id=None, url=None, error=None)
     week_key = local_now().strftime('%G-%V')
     from backend.services.task_queue import enqueue
     enqueue('review_weekly', {'user_id': user_id}, dedupe_key=f'review:{user_id}:{week_key}', priority=3)

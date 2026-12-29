@@ -5,7 +5,8 @@ from backend.models import (
     search_knowledge_docs,
 )
 
-from . import blog_bp, logger, get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, attach_post_excerpts, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
+from . import blog_bp, logger  # noqa: F401
+from backend.services.post_media import get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, attach_post_excerpts, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
 
 
 @blog_bp.route('/search')
@@ -48,7 +49,7 @@ def search():
             page=1, per_page=20,
         )
         attach_post_excerpts(kb_results.get('posts'), limit=200)
-        from backend.routes.search_helpers import search_cards_and_annotations
+        from backend.services.web_search import search_cards_and_annotations
         extra = search_cards_and_annotations(user_id, query, limit=20)
         card_results = extra['cards']
         annotation_results = extra['annotations']
@@ -111,7 +112,7 @@ def _hybrid_blog_posts_page(query, user_id, user_role, page, per_page):
 
 def _search_semantic(query, source):
     """语义搜索页：结果按相似度降序，不做分页与高亮"""
-    from backend.routes.search_helpers import (
+    from backend.services.web_search import (
         EmbeddingApiError,
         EmbeddingNotConfigured,
         is_embedding_configured,

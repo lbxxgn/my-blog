@@ -52,10 +52,10 @@ def configured_embedding(monkeypatch):
     """mock 已启用且可用的 embedding 配置"""
     config = {'enabled': True, 'base_url': 'https://example.com/v1',
               'api_key': 'test-key', 'model': 'test-model'}
-    monkeypatch.setattr('backend.routes.search_helpers.get_embedding_config',
+    monkeypatch.setattr('backend.services.web_search.get_embedding_config',
                         lambda user_id: config)
     # 查询向量固定为 [1.0, 0.0]
-    monkeypatch.setattr('backend.routes.search_helpers.embed_text',
+    monkeypatch.setattr('backend.services.web_search.embed_text',
                         lambda text, config: [1.0, 0.0])
     return config
 
@@ -286,7 +286,7 @@ class TestSemanticSearchApi:
         def _broken(text, config):
             raise RuntimeError('connection refused by upstream')
 
-        monkeypatch.setattr('backend.routes.search_helpers.embed_text', _broken)
+        monkeypatch.setattr('backend.services.web_search.embed_text', _broken)
         resp = client.get('/api/search/semantic?q=flask')
         assert resp.status_code == 502
         data = resp.get_json()
@@ -387,7 +387,7 @@ class TestRelatedApi:
         def _broken(text, config):
             raise ValueError('bad api key')
 
-        monkeypatch.setattr('backend.routes.search_helpers.embed_text', _broken)
+        monkeypatch.setattr('backend.services.web_search.embed_text', _broken)
         resp = client.post('/api/related', data=json.dumps(self._payload()),
                            content_type='application/json')
         assert resp.status_code == 502

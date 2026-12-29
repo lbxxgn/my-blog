@@ -38,15 +38,16 @@ WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'running');
 - **租约回收 `_reclaim_stale_running`**：
   - 每次领取前先把 `locked_at` 超过 `LEASE_TIMEOUT_SECONDS` 的 `running` 任务检查一遍：`attempts >= max_attempts` 的直接标 `failed`（写 `last_error='任务租约超时且已达最大重试次数'`）并释放 `dedupe_key`；未超次数的标回 `pending` 并写 `last_error='任务租约超时，重新排队'`。
   - 进程中途崩溃也不会永久卡死队列，同一任务的其他进程实例也不依赖单机内存锁。
-- **执行与退避**：`_run_task(app, task)` 同步执行；成功 `_finish(task)` 标 `done`；异常时 `logger.warning('background task %s failed: %s', ...)` 并调 `_finish(task, e)` 按 `attempts` 与 `max_attempts` 处理重试退避或最终失败。
+- **执行与退避**：`_run_task(app, task)` 从 `TASK_HANDLERS` 注册表按 `kind` 找到处理器（签名 `handler(app, payload, task)`）并同步执行；成功 `_finish(task)` 标 `done`；异常时 `logger.warning('background task %s failed: %s', ...)` 并调 `_finish(task, e)` 按 `attempts` 与 `max_attempts` 处理重试退避或最终失败。
+- **处理器注册与分层规则**：内置 14 个 `kind` 在 `task_queue.TASK_HANDLERS` 中声明；扩展任务可用 `register_task_handler(kind, handler, replace=False)` 注册（默认禁止静默覆盖已有 `kind`）。队列层只依赖 `services` 与 `tasks`，**禁止反向 import `routes`**（由 `tests/architecture/test_layer_boundaries.py` 在 CI 中守护）。
 - **手动排空**：`run_pending_tasks(app, max_tasks=100)` 同步循环领取并执行当前可领取任务，供 cron `--drain` 和测试使用。
 
-### 4. 支持的全部任务 kind（`_run_task` 分发表）
+### 4. 支持的全部任务 kind（`TASK_HANDLERS` 注册表）
 
-| `kind` | 对应 handler | 干什么 |
+| `kind` | 实际业务实现（由队列注册包装函数局部导入调用） | 干什么 |
 |---|---|---|
-| `review_weekly` | `routes.review._run_weekly_review` | 旧版每周回顾生成 |
-| `ai_title` | `routes.admin.posts._async_ai_title` | 异步 AI 生成文章标题 |
+| `review_weekly` | `services.weekly_review.run_weekly_review` | 每周回顾生成与任务状态回写 |
+| `ai_title` | `services.post_ai.run_ai_title` | 异步 AI 生成文章标题 |
 | `embedding` | `tasks.embedding_task.process_embedding` | 写入/更新文章或文档向量 |
 | `companion_monthly` | `services.companion_review.process_monthly_review` | 月度理解与回顾生成 |
 | `companion_profile` | `services.companion_profile.process_companion_profile` | 完整自我画像生成/更新 |

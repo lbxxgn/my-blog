@@ -78,7 +78,7 @@ class TestRunStructuredPrompt:
         from backend.routes.ai import _run_structured_prompt
 
         monkeypatch.setattr(
-            'backend.routes.ai.TagGenerator.create_provider',
+            'backend.ai_services.structured_prompt.TagGenerator.create_provider',
             classmethod(lambda cls, *a, **k: pytest.fail('should not create provider')),
         )
 
@@ -89,7 +89,7 @@ class TestRunStructuredPrompt:
         from backend.routes.ai import _run_structured_prompt
 
         provider = self._provider(content='  内容  ')
-        monkeypatch.setattr('backend.routes.ai.TagGenerator.create_provider',
+        monkeypatch.setattr('backend.ai_services.structured_prompt.TagGenerator.create_provider',
                             classmethod(lambda cls, *a, **k: provider))
 
         result = _run_structured_prompt(ENABLED_CONFIG, 'system', 'user',
@@ -112,7 +112,7 @@ class TestRunStructuredPrompt:
         from backend.routes.ai import _run_structured_prompt
 
         provider = self._provider()
-        monkeypatch.setattr('backend.routes.ai.TagGenerator.create_provider',
+        monkeypatch.setattr('backend.ai_services.structured_prompt.TagGenerator.create_provider',
                             classmethod(lambda cls, *a, **k: provider))
 
         _run_structured_prompt(ENABLED_CONFIG, 's', 'u',
@@ -124,7 +124,7 @@ class TestRunStructuredPrompt:
         from backend.routes.ai import _run_structured_prompt
 
         provider = self._provider(client=False)
-        monkeypatch.setattr('backend.routes.ai.TagGenerator.create_provider',
+        monkeypatch.setattr('backend.ai_services.structured_prompt.TagGenerator.create_provider',
                             classmethod(lambda cls, *a, **k: provider))
 
         result = _run_structured_prompt(ENABLED_CONFIG, 's', 'u')

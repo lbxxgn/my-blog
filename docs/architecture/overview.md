@@ -707,7 +707,7 @@ app = create_app({'TESTING': True, 'DATABASE_URL': 'sqlite:///:memory:'})
 生产环境的异步任务写入 SQLite `background_tasks` 表，由每个进程内的 worker 抢占执行：
 
 - 入队：`backend/services/task_queue.py::enqueue(kind, payload, dedupe_key=..., priority=...)`
-- 支持任务类型：`review_weekly`、`ai_title`、`embedding`、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`，以及智能体平台的 `agent_briefing`、`agent_reminder`、`agent_scheduled_task`
+- 支持任务类型：由 `task_queue.TASK_HANDLERS` 注册表统一管理（`review_weekly`、`ai_title`、`embedding`、`companion_observe`、`companion_consolidate`、`companion_backfill_batch`、`companion_profile`、`companion_monthly`、`companion_proactive`、`companion_memory_reflect`、`companion_memory_dream`，以及智能体平台的 `agent_briefing`、`agent_reminder`、`agent_scheduled_task`）；分发器只调用 `services` / `tasks`，不反向导入 `routes`
 - 去重：`dedupe_key` + 部分唯一索引（仅 `pending`/`running` 生效；重复入队返回 `None` 并只记 `DEBUG` 日志）
 - 优先级与租约回收：033 引入 `priority`（数值大先领）与 `running` 租约超时回收重排；失败按退避策略重试，超过 `max_attempts` 置为 `failed`
 - 定时调度：Web 进程默认内嵌 `agent-scheduler` 每分钟扫提醒、简报、自定义周期任务与低频主动接话（也可外部 cron 执行 `scripts/agent_scheduler.py --once --drain`）

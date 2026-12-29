@@ -8,7 +8,7 @@ from werkzeug.datastructures import FileStorage
 
 from backend.utils import hdr as hdr_utils
 from backend.utils.image_upload import prepare_image_upload, store_image_upload
-from backend.routes import blog as blog_routes
+from backend.services import post_media as post_media
 
 
 HEIC_GAIN_MAP_MARKER = b'urn:com:apple:photo:2020:aux:hdrgainmap'
@@ -94,16 +94,16 @@ class TestHdrUpload:
 
 class TestPostImageMarkup:
     def test_adds_srcset_and_sizes(self, monkeypatch):
-        monkeypatch.setattr(blog_routes, 'get_optimized_image_url',
+        monkeypatch.setattr(post_media, 'get_optimized_image_url',
                             lambda url, size='medium': '/static/uploads/optimized/aaa111_large.webp')
         monkeypatch.setattr(
-            blog_routes, 'get_optimized_srcset',
+            post_media, 'get_optimized_srcset',
             lambda url: '/static/uploads/optimized/aaa111_medium.webp 600w, '
                         '/static/uploads/optimized/aaa111_large.webp 1200w')
-        monkeypatch.setattr(blog_routes, 'get_hdr_source_url', lambda url: None)
-        monkeypatch.setattr(blog_routes, 'get_image_dimensions', lambda url: (600, 400))
+        monkeypatch.setattr(post_media, 'get_hdr_source_url', lambda url: None)
+        monkeypatch.setattr(post_media, 'get_image_dimensions', lambda url: (600, 400))
 
-        html = blog_routes.rewrite_post_image_sources(
+        html = post_media.rewrite_post_image_sources(
             '<p><img src="/static/uploads/images/aaa111.jpg" alt="demo"></p>')
 
         assert 'srcset="/static/uploads/optimized/aaa111_medium.webp 600w' in html
@@ -114,7 +114,7 @@ class TestPostImageMarkup:
 
     def test_tall_image_uses_real_widths_for_srcset(self, tmp_path, monkeypatch):
         """竖图缩略后实际宽度远小于档位名义宽度，srcset 必须写真实宽度。"""
-        monkeypatch.setattr(blog_routes, 'BASE_DIR', tmp_path)
+        monkeypatch.setattr(post_media, 'BASE_DIR', tmp_path)
         optimized_dir = tmp_path / 'static' / 'uploads' / 'optimized'
         optimized_dir.mkdir(parents=True)
         image_hash = 'abc123de'
@@ -122,7 +122,7 @@ class TestPostImageMarkup:
             Image.new('RGB', dims, (200, 220, 240)).save(
                 optimized_dir / f'{image_hash}_{size}.webp', 'WEBP')
 
-        html = blog_routes._upgrade_img_tag(
+        html = post_media._upgrade_img_tag(
             f'<img src="/static/uploads/optimized/{image_hash}_medium.webp" alt="">')
 
         assert ' 185w' in html and ' 370w' in html and ' 591w' in html
@@ -130,15 +130,15 @@ class TestPostImageMarkup:
         assert 'sizes="min(680px, calc(100vw - 32px), 591px)"' in html
 
     def test_hdr_source_wrapped_in_picture(self, monkeypatch):
-        monkeypatch.setattr(blog_routes, 'get_optimized_image_url',
+        monkeypatch.setattr(post_media, 'get_optimized_image_url',
                             lambda url, size='medium': '/static/uploads/optimized/aaa222_medium.webp')
-        monkeypatch.setattr(blog_routes, 'get_optimized_srcset', lambda url: '')
+        monkeypatch.setattr(post_media, 'get_optimized_srcset', lambda url: '')
         monkeypatch.setattr(
-            blog_routes, 'get_hdr_source_url',
+            post_media, 'get_hdr_source_url',
             lambda url: ('/static/uploads/images/aaa222-hdr.heic', 'image/heic'))
-        monkeypatch.setattr(blog_routes, 'is_panorama_image', lambda url: False)
+        monkeypatch.setattr(post_media, 'is_panorama_image', lambda url: False)
 
-        html = blog_routes.rewrite_post_image_sources(
+        html = post_media.rewrite_post_image_sources(
             '<p><img src="/static/uploads/images/aaa222.jpg" alt="hdr"></p>')
 
         assert '<picture class="post-media-picture">' in html
@@ -146,19 +146,19 @@ class TestPostImageMarkup:
         assert '/static/uploads/optimized/aaa222_medium.webp' in html
 
     def test_panorama_gets_controls(self, monkeypatch):
-        monkeypatch.setattr(blog_routes, 'get_optimized_image_url',
+        monkeypatch.setattr(post_media, 'get_optimized_image_url',
                             lambda url, size='medium': '/static/uploads/optimized/aaa333_medium.webp')
-        monkeypatch.setattr(blog_routes, 'get_optimized_srcset', lambda url: '')
-        monkeypatch.setattr(blog_routes, 'get_hdr_source_url', lambda url: None)
-        monkeypatch.setattr(blog_routes, 'is_panorama_image', lambda url: True)
+        monkeypatch.setattr(post_media, 'get_optimized_srcset', lambda url: '')
+        monkeypatch.setattr(post_media, 'get_hdr_source_url', lambda url: None)
+        monkeypatch.setattr(post_media, 'is_panorama_image', lambda url: True)
 
-        html = blog_routes.rewrite_post_image_sources(
+        html = post_media.rewrite_post_image_sources(
             '<p><img src="/static/uploads/images/aaa333.jpg"></p>')
 
         assert 'controls' in html
 
     def test_is_panorama_image_by_ratio(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(blog_routes, 'BASE_DIR', tmp_path)
+        monkeypatch.setattr(post_media, 'BASE_DIR', tmp_path)
         images = tmp_path / 'static' / 'uploads' / 'images'
         images.mkdir(parents=True)
 
@@ -167,6 +167,6 @@ class TestPostImageMarkup:
         normal = images / 'normal.jpg'
         Image.new('RGB', (800, 600), (0, 0, 0)).save(normal, format='JPEG')
 
-        assert blog_routes.is_panorama_image('/static/uploads/images/pano.jpg') is True
-        assert blog_routes.is_panorama_image('/static/uploads/images/normal.jpg') is False
-        assert blog_routes.is_panorama_image('/static/uploads/images/nope.jpg') is False
+        assert post_media.is_panorama_image('/static/uploads/images/pano.jpg') is True
+        assert post_media.is_panorama_image('/static/uploads/images/normal.jpg') is False
+        assert post_media.is_panorama_image('/static/uploads/images/nope.jpg') is False

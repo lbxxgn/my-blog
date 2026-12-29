@@ -60,8 +60,8 @@ def _public_journal(entry):
 
 
 def _migration_warning():
-    from backend.routes.companion.pages import _pending_migration_versions
-    return _pending_migration_versions()
+    from backend.migrations import pending_versions
+    return pending_versions()
 
 
 @agent_bp.route('/agent')
