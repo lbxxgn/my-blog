@@ -138,9 +138,8 @@ tail -50 logs/error.log
 # 重新生成 manifest
 python3 scripts/generate_manifest.py
 
-# 重启应用
-lsof -ti:5001 | xargs kill -9
-./scripts/upgrade.sh  # 只执行启动部分
+# 重启应用（使用 systemd 部署时不要用 kill -9 杀端口进程，以免与自动重启机制冲突）
+systemctl restart simple-blog
 ```
 
 **Q: 新版知识库编辑器空白？**
