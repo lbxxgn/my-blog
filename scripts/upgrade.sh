@@ -72,6 +72,34 @@ create_backup_dir() {
     mkdir -p "$BACKUP_DIR"
 }
 
+# 每次升级都会整份复制 uploads，历史 upgrade_* 目录只进不出会快速吃满磁盘；
+# 默认只保留最新 5 个（可用 UPGRADE_BACKUP_RETENTION 覆盖，最少 1 个），当前 BACKUP_DIR 永不删除。
+cleanup_old_upgrade_backups() {
+    local keep="${UPGRADE_BACKUP_RETENTION:-5}"
+    if ! [[ "$keep" =~ ^[0-9]+$ ]] || [ "$keep" -lt 1 ]; then
+        keep=5
+    fi
+    local idx=0 dir
+    while IFS= read -r dir; do
+        idx=$((idx + 1))
+        if [ "$idx" -le "$keep" ]; then
+            continue
+        fi
+        case "$dir" in
+            "$PROJECT_ROOT"/backups/upgrade_*)
+                if [ -d "$dir" ] && [ "$dir" != "$BACKUP_DIR" ]; then
+                    if rm -rf -- "$dir"; then
+                        log "清理旧升级备份目录: $(basename "$dir")"
+                    else
+                        log_warning "清理旧升级备份失败: $dir"
+                    fi
+                fi
+                ;;
+        esac
+    done < <(ls -1dt "$PROJECT_ROOT"/backups/upgrade_* 2>/dev/null)
+    return 0
+}
+
 # 检查环境
 check_environment() {
     log "检查运行环境..."
@@ -335,17 +363,19 @@ verify_upgrade() {
             log_info "✓ systemd 服务运行正常，端口5001监听中"
         else
             log_error "systemd 服务未处于 active 或端口5001未监听"
-            ((errors++))
+            errors=$((errors + 1))
         fi
     elif ! lsof -ti:5001 > /dev/null 2>&1; then
         log_error "应用未在端口5001运行"
-        ((errors++))
+        errors=$((errors + 1))
     else
         log_info "✓ 应用运行正常"
     fi
 
     # 2. 检查数据库表
-    source .venv/bin/activate
+    if [ -f .venv/bin/activate ]; then
+        source .venv/bin/activate
+    fi
     export DATABASE_URL="${DATABASE_URL:-sqlite:///db/simple_blog.db}"
 
     tables_exist=$(python3 -c "
@@ -367,21 +397,21 @@ print(count)
         log_info "✓ 数据库表已创建"
     else
         log_error "数据库表未正确创建"
-        ((errors++))
+        errors=$((errors + 1))
     fi
 
     # 3. 检查manifest文件
     if [ -f "$PROJECT_ROOT/static/manifest.json" ]; then
-        manifest_count=$(python3 -c "import json; print(len(json.load(open('static/manifest.json'))))" 2>/dev/null || echo "0")
+        manifest_count=$(python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))))" "$PROJECT_ROOT/static/manifest.json" 2>/dev/null || echo "0")
         if [ "$manifest_count" -gt 0 ]; then
             log_info "✓ Manifest已生成 ($manifest_count 个资源)"
         else
             log_error "Manifest文件为空或无效"
-            ((errors++))
+            errors=$((errors + 1))
         fi
     else
         log_error "Manifest文件不存在"
-        ((errors++))
+        errors=$((errors + 1))
     fi
 
     # 4. 检查静态资源可访问性
@@ -406,7 +436,7 @@ print(count)
             log_info "✓ $file"
         else
             log_error "✗ $file 缺失"
-            ((errors++))
+            errors=$((errors + 1))
         fi
     done
 
@@ -494,6 +524,7 @@ EOF
     # 0. 创建备份目录（必须先创建，否则日志无法写入）
     mkdir -p "$BACKUP_DIR"
     touch "$LOG_FILE"
+    cleanup_old_upgrade_backups
 
     log "开始升级流程..."
     log "日志文件: $LOG_FILE"

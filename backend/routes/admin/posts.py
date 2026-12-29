@@ -169,6 +169,7 @@ def admin_dashboard():
             category_id=category_id, type=type_filter, post_type='blog',
             q=query or None, status=status_filter or None,
             access_level=access_filter or None, author_id=author_filter,
+            viewer_user_id=session.get('user_id'), viewer_role=session.get('role'),
         )
 
     posts_data = _load_posts(page)

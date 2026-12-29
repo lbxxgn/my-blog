@@ -70,7 +70,7 @@ def upgrade_env(tmp_path):
     real_sleep = shutil.which('sleep')
     nohup_fast_stub = f'''#!/usr/bin/env bash
 echo "NOHUP CALLED: $@" >> "$FAKE_DIR/nohup.log"
-exec {real_sleep} 0.05
+exec {real_sleep} 2
 '''
     scripts = {
         'systemctl': SYSTEMCTL_STUB,
@@ -188,7 +188,27 @@ def test_verify_rejects_orphan_port_owner_when_unit_failed(upgrade_env):
     (fake / 'active').write_text('0')
     (fake / 'port_pids').write_text('99999\n')
 
-    proc = run_functions(env, 'verify_upgrade; echo "RC=$?"')
+    proj = fake / 'proj'
+    (proj / 'static').mkdir(parents=True)
+    (proj / 'static' / 'manifest.json').write_text('{"x": 1}', encoding='utf-8')
+    for rel in (
+        'static/js/shortcuts.js',
+        'static/js/draft-sync.js',
+        'backend/models/draft.py',
+        'backend/routes/drafts.py',
+        'backend/tasks/image_optimization_task.py',
+    ):
+        p = proj / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch()
+
+    body = (
+        f'PROJECT_ROOT={shlex.quote(str(proj))}\n'
+        'export PROJECT_ROOT\n'
+        'python3() { echo 2; }\n'
+        'verify_upgrade; echo "RC=$?"'
+    )
+    proc = run_functions(env, body)
 
     assert 'RC=1' in proc.stdout, proc.stdout + proc.stderr
     assert 'systemd 服务未处于 active' in proc.stdout
@@ -214,3 +234,59 @@ def test_no_unit_falls_back_to_nohup_branch(upgrade_env):
                 flask_log.unlink(missing_ok=True)
             elif flask_log.read_bytes() != before:
                 flask_log.write_bytes(before)
+
+
+def test_cleanup_old_upgrade_backups_keeps_latest_n(upgrade_env):
+    env, fake = upgrade_env
+    proj = fake / 'proj'
+    backups_dir = proj / 'backups'
+    backups_dir.mkdir(parents=True)
+    for i in range(8):
+        d = backups_dir / f'upgrade_2026120{i + 1}_000000'
+        d.mkdir()
+        # 明确设置递增 mtime，避免文件名排序与 ls -t 差异
+        ts = 1700000000 + i * 1000
+        os.utime(d, (ts, ts))
+
+    current = backups_dir / 'upgrade_20261208_000000'
+    proc = run_functions(
+        env,
+        f'PROJECT_ROOT={shlex.quote(str(proj))}\n'
+        f'BACKUP_DIR={shlex.quote(str(current))}\n'
+        'export UPGRADE_BACKUP_RETENTION=5\n'
+        'cleanup_old_upgrade_backups; echo "RC=$?"',
+    )
+
+    assert 'RC=0' in proc.stdout, proc.stdout + proc.stderr
+    remaining = sorted(p.name for p in backups_dir.iterdir())
+    assert remaining == [
+        'upgrade_20261204_000000',
+        'upgrade_20261205_000000',
+        'upgrade_20261206_000000',
+        'upgrade_20261207_000000',
+        'upgrade_20261208_000000',
+    ]
+
+
+def test_cleanup_never_deletes_current_backup_dir(upgrade_env):
+    env, fake = upgrade_env
+    proj = fake / 'proj'
+    backups_dir = proj / 'backups'
+    backups_dir.mkdir(parents=True)
+    # 当前目录故意设为最旧的 mtime，验证 guard 依然不删它
+    old_current = backups_dir / 'upgrade_20260101_000000'
+    old_current.mkdir()
+    os.utime(old_current, (1, 1))
+    newer = backups_dir / 'upgrade_20261201_000000'
+    newer.mkdir()
+
+    run_functions(
+        env,
+        f'PROJECT_ROOT={shlex.quote(str(proj))}\n'
+        f'BACKUP_DIR={shlex.quote(str(old_current))}\n'
+        'export UPGRADE_BACKUP_RETENTION=1\n'
+        'cleanup_old_upgrade_backups',
+    )
+
+    assert old_current.exists(), '当前 BACKUP_DIR 被误删'
+    assert newer.exists(), '最新 1 个备份目录被误删'
