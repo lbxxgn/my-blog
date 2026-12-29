@@ -1,48 +1,76 @@
 {% extends "base.html" %}
 
-{% block title %}日常速记与个人智能体 - {{ site_name }}{% endblock %}
+{% block title %}日常随记 - {{ site_name }}{% endblock %}
 {% block page_type %}agent{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="{{ static_file('css/companion.css') }}">
 <style>
-.agent-shell { max-width: 1240px; margin: 0 auto; padding: 20px 16px 60px; }
-.agent-topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
-.agent-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.agent-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
-.agent-card { background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e5e7eb); border-radius: 14px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
-.agent-card h2 { margin: 0 0 6px; font-size: 1.12rem; }
-.agent-card h3 { margin: 14px 0 8px; font-size: 0.95rem; }
-.agent-muted { color: var(--text-secondary, #666); font-size: 0.85rem; line-height: 1.6; }
-.agent-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 0.88rem; }
-.agent-field input, .agent-field select, .agent-field textarea, .agent-inline-row input, .agent-inline-row select {
-    padding: 8px 10px; border: 1px solid var(--border-color, #d5d9e0); border-radius: 8px; font-size: 0.92rem;
-    background: var(--input-bg, #fff); color: var(--text-color, #222); font-family: inherit;
+.agent-shell { max-width: 960px; margin: 0 auto; padding: 14px 14px calc(40px + env(safe-area-inset-bottom, 0px)); }
+.agent-topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.agent-topbar h1 { margin: 0; font-size: 1.35rem; }
+.agent-muted { color: var(--text-secondary, #666); font-size: 0.84rem; line-height: 1.6; }
+.agent-tabs { position: sticky; top: 6px; z-index: 10; display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e2e5ea); box-shadow: 0 2px 8px rgba(0,0,0,.04); margin-bottom: 14px; }
+.agent-tab-btn { flex: 1; min-height: 42px; border: 0; background: transparent; color: var(--text-secondary, #555); border-radius: 9px; font-size: 15px; font-weight: 500; cursor: pointer; }
+.agent-tab-btn.active { background: var(--primary-color, #3498db); color: #fff; font-weight: 600; }
+.agent-tab-badge { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; font-size: 12px; background: #e67e22; color: #fff; }
+[hidden] { display: none !important; }
+
+.agent-card { background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e5e7eb); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+.agent-card h2 { margin: 0 0 8px; font-size: 1.05rem; }
+.agent-card h3 { margin: 14px 0 8px; font-size: 0.94rem; }
+.agent-input, .agent-field input, .agent-field select, .agent-field textarea, .agent-inline-row input, .agent-inline-row select {
+    font-size: 16px; padding: 10px 12px; border: 1px solid var(--border-color, #d5d9e0); border-radius: 10px;
+    background: var(--input-bg, #fff); color: var(--text-color, #222); font-family: inherit; box-sizing: border-box;
 }
-.agent-field textarea { resize: vertical; }
-.agent-inline-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
-.agent-inline-row > input { flex: 1; min-width: 110px; }
-.agent-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border-color, #d5d9e0); background: var(--card-bg, #fff); cursor: pointer; font-size: 0.86rem; }
+.agent-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 42px; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border-color, #d5d9e0); background: var(--card-bg, #fff); color: var(--text-color, #222); cursor: pointer; font-size: 15px; text-decoration: none; }
 .agent-btn.primary { background: var(--primary-color, #3498db); border-color: var(--primary-color, #3498db); color: #fff; }
-.agent-btn.danger { color: #c0392b; }
+.agent-btn.big { min-height: 46px; font-size: 16px; font-weight: 600; }
+.agent-btn.small { min-height: 34px; padding: 5px 11px; font-size: 13px; border-radius: 8px; }
 .agent-btn:disabled { opacity: .55; cursor: not-allowed; }
-.agent-btn.is-recording { background: #e74c3c !important; border-color: #e74c3c !important; color: #fff !important; }
-.agent-item { border-top: 1px solid var(--border-color, #eee); padding: 10px 0; font-size: 0.9rem; }
-.agent-item:first-child { border-top: 0; }
-.agent-item-meta { font-size: 0.78rem; color: var(--text-secondary, #777); margin-bottom: 4px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.agent-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 0.74rem; background: rgba(52,152,219,.12); color: var(--primary-color, #3498db); }
+.agent-status { min-height: 20px; font-size: 14px; color: var(--text-secondary, #666); margin-top: 8px; }
+.agent-more { margin-top: 8px; font-size: 14px; color: var(--text-secondary, #666); }
+.agent-more summary { cursor: pointer; padding: 4px 0; }
+.agent-more-body { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.agent-more-body input { flex: 1; min-width: 120px; }
+
+.agent-launch-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.agent-date-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.agent-date-bar .date-mid { display: flex; align-items: center; gap: 6px; flex: 1; justify-content: center; min-width: 170px; }
+.agent-date-bar input[type="date"] { font-size: 16px; padding: 6px 8px; border: 1px solid var(--border-color, #d5d9e0); border-radius: 8px; background: var(--input-bg, #fff); color: var(--text-color, #222); }
+
+.agent-item { padding: 12px 0; border-bottom: 1px solid var(--border-color, #eee); }
+.agent-item:last-child { border-bottom: 0; padding-bottom: 4px; }
+.agent-item-meta { font-size: 12.5px; color: var(--text-secondary, #777); margin-bottom: 5px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.agent-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px; background: rgba(52,152,219,.12); color: var(--primary-color, #3498db); }
+.agent-badge.private { background: rgba(230,126,34,.14); color: #d35400; }
 .agent-badge.proposed { background: rgba(230,126,34,.15); color: #d35400; }
-.agent-text { white-space: pre-wrap; line-height: 1.65; word-break: break-word; }
-.agent-goal-bar { height: 6px; background: rgba(0,0,0,.08); border-radius: 4px; overflow: hidden; margin: 6px 0; }
+.agent-text { font-size: 16px; line-height: 1.68; white-space: pre-wrap; word-break: break-word; }
+.agent-raw { margin-top: 6px; font-size: 13px; color: var(--text-secondary, #666); }
+.agent-raw summary { cursor: pointer; display: inline-block; padding: 3px 0; }
+.agent-raw div { margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.07); white-space: pre-wrap; }
+.agent-item-ops { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.agent-inline-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.agent-inline-row > input { flex: 1; min-width: 120px; }
+.agent-check-row { display: flex; align-items: center; gap: 8px; min-height: 38px; font-size: 15px; flex-wrap: wrap; margin-bottom: 6px; }
+.agent-check-row input[type="checkbox"] { width: 18px; height: 18px; margin: 0; }
+.agent-check-row input[type="time"] { font-size: 16px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border-color, #d5d9e0); }
+.agent-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 14px; }
+.agent-goal-bar { height: 6px; background: rgba(127,127,127,.15); border-radius: 4px; overflow: hidden; margin: 6px 0; }
 .agent-goal-bar > div { height: 100%; background: var(--primary-color, #3498db); }
-.agent-status { min-height: 20px; font-size: 0.85rem; color: var(--text-secondary, #666); margin-top: 6px; }
-.agent-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-.agent-table th, .agent-table td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--border-color, #eee); vertical-align: top; }
-.agent-summary-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.agent-summary-pills span { padding: 5px 10px; border-radius: 8px; background: rgba(127,127,127,.08); font-size: 0.82rem; }
-.agent-preview { margin-top: 10px; padding: 12px; border-radius: 10px; background: rgba(127,127,127,.06); white-space: pre-wrap; font-size: 0.9rem; line-height: 1.65; max-height: 360px; overflow-y: auto; }
-.agent-migrate-banner { margin-bottom: 16px; padding: 12px 16px; border-radius: 10px; background: rgba(230,126,34,.12); border: 1px solid rgba(230,126,34,.4); }
-@media (max-width: 980px) { .agent-grid-3, .agent-grid-2 { grid-template-columns: 1fr; } }
+.agent-details-card { background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e5e7eb); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+.agent-details-card > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.agent-details-body { margin-top: 12px; }
+.agent-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.agent-table th, .agent-table td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--border-color, #eee); vertical-align: top; }
+.agent-summary-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.agent-summary-pills span { padding: 4px 8px; border-radius: 8px; background: rgba(127,127,127,.09); font-size: 12.5px; }
+.agent-preview { margin-top: 10px; padding: 12px; border-radius: 10px; background: rgba(127,127,127,.06); white-space: pre-wrap; font-size: 15px; line-height: 1.65; max-height: 340px; overflow-y: auto; }
+.agent-migrate-banner { margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; background: rgba(230,126,34,.12); border: 1px solid rgba(230,126,34,.4); font-size: 14px; }
+
+.agent-focus-col { max-width: 760px; margin: 0 auto; }
+.agent-two-col { display: grid; grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 880px) { .agent-two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 {% endblock %}
 
@@ -60,167 +88,168 @@
 
     <div class="agent-topbar">
         <div>
-            <h1 style="margin:0 0 4px;font-size:1.45rem;">日常速记与个人智能体</h1>
-            <p class="agent-muted" style="margin:0;">随手记下今天发生的事（文字或语音），伴侣会在这里和你一起复盘、推进目标、按约定提醒。</p>
+            <h1>日常随记</h1>
+            <div class="agent-muted">和手机底部「+」用的是同一个记录入口。私密随记会带「私密」标出现在你自己的首页，别人看不到。</div>
         </div>
-        <div class="agent-inline-row" style="margin:0;">
-            <a class="agent-btn primary" href="{{ url_for('companion.companion_page') }}">去和{{ companion_name }}深聊 →</a>
-            <a class="agent-btn" href="{{ url_for('companion.companion_admin_page') }}">人设与记忆设置</a>
-        </div>
+        <a class="agent-btn small" href="{{ url_for('companion.companion_page') }}">去和{{ companion_name }}聊聊 →</a>
     </div>
 
     {% if migration_pending %}
     <div class="agent-migrate-banner">
         <strong>数据库迁移尚未执行（{{ migration_pending|length }} 项，最新：{{ migration_pending[-1] }}）。</strong>
-        事件流、目标、定时提醒与审计表尚未建好，请先执行 <code>.venv/bin/python -m backend.migrations</code> 并重启服务。
+        请先执行 <code>.venv/bin/python -m backend.migrations</code> 并重启服务后再使用。
     </div>
     {% else %}
-    {% if not companion_enabled %}
-    <p class="agent-muted">提示：伴侣总开关当前未开启。日常速记、目标与提醒仍可正常使用；若希望伴侣在对话中记住并主动使用这些内容，请到「人设与记忆设置」开启伴侣。</p>
-    {% endif %}
 
-    <div class="agent-grid-3">
-        <!-- 速记录入 -->
-        <section class="agent-card">
-            <h2>随手记一笔</h2>
-            <p class="agent-muted">记此刻发生的事、计划或想法。文字直接入库；语音先转写原文，再做轻整理（原文永远保留）。</p>
-            <label class="agent-field">
-                <span>内容</span>
-                <textarea id="journal-input" rows="5" maxlength="10000" placeholder="例如：上午把检索调通了，下午开会被打断三次，晚上不想再复盘工作了…"></textarea>
-            </label>
-            <div class="agent-inline-row">
-                <select id="journal-kind">
-                    <option value="moment">此刻片段</option>
-                    <option value="daily">今日总结</option>
-                    <option value="review">复盘</option>
-                    <option value="decision">决定</option>
-                </select>
-                <input type="text" id="journal-mood" placeholder="心情（可选）" maxlength="20" style="max-width:130px;">
-            </div>
-            <div class="agent-inline-row">
-                <button type="button" class="agent-btn primary" id="journal-save-btn">记下来</button>
-                <button type="button" class="agent-btn" id="journal-voice-btn">🎙 开始录音</button>
-            </div>
-            <div class="agent-status" id="journal-input-status"></div>
-
-            <h3>设一个未来提醒</h3>
-            <div class="agent-field">
-                <input type="text" id="reminder-content" placeholder="提醒我要做什么（如：起身喝水 / 给妈妈打电话）">
-            </div>
-            <div class="agent-inline-row">
-                <input type="datetime-local" id="reminder-time">
-                <button type="button" class="agent-btn" id="reminder-add-btn">设提醒</button>
-            </div>
-            <div id="reminders-list"></div>
-        </section>
-
-        <!-- 时间线 -->
-        <section class="agent-card">
-            <div class="agent-inline-row" style="justify-content:space-between;">
-                <h2 style="margin:0;">当天事件流</h2>
-                <div class="agent-inline-row" style="margin:0;">
-                    <input type="date" id="journal-date" value="{{ today }}">
-                    <button type="button" class="agent-btn" id="journal-reload-btn">刷新</button>
-                </div>
-            </div>
-            <p class="agent-muted">按本地日期展示你亲手记下的原始事件流（永不覆盖原文，整理文本可编辑）。</p>
-            <div id="journal-list"></div>
-        </section>
-
-        <!-- 目标 -->
-        <section class="agent-card">
-            <h2>目标与进展</h2>
-            <p class="agent-muted">智能体提出的目标会以「待确认提案」出现在这里，只有你确认后才会正式启用。</p>
-            <div id="goals-list"></div>
-            <h3>新建目标</h3>
-            <div class="agent-field">
-                <input type="text" id="goal-title" placeholder="目标标题（如：每周完成 3 次深度写作）" maxlength="100">
-            </div>
-            <div class="agent-inline-row">
-                <select id="goal-horizon">
-                    <option value="quarter">本季度</option>
-                    <option value="month">本月</option>
-                    <option value="year">今年</option>
-                </select>
-                <input type="number" id="goal-target" placeholder="目标值(可选)" step="any" style="width:110px;">
-                <input type="text" id="goal-metric" placeholder="单位(如 次)" style="width:90px;">
-                <button type="button" class="agent-btn" id="goal-add-btn">新建</button>
-            </div>
-        </section>
+    <div class="agent-tabs" role="tablist" aria-label="随记功能切换">
+        <button type="button" class="agent-tab-btn active" role="tab" aria-selected="true" data-agent-tab="note">随记时间线</button>
+        <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-agent-tab="goals">
+            目标与提醒<span class="agent-tab-badge" data-goals-badge hidden>0</span>
+        </button>
+        <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-agent-tab="settings">简报与设置</button>
     </div>
 
-    <div class="agent-grid-2">
-        <!-- 定时简报与推送 -->
-        <section class="agent-card">
-            <h2>定时简报与离线推送</h2>
-            <p class="agent-muted">无需打开网页：到点自动后台生成，写入伴侣对话流，并按下面配置的渠道推送到手机/IM。</p>
-            <div class="agent-inline-row">
-                <label><input type="checkbox" id="pref-morning-enabled"> 早间简报</label>
+    <section class="agent-panel agent-focus-col" data-agent-panel="note" role="tabpanel">
+        <div class="agent-card agent-launch-card">
+            <div>
+                <strong style="font-size:16px;">想记点什么？</strong>
+                <div class="agent-muted">打字或语音都在统一的速记框里；手机上直接点底部「+」也可以。</div>
+            </div>
+            <button type="button" class="agent-btn primary big" id="open-quick-note-btn">+ 记一笔 / 语音</button>
+        </div>
+
+        <div class="agent-card">
+            <div class="agent-date-bar">
+                <button type="button" class="agent-btn small" id="journal-prev-day">‹ 前一天</button>
+                <div class="date-mid">
+                    <input type="date" id="journal-date" value="{{ today }}" aria-label="查看日期">
+                    <button type="button" class="agent-btn small" id="journal-today-btn">今天</button>
+                </div>
+                <button type="button" class="agent-btn small" id="journal-next-day">后一天 ›</button>
+            </div>
+            <div class="agent-muted" id="journal-count-label" style="margin-bottom:6px;"></div>
+            <div id="journal-list"></div>
+            <div class="agent-status" id="journal-input-status"></div>
+        </div>
+    </section>
+
+    <section class="agent-panel" data-agent-panel="goals" role="tabpanel" hidden>
+        <div class="agent-two-col">
+            <div class="agent-card" style="margin-bottom:0;">
+                <h2>目标与进展</h2>
+                <p class="agent-muted">伴侣提出的目标会以「待确认」出现在这里，你确认后才正式启用。</p>
+                <div id="goals-list"></div>
+                <details class="agent-more">
+                    <summary>手动新建一个目标</summary>
+                    <div style="margin-top:8px;">
+                        <div class="agent-field">
+                            <input type="text" id="goal-title" placeholder="目标标题（如：每周 3 次深度写作）" maxlength="100">
+                        </div>
+                        <div class="agent-inline-row">
+                            <select id="goal-horizon" style="min-width:96px;">
+                                <option value="quarter">本季度</option>
+                                <option value="month">本月</option>
+                                <option value="year">今年</option>
+                            </select>
+                            <input type="number" id="goal-target" placeholder="目标值" step="any" style="max-width:96px;">
+                            <input type="text" id="goal-metric" placeholder="单位" style="max-width:86px;">
+                            <button type="button" class="agent-btn small" id="goal-add-btn">新建</button>
+                        </div>
+                    </div>
+                </details>
+            </div>
+
+            <div class="agent-card" style="margin-bottom:0;">
+                <h2>定时提醒</h2>
+                <p class="agent-muted">到点会发在伴侣对话流里；配了推送后也会推到手机。</p>
+                <div class="agent-field">
+                    <input type="text" id="reminder-content" placeholder="提醒我做什么">
+                </div>
+                <div class="agent-inline-row">
+                    <input type="datetime-local" id="reminder-time">
+                    <button type="button" class="agent-btn small primary" id="reminder-add-btn">设提醒</button>
+                </div>
+                <div id="reminders-list" style="margin-top:8px;"></div>
+            </div>
+        </div>
+    </section>
+
+    <section class="agent-panel" data-agent-panel="settings" role="tabpanel" hidden>
+        <div class="agent-card">
+            <h2>定时简报与手机推送</h2>
+            <p class="agent-muted">开启后每天到点自动发；不配外部推送也会在伴侣对话里看到。</p>
+            <label class="agent-check-row">
+                <input type="checkbox" id="pref-morning-enabled"> <span>早间简报</span>
                 <input type="time" id="pref-morning-time" value="{{ prefs.morning_briefing_time }}">
-            </div>
-            <div class="agent-inline-row">
-                <label><input type="checkbox" id="pref-evening-enabled"> 晚间复盘</label>
+            </label>
+            <label class="agent-check-row">
+                <input type="checkbox" id="pref-evening-enabled"> <span>晚间复盘</span>
                 <input type="time" id="pref-evening-time" value="{{ prefs.evening_review_time }}">
-            </div>
-            <div class="agent-inline-row">
-                <label><input type="checkbox" id="pref-weekly-enabled"> 周度成长审计（每周日晚 20:00，自动存入知识库）</label>
-            </div>
-            <hr style="border:0;border-top:1px solid var(--border-color,#eee);margin:12px 0;">
-            <div class="agent-inline-row">
-                <label>离线推送渠道：</label>
-                <select id="pref-notify-provider">
-                    <option value="">仅应用内（不推外部）</option>
-                    <option value="serverchan">Server酱（微信）</option>
+            </label>
+            <label class="agent-check-row">
+                <input type="checkbox" id="pref-weekly-enabled"> <span>周度成长审计（周日 20:00，存进知识库）</span>
+            </label>
+
+            <div class="agent-field" style="margin-top:10px;">
+                <span>手机推送渠道</span>
+                <select id="pref-notify-provider" class="agent-input">
+                    <option value="">仅应用内（不发外部消息）</option>
+                    <option value="serverchan">Server酱（微信收）</option>
                     <option value="telegram">Telegram Bot</option>
                     <option value="webhook">自定义 Webhook</option>
                 </select>
             </div>
             <div class="agent-field">
-                <input type="text" id="pref-webhook-url" value="{{ prefs.notify_webhook_url }}" placeholder="Server酱 SendKey 或完整 URL / Telegram Bot Token / 自定义 Webhook URL">
+                <input type="text" id="pref-webhook-url" class="agent-input" value="{{ prefs.notify_webhook_url }}" placeholder="Server酱 SendKey 或完整 URL / Telegram Bot Token / Webhook URL">
             </div>
             <div class="agent-field" id="telegram-chat-wrap" style="display:none;">
-                <input type="text" id="pref-telegram-chat-id" value="{{ prefs.notify_telegram_chat_id }}" placeholder="Telegram chat_id（如 123456789）">
+                <input type="text" id="pref-telegram-chat-id" class="agent-input" value="{{ prefs.notify_telegram_chat_id }}" placeholder="Telegram chat_id（如 123456789）">
             </div>
             <div class="agent-inline-row">
-                <button type="button" class="agent-btn primary" id="prefs-save-btn">保存简报与推送配置</button>
-                <button type="button" class="agent-btn" id="push-test-btn">发测试推送</button>
+                <button type="button" class="agent-btn small primary" id="prefs-save-btn">保存设置</button>
+                <button type="button" class="agent-btn small" id="push-test-btn">发测试推送</button>
             </div>
             <div class="agent-status" id="prefs-status"></div>
 
             <h3>现在手动跑一次</h3>
             <div class="agent-inline-row">
-                <button type="button" class="agent-btn" data-run-briefing="morning">生成今日简报</button>
-                <button type="button" class="agent-btn" data-run-briefing="evening">生成晚间复盘</button>
-                <button type="button" class="agent-btn" data-run-briefing="weekly">生成本周审计</button>
+                <button type="button" class="agent-btn small" data-run-briefing="morning">生成今日简报</button>
+                <button type="button" class="agent-btn small" data-run-briefing="evening">生成晚间复盘</button>
+                <button type="button" class="agent-btn small" data-run-briefing="weekly">生成本周审计</button>
             </div>
             <div id="briefing-result" class="agent-preview" style="display:none;"></div>
-        </section>
+        </div>
 
-        <!-- 运行审计与模型分层 -->
-        <section class="agent-card">
-            <h2>运行审计与模型分层</h2>
-            <p class="agent-muted">每次对话与后台简报实际调用了哪个模型、花了多少 token、用了哪些工具、哪里报错，都在这里留痕。</p>
-            <div class="agent-summary-pills" id="run-summary-pills"></div>
-            <h3>模型分层与语音识别配置（留空则沿用默认）</h3>
-            <div class="agent-field">
-                <input type="text" id="pref-fast-model" placeholder="fast_model：抽取/反思/重排用的快模型（如 qwen-flash / deepseek-flash）">
+        <details class="agent-details-card">
+            <summary>模型分层与语音识别（高级，默认不用改）</summary>
+            <div class="agent-details-body">
+                <p class="agent-muted">留空则全部沿用你在「AI 设置」里配好的模型。当前语音识别模型：<code>{{ asr_model_name }}</code>。</p>
+                <div class="agent-field">
+                    <input type="text" id="pref-fast-model" class="agent-input" placeholder="fast_model：整理/反思/重排用的快模型（如 qwen-flash）">
+                </div>
+                <div class="agent-field">
+                    <input type="text" id="pref-reason-model" class="agent-input" placeholder="reason_model：周审计/深推理模型（如 deepseek-v4-pro）">
+                </div>
+                <div class="agent-inline-row">
+                    <input type="text" id="pref-asr-model" class="agent-input" value="{{ prefs.asr_model }}" placeholder="ASR 模型（默认 paraformer-v2 或 whisper-1）">
+                    <button type="button" class="agent-btn small" id="model-prefs-save-btn">保存</button>
+                </div>
             </div>
-            <div class="agent-field">
-                <input type="text" id="pref-reason-model" placeholder="reason_model：周审计/复杂推理用的模型（如 deepseek-v4-pro / qwen-max）">
+        </details>
+
+        <details class="agent-details-card">
+            <summary>运行审计与最近调用明细（查看花费和报错）</summary>
+            <div class="agent-details-body">
+                <div class="agent-summary-pills" id="run-summary-pills"></div>
+                <div style="overflow-x:auto;">
+                    <table class="agent-table">
+                        <thead><tr><th>时间</th><th>类型</th><th>模型</th><th>Tokens</th><th>延迟</th><th>工具 / 状态</th></tr></thead>
+                        <tbody id="runs-tbody"></tbody>
+                    </table>
+                </div>
             </div>
-            <div class="agent-inline-row">
-                <input type="text" id="pref-asr-model" value="{{ prefs.asr_model }}" placeholder="ASR 模型（默认 paraformer-v2 或 whisper-1）">
-                <button type="button" class="agent-btn" id="model-prefs-save-btn">保存模型配置</button>
-            </div>
-            <p class="agent-muted">当前语音识别模型：<code>{{ asr_model_name }}</code>（复用 AI 设置的密钥，或用专用 ASR 接口）。</p>
-            <div style="overflow-x:auto;">
-                <table class="agent-table">
-                    <thead><tr><th>时间</th><th>类型</th><th>模型</th><th>Tokens</th><th>延迟</th><th>工具 / 状态</th></tr></thead>
-                    <tbody id="runs-tbody"></tbody>
-                </table>
-            </div>
-        </section>
-    </div>
+        </details>
+    </section>
     {% endif %}
 </div>
 {% endblock %}

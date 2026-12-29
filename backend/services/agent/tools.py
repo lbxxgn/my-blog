@@ -11,10 +11,8 @@ from datetime import datetime
 from backend.models.agent_platform import (
     add_agent_reminder,
     add_goal,
-    add_journal_entry,
     get_agent_reminder,
     get_goal,
-    get_journal_entry,
     list_agent_reminders,
     list_goals,
     update_goal,
@@ -107,7 +105,7 @@ _AGENT_TOOL_DEFS = [
     ),
     _tool(
         'create_journal', TOOL_GROUP_WRITE,
-        '把对方口述的一段日常事件、心情或观察写入“日常记录事件流”（立即持久化、可检索，区别于长期事实记忆）。适合记录今天发生的事、此刻状态或复盘片段。返回 ok=true 后才可以确认已记下。',
+        '把对方口述的日常事件、心情或观察记成一条私密随记（统一存进 posts 笔记体系、默认私密、不进公开博客；用户首页可见带私密标）。适合记录今天发生的事、此刻状态或复盘片段。返回 ok=true 后才可以确认已记下。',
         {
             'content': {'type': 'string', 'description': '整理后的自洽记录正文，保留关键细节与时间线索'},
             'kind': {'type': 'string', 'enum': ['moment', 'daily', 'review', 'decision'], 'description': '默认 moment'},
@@ -234,7 +232,7 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
             user_id, query, scopes=scopes,
             start_date=args.get('start_date') or None,
             end_date=args.get('end_date') or None,
-            limit=limit, viewer_role=viewer_role,
+            limit=limit, viewer_role=viewer_role, include_private_notes=True,
         )
         clean_items = []
         for it in items:
@@ -282,6 +280,7 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
         }
 
     if name == 'create_journal':
+        from backend.services.agent.notes import create_quick_note, get_unified_note_item
         content = str(args.get('content') or '').strip()
         if not content:
             return {'ok': False, 'error': 'content 不能为空'}
@@ -289,18 +288,18 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
         try:
             if entry_date:
                 datetime.strptime(str(entry_date)[:10], '%Y-%m-%d')
-            eid, created = add_journal_entry(
+            eid, created = create_quick_note(
                 user_id, content, entry_date=str(entry_date)[:10] if entry_date else None,
-                kind=str(args.get('kind') or 'moment'),
-                source='agent_chat', mood=str(args.get('mood') or ''),
+                kind=str(args.get('kind') or 'moment'), mood=str(args.get('mood') or ''),
                 tags=args.get('tags') if isinstance(args.get('tags'), list) else None,
+                access_level='private', source='agent_chat',
             )
         except ValueError as exc:
             return {'ok': False, 'error': str(exc)}
-        entry = get_journal_entry(user_id, eid)
+        entry = get_unified_note_item(user_id, eid, origin='post')
         return {
             'ok': True, 'entry_id': eid, 'created': created, 'date': entry['entry_date'],
-            'preview': content[:120],
+            'url': entry.get('url') or '', 'preview': content[:120],
             '_record': {'action': 'journal', 'id': eid, 'content': content[:120], 'created': created},
         }
 

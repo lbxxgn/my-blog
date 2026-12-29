@@ -31,6 +31,53 @@
     <!-- 移动端完整样式 - 只在移动端加载 -->
     <link rel="stylesheet" href="{{ static_file('css/mobile-weibo.css') }}" media="(max-width: 768px)">
 
+    {% if session.get('user_id') %}
+    <style>
+    @media (min-width: 769px) {
+        #mobileEditorOverlay.show { display: block !important; position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 3000; }
+        #mobileEditorPanel.show { display: flex !important; position: fixed; top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(660px, 92vw); height: auto; max-height: 88vh; min-height: 0; border-radius: 16px; z-index: 3001; visibility: visible; opacity: 1; pointer-events: auto; background: var(--card-bg, #fff); color: var(--text-color, #222); box-shadow: 0 20px 60px rgba(0,0,0,.25); padding: 0; overflow: hidden; }
+        #mobileEditorPanel .mobile-editor-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border-color, #e5e7eb); }
+        #mobileEditorPanel .mobile-editor-brand { display: flex; flex-direction: column; align-items: center; }
+        #mobileEditorPanel .mobile-editor-title { font-size: 16px; font-weight: 600; }
+        #mobileEditorPanel .mobile-editor-subtitle { font-size: 12px; color: var(--text-secondary, #777); }
+        #mobileEditorPanel .mobile-editor-close, #mobileEditorPanel .mobile-editor-save-draft, #mobileEditorPanel .mobile-editor-publish { border: 0; background: transparent; font-size: 14px; cursor: pointer; padding: 6px 10px; color: var(--text-color, #333); }
+        #mobileEditorPanel .mobile-editor-publish { background: var(--primary-color, #3498db); color: #fff; border-radius: 8px; }
+        #mobileEditorPanel .mobile-editor-publish:disabled { opacity: .45; cursor: not-allowed; }
+        #mobileEditorPanel .mobile-editor-content { padding: 12px 18px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+        #mobileEditorPanel .mobile-editor-title-input, #mobileEditorPanel .mobile-editor-textarea { width: 100%; box-sizing: border-box; border: 0; outline: none; background: transparent; color: var(--text-color, #222); font-family: inherit; }
+        #mobileEditorPanel .mobile-editor-title-input { font-size: 17px; font-weight: 600; }
+        #mobileEditorPanel .mobile-editor-textarea { min-height: 220px; resize: vertical; font-size: 16px; line-height: 1.65; }
+        #mobileEditorPanel .mobile-editor-images { display: flex; gap: 8px; flex-wrap: wrap; }
+        #mobileEditorPanel .mobile-editor-bottom-shell { border-top: 1px solid var(--border-color, #e5e7eb); padding: 8px 14px 12px; }
+        #mobileEditorPanel .mobile-editor-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+        #mobileEditorPanel .mobile-editor-access-seg { display: inline-flex; background: rgba(127,127,127,.1); border-radius: 9px; padding: 3px; gap: 2px; }
+        #mobileEditorPanel .mobile-editor-access-seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 7px; font-size: 13px; cursor: pointer; color: var(--text-secondary, #555); }
+        #mobileEditorPanel .mobile-editor-access-seg button.active { background: var(--primary-color, #3498db); color: #fff; font-weight: 600; }
+        #mobileEditorPanel .mobile-editor-toolbar { display: flex; gap: 8px; align-items: center; }
+        #mobileEditorPanel .toolbar-btn { width: 40px; height: 38px; border-radius: 8px; border: 1px solid var(--border-color, #e5e7eb); background: transparent; cursor: pointer; font-size: 18px; color: var(--text-color, #333); display: inline-flex; align-items: center; justify-content: center; }
+        #mobileEditorPanel .toolbar-btn svg, #mobileEditorPanel .toolbar-icon svg { width: 20px; height: 20px; }
+        #mobileEditorPanel .mobile-editor-status { font-size: 13px; color: var(--text-secondary, #666); }
+        #mobileEditorPanel .mobile-editor-selections { margin: 6px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+        .selector-overlay.show { display: block !important; position: fixed; inset: 0; background: rgba(15,23,42,.35); z-index: 3010; }
+        .selector-panel.show { display: flex !important; flex-direction: column; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, 90vw); max-height: 75vh; background: var(--card-bg, #fff); color: var(--text-color, #222); border-radius: 14px; z-index: 3011; overflow: hidden; box-shadow: 0 16px 50px rgba(0,0,0,.25); }
+        .selector-panel .selector-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border-color, #e5e7eb); font-weight: 600; }
+        .selector-panel .selector-close { border: 0; background: transparent; font-size: 20px; cursor: pointer; }
+        .selector-panel .selector-search { padding: 10px 16px; }
+        .selector-panel .selector-search input { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 15px; border-radius: 8px; border: 1px solid var(--border-color, #d5d9e0); }
+        .selector-panel .selector-content { padding: 10px 16px; overflow-y: auto; }
+        .selector-panel .selector-item { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; }
+        .selector-panel .selector-item.selected { background: rgba(52,152,219,.12); color: var(--primary-color, #3498db); }
+    }
+    </style>
+    <style>
+    @media (max-width: 768px) {
+        .mobile-editor-access-seg { display: inline-flex; background: rgba(127,127,127,.12); border-radius: 9px; padding: 3px; gap: 2px; }
+        .mobile-editor-access-seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 7px; font-size: 13px; color: var(--text-secondary, #555); }
+        .mobile-editor-access-seg button.active { background: var(--primary-color, #3498db); color: #fff; font-weight: 600; }
+    }
+    </style>
+    {% endif %}
+
     <!-- PC端信息流样式 - 只在PC端加载 -->
     <link rel="stylesheet" href="{{ static_file('css/pc-feed.css') }}" media="(min-width: 769px)">
 
@@ -432,14 +479,14 @@
 <script src="{{ static_file('js/knowledge-tree.js') }}"></script>
 {% endif %}
 
-{% if mobile_shell_enabled %}
+{% if session.get('user_id') %}
 <!-- 移动端快速发布编辑器 -->
 <div id="mobileEditorOverlay" class="mobile-editor-overlay"></div>
 <div id="mobileEditorPanel" class="mobile-editor-panel">
     <div class="mobile-editor-header">
         <button type="button" class="mobile-editor-close" id="mobileEditorClose">取消</button>
         <div class="mobile-editor-brand">
-            <span class="mobile-editor-title">发布内容</span>
+            <span class="mobile-editor-title" id="mobileEditorTitleText">私密随记</span>
             <span class="mobile-editor-subtitle">{{ session.get('display_name') or session.get('username') or site_author }}</span>
         </div>
         <button type="button" class="mobile-editor-save-draft mobile-editor-save-draft-plain" id="mobileEditorSaveDraft">存草稿</button>
@@ -456,12 +503,15 @@
             <div class="mobile-editor-meta-top">
                 <div id="mobileEditorStatus" class="mobile-editor-status" aria-live="polite"></div>
                 <div class="mobile-editor-meta-spacer"></div>
-                <button type="button" class="mobile-editor-access-pill" id="mobileEditorAccessPill">公开</button>
+                <div class="mobile-editor-access-seg" id="mobileEditorAccessSeg" role="group" aria-label="可见范围"><button type="button" data-access-mode="private">🔒 私密</button><button type="button" data-access-mode="public">公开</button><button type="button" data-access-mode="login">登录可见</button></div>
             </div>
             <div id="mobileEditorSelections" class="mobile-editor-selections" hidden></div>
         </div>
         <div class="mobile-editor-toolbar-shell">
             <div class="mobile-editor-toolbar">
+                <button type="button" class="toolbar-btn" id="mobileEditorVoiceBtn" title="语音输入（转文字后填入输入框）">
+                    <span class="toolbar-icon" id="voiceIconLabel">🎙</span>
+                </button>
                 <button type="button" class="toolbar-btn" id="toolbarImage" title="添加图片">
                     <span class="toolbar-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none">

@@ -200,7 +200,7 @@ def run_offline_eval():
         j_data = json.loads(j_out)
         today_local = local_now().strftime('%Y-%m-%d')
         tl_after = get_timeline(uid, today_local, today_local, limit=50)
-        j_immediate = j_data.get('ok') and any(it['source_type'] == 'journal' and '绿萝' in it['snippet'] for it in tl_after)
+        j_immediate = j_data.get('ok') and any(it['source_type'] in ('journal', 'note') and '绿萝' in it['snippet'] for it in tl_after)
         add_case('tool-create-journal-immediate', 'tool_action', j_immediate)
 
         # propose_goal 只进提案态，update_goal_progress 真改库
