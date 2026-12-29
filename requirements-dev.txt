@@ -6,5 +6,5 @@ pytest-cov>=4.1,<8
 ruff>=0.6,<1
 pip-audit>=2.7,<3
 
-# Manual E2E script (tests/e2e_kb_editor.py)
+# Browser E2E over Chrome DevTools Protocol (tests/e2e/harness.py)
 websocket-client>=1.7,<2

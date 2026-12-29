@@ -42,7 +42,7 @@
 - **改了模型表结构后测试报 schema 不一致**：仓库有 `tests/schema_snapshot.json` 严格比对测试。新增迁移后运行：
   ```bash
   .venv/bin/python scripts/generate_schema_snapshot.py
-  .venv/bin/python -m pytest tests/test_schema_snapshot.py -q
+  .venv/bin/python -m pytest tests/migrations/test_schema_snapshot.py -q
   ```
 - **新迁移脚本报错**：
   - 必须提供幂等 `migrate()` 并注册到 `backend/migrations/__init__.py` 的 `MIGRATIONS` 末尾（只追加不改旧条目）；

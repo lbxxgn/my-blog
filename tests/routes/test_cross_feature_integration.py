@@ -5,7 +5,7 @@ import zipfile
 
 import pytest
 
-from tests.test_p1_features import _login
+from tests.routes.test_admin_lifecycle_features import _login
 
 
 @pytest.mark.usefixtures('client')

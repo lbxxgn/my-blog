@@ -18,7 +18,7 @@
   2. 用 `backend/migrations/_utils.py` 的 `with transaction() as conn:`（内部成功 commit、异常 rollback 再抛出）；
   3. 加列用 `backend/utils/sqlite_schema.py` 的 `add_columns_if_missing(conn, table, [(col, def), ...])`（先 `PRAGMA table_info` 不盲吞异常）；建表/索引用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`；改表前先 `table_exists`；
   4. 只向 `MIGRATIONS` **末尾追加**，不改已发布历史版本号。
-- **测试快照同步**：修改表结构后运行 `.venv/bin/python scripts/generate_schema_snapshot.py` 更新 `tests/schema_snapshot.json`，`tests/test_schema_snapshot.py` 会与全新建库结果严格比对。`tests/conftest.py` 的 `schema_template` 是 session 级模板库（`init_db()` + `apply_migrations()`），每个测试复制一份成独立临时 SQLite 文件，绝不碰 `db/` 下的真实库。
+- **测试快照同步**：修改表结构后运行 `.venv/bin/python scripts/generate_schema_snapshot.py` 更新 `tests/schema_snapshot.json`，`tests/migrations/test_schema_snapshot.py` 会与全新建库结果严格比对。`tests/conftest.py` 的 `schema_template` 是 session 级模板库（`init_db()` + `apply_migrations()`），每个测试复制一份成独立临时 SQLite 文件，绝不碰 `db/` 下的真实库。
 
 ### 2. 全部迁移清单（000–039）
 
@@ -186,5 +186,5 @@ WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'running');
 | `card_annotations` | `300_000_000 + id` | `('annotation', id)` |
 
 - **触发器命名**：`trg_agent_fts_<table>_<insert|update|delete>`。
-- **一致性管理**：`036` 的 `TRIGGERS` 列表和 `_drop_existing` 已经统一包含 `card_annotations` 三个触发器（`038` 为已应用过 `036` 的老库补建/重建同样名字的批注触发器），因此任何时候重跑 `036.migrate()` 都会先清干净全部 12 个触发器再按当前分词器能力重建或清空，**不会出现 FTS 表已删但触发器还在导致写入报错的情况**（有专门测试 `test_fts_fallback.py` 覆盖三种分词器状态与重跑场景）。
+- **一致性管理**：`036` 的 `TRIGGERS` 列表和 `_drop_existing` 已经统一包含 `card_annotations` 三个触发器（`038` 为已应用过 `036` 的老库补建/重建同样名字的批注触发器），因此任何时候重跑 `036.migrate()` 都会先清干净全部 12 个触发器再按当前分词器能力重建或清空，**不会出现 FTS 表已删但触发器还在导致写入报错的情况**（有专门测试 `tests/services/test_search_fts_fallback.py` 覆盖三种分词器状态与重跑场景）。
 - **检索时的分词器缓存**：`search.py` 的 `_FTS_MODE_CACHE` 缓存 `trigram`/`unicode61`/`none` 30 秒；若 `agent_search_fts` 表不存在则返回 `none` 直接跳过 FTS 查询。

@@ -1,227 +1,81 @@
-# Simple Blog 测试
+# Simple Blog 测试指南
 
-本目录包含 Simple Blog 项目的测试套件。
+测试按**被测层与领域**分目录组织，根目录只放公共配置、共享 fixture、schema 快照与说明文档，不再平铺大量 `test_*.py` 文件，也不再手写逐文件清单（历史手写清单曾与代码漂移十余个文件）。查看实时文件与用例列表：
 
-## 测试结构
-
+```bash
+.venv/bin/python -m pytest --collect-only -q
 ```
+
+## 📁 目录结构
+
+```text
 tests/
-├── __init__.py                    # 测试模块初始化
-├── conftest.py                    # pytest 配置、临时数据库与共享 fixtures
-├── schema_snapshot_utils.py       # schema 快照导出工具
-├── e2e_kb_editor.py               # 知识库编辑器冒烟脚本（CDP + Chrome，手动运行）
-├── test_admin_backup_routes.py    # 备份页/恢复端点分支
-├── test_admin_batch_routes.py     # 批量操作校验与异常分支
-├── test_admin_features.py         # 管理后台功能
-├── test_admin_import_export.py    # 导入压缩包路径安全
-├── test_admin_import_export_routes.py # 导入导出端点（JSON/ZIP/图片）
-├── test_admin_media.py            # 媒体库与图片上传接口
-├── test_admin_taxonomy.py         # 分类与标签管理
-├── test_ai_catalog.py             # AI 提供商与模型目录
-├── test_ai_config_routes.py       # AI 配置页/连通性测试/重建向量
-├── test_ai_generation_routes.py    # AI 生成端点（标签/摘要/标题/续写）
-├── test_ai_mentor_restructure.py  # AI 导师重构
-├── test_ai_merger.py              # AI 卡片合并
-├── test_ai_organize_routes.py     # AI 内容整理/重构
-├── test_ai_providers.py           # AI 客户端、成本与提示词
-├── test_ai_title_generation.py    # AI 标题生成（持久化任务队列）
-├── test_api_misc_routes.py        # 分享二维码、原图查找、搜索兜底
-├── test_app_factory.py            # create_app 工厂与配置隔离
-├── test_asset_versioning.py       # 模板静态资源版本化检查
-├── test_auth_decorators.py        # 权限装饰器（登录/角色/归属）
-├── test_backup.py                 # 备份与恢复
-├── test_backup_service_edge.py    # 备份服务结构校验/调度/回滚
-├── test_blog_feed_routes.py       # 首页/归档/分类/标签分页
-├── test_blog_post_detail_routes.py # 详情页权限、评论与沉淀
-├── test_bootstrap.py              # 应用启动与初始化顺序
-├── test_bootstrap_admin_cli.py    # 管理员密码策略与 CLI
-├── test_bootstrap_assets.py       # 静态缓存头、Vite manifest、启动恢复
-├── test_bugfix_p3.py              # P3 审计遗留回归：队列竞态、复合游标、删除清理等
-├── test_companion.py              # 伴侣基础设置、记忆、单篇与连续对话、月度回顾
-├── test_companion_phase2.py       # 伴侣第二阶段（连续对话来源、记忆事件、月度回顾）
-├── test_companion_phase3.py       # 伴侣完整自我画像与决策卡闭环
-├── test_companion_understanding.py # 深度理解引擎：观察、反证假设、正式断言与回填
-├── test_companion_living_map.py   # 相处规则、误读笔记、长期问题、盲评与主动回看
-├── test_companion_voice.py        # 自然人格多轮结构、思考强度透传、专用模型覆盖
-├── test_companion_agentic_memory.py # Agentic 记忆工具、混合召回、反思审计与「太套路」重写
-├── test_companion_memory_evolution.py # 记忆自进化：效用计数、时序替代、Dreaming 整理与回滚
-├── test_db_check.py               # 数据库完整性检查
-├── test_drafts.py                 # 草稿同步
-├── test_drafts_routes_edge.py     # 草稿 API 失败分支
-├── test_editor_content_formats.py # 编辑器内容格式
-├── test_embeddings.py             # Embedding / 语义搜索
-├── test_embeddings_client.py      # Embedding 配置与客户端
-├── test_hdr_images.py             # HDR 图片检测
-├── test_image_cleanup_tool.py     # 图片清理工具
-├── test_image_cleanup_utils.py    # 图片 URL 检查与清理工具函数
-├── test_image_edge_cases.py       # 图片边界情况
-├── test_image_optimization_task.py # 图片优化后台任务
-├── test_image_path_lookup.py      # 原图 → 优化图 URL 查找
-├── test_image_processing.py       # 图片处理与优化
-├── test_import_blog.py            # 博客导入
-├── test_import_posts.py           # 文章导入
-├── test_kb_editor_api.py          # 知识库编辑器后端 API
-├── test_knowledge_base.py         # 知识库
-├── test_knowledge_base_cards.py   # 孵化箱卡片与 AI 合并
-├── test_knowledge_routes.py       # 知识库空间与文档管理
-├── test_logging_setup.py          # 日志文件与隔离
-├── test_markdown_renderer.py      # Markdown 渲染与 HTML 清洗
-├── test_migrate_content_format.py # 迁移 011（内容格式纠偏）
-├── test_migrations_runner.py      # 版本化迁移运行器
-├── test_models.py                 # 核心数据模型
-├── test_models_edge_cases.py      # 模型边界情况
-├── test_p0_hardening.py           # P0 安全/体验修复回归
-├── test_p1_batch.py               # P1 批量修复回归
-├── test_p1_features.py            # P1 功能（定时发布/软删除/修订等）
-├── test_pwa.py                    # PWA / Service Worker / 卡片 API
-├── test_review.py                 # 回顾页 / 每周回顾
-├── test_rollback_migrations.py    # 迁移回滚与状态命令
-├── test_routes.py                 # 路由行为
-├── test_routes_edge_cases.py      # 路由边界情况
-├── test_schema_snapshot.py        # schema 快照与迁移一致性
-├── test_search_api.py             # 搜索 API
-├── test_secret_box.py             # 敏感配置加密（API Key）
-├── test_security.py               # 安全（CSRF、XSS、速率限制、CSP）
-├── test_security_p0.py            # P0 安全修复回归
-├── test_site_icon.py              # 站点图标
-├── test_sqlite_schema.py          # SQLite schema 幂等变更助手
-├── test_task_queue.py             # 持久化后台任务队列（入队/领取/重试）
-├── test_template_helpers.py       # 静态资源模板助手
-├── test_timezone_utils.py         # 时区工具
-├── test_url_guard.py              # AI Base URL 的 SSRF 防护
-└── e2e/                           # 浏览器端到端测试（pytest，opt-in）
-    ├── __init__.py
-    ├── conftest.py                # 临时数据库 + 独立 Flask 服务 + Headless Chrome fixtures
-    ├── _server.py                 # 独立测试服务启动辅助
-    ├── harness.py                 # CDP 封装（导航、填表、点击、fetch 断言）
-    ├── test_public_site.py        # 首页、文章详情、搜索、分类/标签/归档、公开 API
-    ├── test_auth.py               # 登录、登出、受保护页面跳转
-    ├── test_admin_posts.py        # 文章创建/发布/编辑/草稿/下架/回收站恢复
-    ├── test_comments.py           # 评论提交与后台审核
-    ├── test_knowledge_base.py     # 知识库浏览/搜索、BlockNote 建文档、自动保存
-    ├── test_personal_features.py  # 回顾页、统一搜索、快速笔记与卡片 API
-    └── test_pwa_and_health.py     # 健康检查、manifest、Service Worker、404
+├── conftest.py                 # 共享 fixtures、日志/上传目录隔离、unit/integration 自动标记
+├── architecture/               # 分层依赖、目录布局、测试布局与路由契约守护测试
+├── core/                       # 应用工厂、bootstrap、CLI、日志、Markdown/文本/时间等核心工具测试
+├── models/                     # 数据模型与边界行为测试
+├── migrations/                 # 迁移运行器、回滚、schema 快照与 SQLite schema 测试
+├── services/                   # 服务层测试（任务队列、备份、导入导出、DB/图片维护、检索回退等）
+├── routes/                     # HTTP 蓝图、后台、博客、API、草稿、PWA 与搜索路由测试
+├── knowledge/                  # 知识库空间、编辑器 API、内容格式与卡片接口测试
+├── ai/                         # AI Provider、AI 路由、Embedding 与 SSRF URL 防护测试
+├── companion/                  # 个人伴侣对话、画像、决策、理解、记忆、相处规则等测试
+├── agent/                      # 个人智能体自主性、copilot、视觉、平台集成与评测安全测试
+├── security/                   # 权限装饰器、密钥加密、Web 安全与 IDOR 回归测试
+├── media/                      # 图片处理、HDR、图片清理、优化任务、路径查找与站点图标测试
+├── tooling/                    # 工具脚本、扩展门禁、Makefile 检查与 Markdown 链接守护测试
+├── e2e/                        # 真实 Chrome DevTools Protocol E2E（默认跳过，E2E=1 开启）
+├── eval/                       # 离线评测黄金问题集（golden_questions.json）
+├── visual/                     # 手动布局/视觉/扩展选区测试 HTML 页
+├── schema_snapshot.json        # schema 快照（由 scripts/generate_schema_snapshot.py 生成）
+└── schema_snapshot_utils.py    # schema 快照导出辅助（供迁移/快照测试导入）
 ```
 
-当前（2026-12 基线）共有 **1504** 个非 e2e 单元/集成测试，外加 **26** 个浏览器 E2E 用例（默认跳过，需 `E2E=1` 开启）：
-`pytest --collect-only -q` 共收集 **1530** 个 pytest 用例（后续新增以实时输出为准）。
+所有目录含测试用例的子包均带有 `__init__.py`，保证 `tests.<子目录>.test_*` 模块路径唯一，避免同名测试文件冲突（如 `tests/knowledge/test_routes.py` 与 `tests/routes/` 下其它测试）。
 
-## 运行测试
+## 🏷️ 单元 / 集成 / E2E 标记口径
 
-### 运行所有测试
+- **`unit`**：不使用数据库/Flask client 共享 fixture 的纯逻辑测试（或仅使用 `tmp_path` 等无共享服务 fixture）。
+- **`integration`**：使用了 `temp_db`、`client`、`csrf_client`、`test_user` 等数据库/Flask 应用 fixture，或开发者显式标了 `@pytest.mark.integration` 的测试。
+- **`e2e`**：`tests/e2e/` 下的真实浏览器测试，未设 `E2E=1` 时自动跳过。
+
+标记由根 `conftest.py` 在收集时自动补齐，保证 `unit` 与 `integration` 互斥且覆盖全部非 E2E 用例。常用命令：
 
 ```bash
-make test
-# 或
-pytest -q
+make lint css-check js-check extension-check   # 全部静态门禁（make check 已包含）
+make test-unit          # 只跑 unit 标记（排除 integration 与 e2e）
+make test-integration   # 只跑 integration 标记（排除 e2e）
+make test               # pytest 全部用例（E2E 未设 E2E=1 时自动跳过）
+make test-images        # 图片相关测试集
+make test-e2e           # 真实浏览器 E2E（需要 Chrome/Chromium）
+make coverage           # 覆盖率检查（门槛 40%，含 branch）
 ```
 
-### 运行特定测试文件
+也可直接运行：
 
 ```bash
-pytest tests/test_models.py
-pytest tests/test_kb_editor_api.py
-pytest tests/test_security.py
+.venv/bin/python -m pytest tests/routes/test_strict_keyword_search.py -q
+E2E=1 .venv/bin/python -m pytest tests/e2e -q
+E2E=1 .venv/bin/python -m pytest tests/e2e/test_kb_editor_workflows.py -q
 ```
 
-### 运行特定测试类或函数
+## 🌐 浏览器 E2E（`tests/e2e/`）
 
-```bash
-pytest tests/test_models.py::TestUserModels::test_create_user
-```
+- 基础设施：`conftest.py` 启动独立的临时 SQLite + Flask 子进程（随机空闲端口、关闭限流与自动备份），`e2e_browser` 启动独立 Profile 的 Headless Chrome；`harness.py` 提供 CDP 封装（`goto`、`set_value`、`click`、`fetch_json` 等）。
+- 前端依赖：涉及 BlockNote 编辑器的用例需要先有 Vite 构建产物（`./scripts/build-frontend.sh`）；CI 的 `e2e` job 会先执行前端构建再运行 `E2E=1 pytest tests/e2e`。
+- 原根目录手动 BlockNote 冒烟脚本已删除，其初始化契约、AI 面板、防抖自动保存与图片上传冒烟检查已整合进 `tests/e2e/test_kb_editor_workflows.py` 并纳入 CI 自动执行；扩展 API、新旧路径兼容、移动端鉴权、全站静态资源加载与搜索分页覆盖见 `tests/e2e/` 下其它用例。
+- 覆盖入口 `scripts/mcp_server.py`、命令行兼容包装等子进程测试请确保使用临时 `DATABASE_URL` / `EXPORT_DIR`，不要触碰本地真实 `db/`。
 
-### 生成覆盖率报告
+## Schema 快照
 
-```bash
-# 带 40% 覆盖率门槛，报告生成在 htmlcov/index.html
-make coverage
-
-# 日常快速检查（lint + 全部测试，不生成覆盖率）
-make check
-```
-
-### 运行测试并显示详细输出
-
-```bash
-pytest -v
-```
-
-### E2E 测试
-
-浏览器 E2E 测试默认跳过，不会影响 `make test` / `make check`。它们会自动启动一个使用临时数据库的 Flask 服务和 Headless Chrome：
-
-```bash
-# 推荐：通过 make 运行
-make test-e2e
-
-# 或直接运行
-E2E=1 pytest tests/e2e -v
-
-# 指定 Chrome/Chromium 路径（未自动找到时）
-E2E_CHROME_BIN=/path/to/chrome E2E=1 pytest tests/e2e -v
-```
-
-测试覆盖：公开站点浏览/搜索、登录登出、后台文章全生命周期（创建/发布/编辑/草稿/下架/删除恢复）、评论提交与审核、知识库浏览/搜索/BlockNote 编辑器建文档/自动保存、回顾页与个人 API、PWA 与健康检查。
-
-知识库编辑器的完整冒烟脚本（含图片上传与 AI 面板）仍可单独运行，需要先启动本地 Flask 服务：
-
-```bash
-python tests/e2e_kb_editor.py
-```
-
-## 编写测试
-
-### 测试文件命名
-
-- 所有测试文件应以 `test_` 开头
-- 测试类应以 `Test` 开头
-- 测试函数应以 `test_` 开头
-
-### 使用 Fixtures
-
-```python
-def test_something(client, test_admin_user):
-    # client: Flask 测试客户端
-    # test_admin_user: 测试管理员用户
-    pass
-```
-
-### 可用的 Fixtures
-
-- `client`: Flask 测试客户端
-- `csrf_client`: 已注入 CSRF token 的测试客户端
-- `limited_client`: 用于测试速率限制的客户端
-- `test_admin_user`: 测试管理员用户
-- `test_user`: 测试普通用户
-- `temp_db` / `init_database`: 临时数据库
-- `test_post`: 测试文章
-
-### schema 快照
-
-`tests/schema_snapshot.json` 记录 `init_db + 全部迁移` 后的表/索引结构，`test_schema_snapshot.py` 会在 CI 中比对。
-新增或修改迁移后需重新生成：
+`tests/schema_snapshot.json` 记录 `init_db + 全部迁移` 后的表/索引结构，`tests/migrations/test_schema_snapshot.py` 会在 CI 中比对。修改模型或迁移后运行：
 
 ```bash
 .venv/bin/python scripts/generate_schema_snapshot.py
 ```
 
-## 测试覆盖
-
-- ✅ 用户认证与授权（登录、登出、Passkey、角色）
-- ✅ 文章与知识库文档 CRUD
-- ✅ 分类、标签、评论
-- ✅ 全文搜索
-- ✅ 草稿同步
-- ✅ 图片上传、优化、清理
-- ✅ 导入导出
-- ✅ AI 辅助功能
-- ✅ 浏览器扩展 API
-- ✅ 安全（CSRF、XSS、速率限制、CSP、Cookie）
-
-更完整的测试运行说明见 [docs/development/testing.md](../docs/development/testing.md)。
+数据库结构变更请附新版本迁移（`000`–`039` 已发布版本不可重命名或重排）并更新快照。更完整的开发说明见 [测试文档](../docs/development/testing.md) 与 [脚本索引](../docs/development/scripts-guide.md)。
 
 ## 持续集成
 
-测试可以集成到 CI/CD 流程中：
-
-实际 CI 配置见 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)：backend job 运行 `make check`，frontend job 运行 `npm ci && npm run build` 并校验构建产物，e2e job 安装 Chrome 后运行 `E2E=1 pytest tests/e2e`，另有依赖审计 job。
+`.github/workflows/ci.yml` 包含 4 个 job：`backend`（构建前端后跑 `make check`）、`frontend`（`npm ci`、Vitest、`tsc && vite build` 与 manifest 校验）、`e2e`（构建前端、安装 Chrome 后跑 `E2E=1 pytest tests/e2e`）和 `audit`（`pip-audit`）。

@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 PYTHON ?= $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 PYTEST ?= $(PYTHON) -m pytest
-IMAGE_TESTS = tests/test_image_cleanup_tool.py tests/test_image_edge_cases.py tests/test_image_processing.py
+IMAGE_TESTS = tests/media/test_cleanup_tool.py tests/media/test_edge_cases.py tests/media/test_processing.py
 SHELL_SCRIPTS = $(shell find scripts extensions -type f -name '*.sh' | sort)
 EXTENSION_JSONS = extensions/browser/manifest.json extensions/safari/manifest.json static/site.webmanifest
 
@@ -13,11 +13,11 @@ run:
 test:
 	$(PYTEST) tests/ -v
 
-# 只跑单元测试（排除 integration / e2e）
+# 只跑纯单元测试（unit 标记：不依赖 DB/Flask client fixture）
 test-unit:
 	$(PYTEST) tests/ -q -m "not integration and not e2e"
 
-# 只跑集成测试（线程、异步、持久化队列等）
+# 只跑集成测试（integration 标记：使用 DB/Flask client fixture 或显式标记）
 test-integration:
 	$(PYTEST) tests/ -q -m "integration and not e2e"
 

@@ -7,7 +7,7 @@ import './styles/kb-editor.css';
 /**
  * 从模板里的 <script type="application/json" id="kb-editor-init"> 读取初始数据。
  * 原来由模板内联脚本解析再挂到 window 上，移到这里可以在不内联脚本的前提下
- * 保持 tests/e2e_kb_editor.py 里 `window.__KB_EDITOR_INIT__` 的用法不变。
+ * 保持 tests/e2e/test_kb_editor_workflows.py 里 `window.__KB_EDITOR_INIT__` 的用法不变。
  */
 function readInitData(): EditorInitData | undefined {
   if (window.__KB_EDITOR_INIT__) return window.__KB_EDITOR_INIT__;

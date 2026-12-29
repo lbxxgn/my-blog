@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 
 
 def _login(client, user):

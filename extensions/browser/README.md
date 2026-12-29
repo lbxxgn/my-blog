@@ -358,8 +358,8 @@ The backend has comprehensive tests:
 pytest tests/ -v
 
 # Run knowledge base related tests
-pytest tests/test_knowledge_base.py -v
-pytest tests/test_security.py -v
+pytest tests/knowledge/test_knowledge_base.py -v
+pytest tests/security/test_web_security.py -v
 ```
 
 ---

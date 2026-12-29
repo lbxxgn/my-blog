@@ -25,7 +25,7 @@ from backend.models.db import get_db_context
 from backend.services.agent.search import get_full_document, get_timeline, search_records
 from backend.services.agent.tools import execute_agent_tool
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file())
 
 
 def _enable(user_id, **kw):

@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 
-TEMPLATES = Path(__file__).resolve().parent.parent / 'templates'
+TEMPLATES = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file()) / 'templates'
 UNVERSIONED = re.compile(
     r"url_for\(\s*['\"]static['\"]\s*,\s*filename\s*=\s*['\"][^'\"]+\.(?:css|js)['\"]"
 )

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from tests.schema_snapshot_utils import dump_schema
 
-SNAPSHOT = Path(__file__).resolve().parent / 'schema_snapshot.json'
+SNAPSHOT = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file()) / 'tests' / 'schema_snapshot.json'
 
 
 def test_schema_matches_snapshot(schema_template):

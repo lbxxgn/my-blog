@@ -52,7 +52,7 @@ def test_migration_025_idempotent_and_schema_snapshot_synced(test_user):
     set_memory_state(test_user['id'], 'core_profile', '稳定印象测试')
     assert get_memory_state(test_user['id'], 'core_profile') == '稳定印象测试'
 
-    snap_path = Path(__file__).resolve().parent / 'schema_snapshot.json'
+    snap_path = next(p for p in Path(__file__).resolve().parents if (p / 'pyproject.toml').is_file()) / 'tests' / 'schema_snapshot.json'
     snap = json.loads(snap_path.read_text(encoding='utf-8'))
     snap_sql = json.dumps(snap, ensure_ascii=False)
     assert 'companion_memory_state' in snap_sql and 'condition' in snap_sql

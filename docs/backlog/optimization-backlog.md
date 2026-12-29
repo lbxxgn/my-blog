@@ -1,7 +1,7 @@
 # 交互与体验优化待办（P0 之后）
 
 > 本文档记录 2026-10 系统体验评估中除 P0 之外的问题，供后续逐项评估和排期。
-> P0 已在 `fix/p0-ux-hardening` 分支处理，回归测试见 `tests/test_p0_hardening.py`。
+> P0 已在 `fix/p0-ux-hardening` 分支处理，回归测试见 `tests/core/test_hardening_regressions.py`。
 
 ## 一、P0 已完成（本轮）
 
@@ -47,7 +47,7 @@
 
 > 另：已移除所有 AI 费用/成本展示（设置页、历史页、编辑器状态）。
 > 迁移：`python -m backend.migrations`（新增 `013_p1_features`）。
-> 回归测试：`tests/test_p1_features.py`、`tests/test_p0_hardening.py`。
+> 回归测试：`tests/routes/test_admin_lifecycle_features.py`、`tests/core/test_hardening_regressions.py`。
 
 ### P2 本轮已完成（部分）
 
@@ -166,7 +166,7 @@ P2 仍待评估：
 
 ## 六、验收与回归
 
-- 本轮 P0 回归：`.venv/bin/python -m pytest tests/test_p0_hardening.py -q`
+- 本轮 P0 回归：`.venv/bin/python -m pytest tests/core/test_hardening_regressions.py -q`
 - 全量测试：`.venv/bin/python -m pytest tests/ -q`
 - 前端构建：`./scripts/build-frontend.sh`
 - 静态检查：`.venv/bin/python -m ruff check --select E9,F821,F811 backend/ tests/ scripts/`
