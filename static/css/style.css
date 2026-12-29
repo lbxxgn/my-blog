@@ -583,6 +583,12 @@ main {
     white-space: pre-wrap;
 }
 
+/* Markdown 渲染的标签间自带换行，沿用 pre-wrap 会把源码空行放大成多余间距 */
+.post-content.markdown-content,
+.post-content.markdown-content p {
+    white-space: normal;
+}
+
 .post-content a {
     position: relative;
     color: var(--primary-color);
