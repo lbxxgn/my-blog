@@ -97,6 +97,7 @@ def api_agent_overview():
     user_id = session['user_id']
     prefs = get_agent_preferences(user_id)
     settings = get_companion_settings(user_id)
+    from backend.models.agent_platform import list_scheduled_tasks
     return jsonify({
         'success': True,
         'prefs': prefs,
@@ -105,6 +106,15 @@ def api_agent_overview():
         'asr': _safe_asr_info(user_id),
         'goals': list_goals(user_id, limit=50),
         'reminders': list_agent_reminders(user_id, status=['pending', 'sending'], limit=30),
+        'scheduled_tasks': list_scheduled_tasks(user_id),
+        'companion': {
+            'enabled': bool(settings.get('enabled')),
+            'proactive_enabled': bool(settings.get('proactive_enabled', True)),
+            'persona_prompt': settings.get('persona_prompt') or '',
+            'chat_model': settings.get('chat_model') or '',
+            'preferred_name': settings.get('preferred_name') or '',
+            'about_user': settings.get('about_user') or '',
+        },
         'run_summary': get_agent_run_summary(user_id, days=7),
         'recent_runs': list_agent_runs(user_id, limit=15),
         'companion_enabled': settings.get('enabled', False),
@@ -359,12 +369,13 @@ def api_agent_reminder_create():
     data = request.get_json(silent=True) or {}
     try:
         rid, created = add_agent_reminder(
-            session['user_id'], data.get('content'), data.get('remind_at'), source='web')
+            session['user_id'], data.get('content'), data.get('remind_at'), source='web',
+            repeat_type=str(data.get('repeat_type') or 'none'),
+            repeat_weekdays=data.get('repeat_weekdays') if isinstance(data.get('repeat_weekdays'), list) else None,
+        )
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
     rem = get_agent_reminder(rid)
-    from backend.utils.timezone import utc_to_local
-    rem['remind_local'] = utc_to_local(rem['remind_at'], fmt='%Y-%m-%d %H:%M')
     return jsonify({'success': True, 'created': created, 'reminder': rem}), (201 if created else 200)
 
 
@@ -444,4 +455,123 @@ def api_agent_runs_list():
         'success': True,
         'runs': list_agent_runs(user_id, limit=40),
         'summary': get_agent_run_summary(user_id, days=7),
+    })
+
+
+@agent_bp.route('/api/agent/tasks', methods=['GET'])
+@login_required
+def api_agent_tasks_list():
+    from backend.models.agent_platform import list_scheduled_tasks
+    tasks = list_scheduled_tasks(session['user_id'])
+    return jsonify({'success': True, 'tasks': tasks})
+
+
+@agent_bp.route('/api/agent/tasks', methods=['POST'])
+@login_required
+def api_agent_tasks_create():
+    from backend.models.agent_platform import add_scheduled_task, get_scheduled_task
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    try:
+        tid = add_scheduled_task(
+            session['user_id'], data.get('title'), data.get('prompt'),
+            repeat_type=data.get('repeat_type') or 'daily',
+            time_of_day=data.get('time_of_day') or '09:00',
+            weekdays=data.get('weekdays'),
+            push_enabled=data.get('push_enabled', True),
+            enabled=data.get('enabled', True),
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    return jsonify({'success': True, 'task': get_scheduled_task(session['user_id'], tid)}), 201
+
+
+@agent_bp.route('/api/agent/tasks/<int:task_id>', methods=['PATCH'])
+@login_required
+def api_agent_tasks_update(task_id):
+    from backend.models.agent_platform import update_scheduled_task
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': '请求格式不正确'}), 400
+    allowed = {'title', 'prompt', 'repeat_type', 'time_of_day', 'weekdays', 'push_enabled', 'enabled'}
+    fields = {k: v for k, v in data.items() if k in allowed}
+    try:
+        task = update_scheduled_task(session['user_id'], task_id, **fields)
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    if not task:
+        return jsonify({'success': False, 'error': '周期任务不存在'}), 404
+    return jsonify({'success': True, 'task': task})
+
+
+@agent_bp.route('/api/agent/tasks/<int:task_id>', methods=['DELETE'])
+@login_required
+def api_agent_tasks_delete(task_id):
+    from backend.models.agent_platform import delete_scheduled_task
+    ok = delete_scheduled_task(session['user_id'], task_id)
+    if not ok:
+        return jsonify({'success': False, 'error': '周期任务不存在'}), 404
+    return jsonify({'success': True})
+
+
+@agent_bp.route('/api/agent/tasks/<int:task_id>/run', methods=['POST'])
+@login_required
+def api_agent_tasks_run(task_id):
+    from backend.services.agent.autonomy import run_custom_scheduled_task
+    try:
+        result = run_custom_scheduled_task(
+            session['user_id'], task_id, manual=True, push_override=False)
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        logger.warning('手动运行周期任务失败 task=%s: %s', task_id, exc)
+        return jsonify({'success': False, 'error': f'运行失败：{str(exc)[:200]}'}), 502
+    if result.get('skipped') and not result.get('success'):
+        return jsonify({'success': False, 'error': result.get('reason') or '任务不存在'}), 404
+    return jsonify({'success': True, 'result': result})
+
+
+@agent_bp.route('/api/agent/confirmations/<token>/execute', methods=['POST'])
+@login_required
+def api_agent_confirmation_execute(token):
+    """消费一次性确认令牌并执行对应动作（目前仅支持发布未发布草稿）。"""
+    from backend.models.agent_platform import consume_agent_confirmation
+    from backend.models.db import _safe_replace_post_fts
+
+    user_id = session['user_id']
+    row = consume_agent_confirmation(user_id, token)
+    if not row:
+        return jsonify({'success': False, 'error': '这次确认已使用、已过期或无效；如需发布请让我重新生成确认卡片'}), 400
+    if row['action'] != 'publish_post':
+        return jsonify({'success': False, 'error': '不支持的确认操作类型'}), 400
+
+    post_id = int(row['target_id'])
+    with get_db_context() as conn:
+        cur = conn.cursor()
+        post = cur.execute(
+            'SELECT id, title, content, author_id, post_type, is_published FROM posts WHERE id = ? AND deleted_at IS NULL',
+            (post_id,),
+        ).fetchone()
+        if not post or post['author_id'] != user_id:
+            return jsonify({'success': False, 'error': '文章不存在或无权发布'}), 404
+        already = bool(post['is_published'])
+        if not already:
+            access = 'public'
+            cur.execute(
+                "UPDATE posts SET is_published = 1, access_level = ?, publish_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (access, post_id),
+            )
+            _safe_replace_post_fts(cur, post_id, post['title'], post['content'])
+    if not already:
+        try:
+            from backend.models.posts import _enqueue_post_embedding
+            _enqueue_post_embedding(post_id, post_type=post['post_type'])
+        except Exception:
+            pass
+    url = f"/knowledge/doc/{post_id}" if post['post_type'] == 'knowledge' else f"/post/{post_id}"
+    return jsonify({
+        'success': True, 'post_id': post_id, 'title': post['title'],
+        'post_url': url, 'already_published': already,
+        'message': '已公开发布' if not already else '这篇此前已经发布了',
     })

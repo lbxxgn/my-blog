@@ -318,27 +318,44 @@ def test_feedback_up_saves_style_example_and_down_rewrites_message(test_user, cl
     examples = list_style_examples(uid)
     assert examples and '老板今天是不是又临时改主意了' in examples[0]['example_reply']
 
+    llm_calls = []
+
     class _RewriteProvider:
         model = 'deepseek-flash'
 
         def chat_messages(self, messages, temperature=0.9, max_tokens=1600, thinking_level='default', **kw):
+            llm_calls.append('rewrite')
             assert thinking_level == 'off'
             assert temperature >= 1.0  # 用更高温度避免改写完还是同一套话
             return {'text': '这版能过才怪，他改需求的时候就没想清楚。先别改稿了，今天先下班。', 'tokens_used': 50}
 
         def generate_text(self, prompt, **kwargs):
+            llm_calls.append('lesson')
             assert '说话经验' in prompt
             return {'text': '{"lesson":"少用“我听到你说”复述开头，第一句直接给具体态度"}', 'tokens_used': 20}
 
     monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: _RewriteProvider())
 
+    # 轻量点踩：零模型调用、秒回不改正文，只记录原因
     resp_down = client.post(f'/api/companion/messages/{assistant_msg["id"]}/feedback', json={'action': 'down', 'reason': '太像心理咨询了'})
     assert resp_down.status_code == 200, resp_down.get_json()
     body = resp_down.get_json()
+    assert body['message']['content'].startswith('我听到你说方案被老板打回来了')
+    assert body['lesson'] == '' and body['message']['feedback'] == 'down'
+    assert body['message']['meta']['feedback_reason'] == '太像心理咨询了'
+    assert llm_calls == []
+    stored = [m for m in list_companion_messages(conv['id']) if m['id'] == assistant_msg['id']][0]
+    assert stored['content'].startswith('我听到你说方案被老板打回来了')
+
+    # 显式点击重写：才调用模型重写并提炼说话经验
+    resp_rw = client.post(f'/api/companion/messages/{assistant_msg["id"]}/feedback', json={'action': 'rewrite', 'reason': '太像心理咨询了'})
+    assert resp_rw.status_code == 200, resp_rw.get_json()
+    body = resp_rw.get_json()
     assert body['message']['content'].startswith('这版能过才怪')
     assert body['lesson'].startswith('少用“我听到你说”')
     assert body['message']['meta']['rewritten_from'].startswith('我听到你说')
     assert body['message']['feedback'] == 'down'
+    assert llm_calls == ['rewrite', 'lesson']
 
     stored = [m for m in list_companion_messages(conv['id']) if m['id'] == assistant_msg['id']][0]
     assert stored['content'].startswith('这版能过才怪')

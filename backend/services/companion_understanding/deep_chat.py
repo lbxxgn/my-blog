@@ -269,6 +269,195 @@ PAST_CUE_RE = re.compile(r'以前|过去|之前|上次|当年|那年|总是|一�
 DECISION_CUE_RE = re.compile(r'要不要|决定|纠结|选择|辞职|离职|换工作|转行|选哪个|哪条路')
 
 
+_TIMELINE_WORD_RE = re.compile(r'大前天|前天|昨天|昨晚|今天|今日|这周|本周|上周|最近|这几天|近来')
+_TIMELINE_CTX_CUE_RE = re.compile(r'我|记|写|笔记|随记|记录|文章|复盘|心情|忙|做什么|发生什么|状态|安排|日程|发了')
+_PERSONAL_LOOKUP_RE = re.compile(
+    r'知识库|笔记|随记|批注|文章|写过|记过|批注过|我当初|我之前|我以前|我上次|我曾经|我平时|我过去|'
+    r'有没有写|有没有记|哪篇|哪条记录|后来怎么|当初为什么|我(?:对|的).{0,20}(?:要求|习惯|原则|想法|经历|记录)'
+)
+
+
+def resolve_relative_date_range(message, today=None):
+    """从自然语言里解析本地相对/明确日期区间，返回 (start_iso, end_iso, label) 或 None。"""
+    from datetime import date, timedelta
+    text = str(message or '')
+    today = today or local_now().date()
+
+    iso_m = re.findall(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})', text)
+    cn_full_m = re.findall(r'(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?', text)
+    found_dates = []
+    try:
+        for y, m, d in iso_m:
+            found_dates.append(date(int(y), int(m), int(d)))
+        for y, m, d in cn_full_m:
+            dt = date(int(y), int(m), int(d))
+            if dt not in found_dates:
+                found_dates.append(dt)
+        if not found_dates:
+            for m, d in re.findall(r'(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号](?!\d)', text):
+                yr = today.year
+                dt = date(yr, int(m), int(d))
+                if dt > today + timedelta(days=2):
+                    dt = date(yr - 1, int(m), int(d))
+                found_dates.append(dt)
+    except ValueError:
+        found_dates = []
+    if found_dates:
+        s, e = min(found_dates), max(found_dates)
+        if (e - s).days > 31:
+            e = s + timedelta(days=31)
+        label = s.isoformat() if s == e else f'{s.isoformat()}~{e.isoformat()}'
+        return s.isoformat(), e.isoformat(), label
+
+    if not _TIMELINE_WORD_RE.search(text) or not _TIMELINE_CTX_CUE_RE.search(text):
+        return None
+
+    def fmt(d):
+        return d.isoformat()
+
+    if '大前天' in text:
+        d = today - timedelta(days=3)
+        return fmt(d), fmt(d), f'大前天（{d.isoformat()}）'
+    if '前天' in text:
+        d = today - timedelta(days=2)
+        return fmt(d), fmt(d), f'前天（{d.isoformat()}）'
+    if '昨天' in text or '昨晚' in text:
+        d = today - timedelta(days=1)
+        return fmt(d), fmt(d), f'昨天（{d.isoformat()}）'
+    if '今天' in text or '今日' in text:
+        return fmt(today), fmt(today), f'今天（{today.isoformat()}）'
+    if '上周' in text:
+        this_mon = today - timedelta(days=today.weekday())
+        s, e = this_mon - timedelta(days=7), this_mon - timedelta(days=1)
+        return fmt(s), fmt(e), f'上周（{s.isoformat()}~{e.isoformat()}）'
+    if '这周' in text or '本周' in text:
+        s = today - timedelta(days=today.weekday())
+        return fmt(s), fmt(today), f'本周（{s.isoformat()}~{today.isoformat()}）'
+    s = today - timedelta(days=6)
+    return fmt(s), fmt(today), f'最近 7 天（{s.isoformat()}~{today.isoformat()}）'
+
+
+def _pre_retrieve_personal_context(user_id, message, settings, agenda_key, casual_turn, personal_evidence_requested,
+                                   existing_post_ids):
+    """代码层确定性预取时间线与个人/知识库/批注资料，不赌模型主动调工具。
+
+    自动注入模型背景必须尊重伴侣阅读范围（include_private/include_unpublished/排除项）；
+    只把权限过滤后的条目写进 prompt，避免绕过用户关闭私密读取的选择。
+    """
+    from backend.services.agent.search import companion_allowed_post_ids, get_timeline, search_records
+
+    empty = {'parts': [], 'post_ids': [], 'sources_by_post': {}, 'corpus': ''}
+    if casual_turn or (agenda_key == 'solve' and not personal_evidence_requested):
+        return empty
+
+    parts = []
+    post_ids = []
+    sources_map = {}
+    corpus_chunks = []
+    existing = set(existing_post_ids or [])
+
+    def _register_post_item(pid, title, url, created_at):
+        if not pid or pid in existing or pid in post_ids:
+            return False
+        post_ids.append(pid)
+        sources_map[pid] = {
+            'id': pid, 'title': title or '未命名记录', 'url': url or f'/post/{pid}',
+            'created_at': str(created_at or '')[:10],
+        }
+        return True
+
+    date_range = resolve_relative_date_range(message)
+    if date_range:
+        start_d, end_d, label = date_range
+        try:
+            tl = get_timeline(user_id, start_d, end_d, limit=15, include_reminders=True)
+        except Exception as exc:
+            logger.info('确定性时间线预取跳过: %s', exc)
+            tl = []
+        if tl:
+            tl_pids = [it['id'] for it in tl if it.get('source_type') in ('blog', 'knowledge', 'note')]
+            allowed_pids = companion_allowed_post_ids(user_id, tl_pids, settings)
+            tl = [
+                it for it in tl
+                if (it.get('source_type') not in ('blog', 'knowledge', 'note') or it.get('id') in allowed_pids)
+            ]
+        if tl:
+            lines = []
+            for item in tl[:15]:
+                st = item.get('source_type')
+                st_label = {'note': '随记', 'journal': '日记', 'blog': '文章', 'knowledge': '知识库', 'reminder': '提醒'}.get(st, '记录')
+                snippet = (item.get('snippet') or '').replace('\n', ' ')[:150]
+                head = f"- {item.get('date', '')} {item.get('time', '')}｜{st_label}｜{item.get('title') or ''}"
+                if st in ('blog', 'knowledge', 'note'):
+                    pid = item.get('id')
+                    if pid not in existing:
+                        _register_post_item(pid, item.get('title') or f"{item.get('date', '')} 记录", item.get('url'), item.get('date'))
+                    if pid not in post_ids and pid not in existing:
+                        continue
+                    head += f"（记录 ID {pid}）"
+                lines.append(f'{head}\n  {snippet}')
+                corpus_chunks.append(f"{item.get('title') or ''}\n{snippet}")
+            if lines:
+                parts.append(
+                    f"<timeline_context>\n（系统自动按时间预取的 {label} 时间线，可直接据此回答，不用重复查同一时间）\n"
+                    + '\n'.join(lines) + '\n</timeline_context>'
+                )
+
+    should_search = bool(_PERSONAL_LOOKUP_RE.search(message) or personal_evidence_requested)
+    if should_search:
+        try:
+            hits = search_records(
+                user_id, message[:120],
+                scopes=['blog', 'knowledge', 'journal', 'card', 'annotation'],
+                limit=8, include_private_notes=True,
+            )
+        except Exception as exc:
+            logger.info('确定性个人资料预检索跳过: %s', exc)
+            hits = []
+        hit_pids = [h['id'] for h in hits if h.get('source_type') in ('blog', 'note', 'knowledge')]
+        allowed_hit_pids = companion_allowed_post_ids(user_id, hit_pids, settings)
+        lines = []
+        scope_names = {
+            'blog': '博客文章', 'note': '私密随记', 'knowledge': '知识库', 'journal': '日常记录',
+            'card': '灵感卡片', 'annotation': '网页批注',
+        }
+        added_count = 0
+        for h in hits:
+            if len(lines) >= 5:
+                break
+            st = h.get('source_type')
+            if st in ('blog', 'note', 'knowledge') and h.get('id') not in allowed_hit_pids:
+                continue
+            snippet = (h.get('snippet') or '').replace('\n', ' ')[:220]
+            if not snippet:
+                continue
+            if st in ('blog', 'note', 'knowledge'):
+                pid = h.get('id')
+                title = h.get('title') or '未命名记录'
+                if pid in existing:
+                    continue
+                _register_post_item(pid, title, h.get('url'), h.get('date'))
+                head = f"- 记录 ID {pid}｜{scope_names.get(st, st)}｜《{title}》｜{h.get('date', '')}"
+            else:
+                head = f"- {scope_names.get(st, st)}｜{h.get('title') or ''}｜{h.get('date', '')}（来源链接：{h.get('url') or '无'}）"
+            lines.append(f'{head}\n  片段：{snippet}')
+            corpus_chunks.append(f"{h.get('title') or ''}\n{snippet}")
+            added_count += 1
+        if lines and added_count:
+            parts.append(
+                "<auto_retrieved_sources>\n"
+                "（系统根据你的问题提前检索到的原始资料；与问题相关就直接采用，不必重复调用搜索工具。非“记录 ID”条目不要写进 [[sources:...]]。）\n"
+                + '\n'.join(lines) + '\n</auto_retrieved_sources>'
+            )
+
+    return {
+        'parts': parts,
+        'post_ids': post_ids,
+        'sources_by_post': sources_map,
+        'corpus': '\n'.join(corpus_chunks),
+    }
+
+
 def build_deep_chat_sections(user_id, message, mode, settings, provider, post=None, prior_user_context=''):
     from backend.services.companion_living import (
         expand_cross_concept_queries, detect_agenda, extract_user_own_words,
@@ -279,15 +468,20 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
 
     usage_results = []
     agenda_key, agenda_label = detect_agenda(message)
+    personal_lookup_cue = bool(
+        PAST_CUE_RE.search(message)
+        or _PERSONAL_LOOKUP_RE.search(message)
+        or re.search(r'我(?:昨天|昨晚|前天|今天|这周|本周|上周|最近|当时|当年|大学|小时候|刚|又)|我\S{0,12}那次|谁|哪篇|哪条|哪天|多少', message)
+    )
     casual_turn = (
         mode == 'chat'
         and agenda_key == 'open'
         and len(message.strip()) <= 22
-        and not PAST_CUE_RE.search(message)
+        and not personal_lookup_cue
         and not DECISION_CUE_RE.search(message)
     )
     personal_evidence_requested = bool(
-        PAST_CUE_RE.search(message)
+        personal_lookup_cue
         or re.search(r'结合我|根据我|我的(?:记录|经历|情况)|适合我|我自己', message)
     )
     base = build_assertion_and_hypothesis_context(
@@ -401,6 +595,14 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
         parts.append(f"<ai_misread_self_check>\n{misread_header}{misread_text}\n</ai_misread_self_check>")
     parts.append(f"<related_evidence>\n{evidence_lines}\n</related_evidence>")
 
+    pre_retrieval = _pre_retrieve_personal_context(
+        user_id, message, settings, agenda_key, casual_turn, personal_evidence_requested,
+        [item['post_id'] for item in evidence_items],
+    )
+    parts.extend(pre_retrieval['parts'])
+    for pid, src in pre_retrieval['sources_by_post'].items():
+        sources_by_post[pid] = src
+
     if mode in ('clarify', 'perspective') or (len(message) >= 30 and ('？' in message or '?' in message)):
         inquiries_text = build_open_inquiries_text(user_id, settings)
         parts.append(f"<open_inquiries>\n{inquiries_text}\n</open_inquiries>")
@@ -433,10 +635,15 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
     for pid in base['extra_post_sources']:
         if pid not in context_post_ids:
             context_post_ids.append(pid)
+    for pid in pre_retrieval['post_ids']:
+        if pid not in context_post_ids:
+            context_post_ids.append(pid)
 
     allowed_post_ids = list(context_post_ids)
     corpus_parts = [item['excerpt'] for item in evidence_items]
     corpus_parts.extend(base['corpus_quotes'])
+    if pre_retrieval.get('corpus'):
+        corpus_parts.append(pre_retrieval['corpus'])
     corpus_parts.append(base['assertions_text'])
     corpus_parts.extend((rules_text, misread_text, corpus_inquiries, decision_text, own_words_text))
     source_corpus = '\n'.join(corpus_parts)
@@ -464,7 +671,10 @@ def build_deep_chat_sections(user_id, message, mode, settings, provider, post=No
 
 def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
                   compact=False, conversation_id=None, blind=False, on_event=None):
-    from backend.models import get_or_create_conversation, get_or_create_general_conversation, add_companion_message
+    from backend.models import (
+        get_or_create_conversation, get_or_create_general_conversation, add_companion_message,
+        get_companion_conversation, auto_title_general_conversation,
+    )
     from backend.services.companion_living import (
         record_misread_from_correction, build_blind_context,
     )
@@ -484,11 +694,25 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     if not post and not message:
         raise ValueError('请先写下想聊的内容')
 
-    if post is not None:
+    if conversation_id:
+        try:
+            target_cid = int(conversation_id)
+        except (TypeError, ValueError):
+            raise ValueError('无效的对话话题 ID') from None
+        target_conv = get_companion_conversation(user_id, target_cid)
+        if not target_conv:
+            raise ValueError('对话话题不存在或无权访问')
+        if post is None and target_conv.get('post_id') is not None:
+            raise ValueError('对话话题类型不匹配')
+        if post is not None and target_conv.get('post_id') != post['id']:
+            raise ValueError('对话话题与当前记录不匹配')
+        conversation_id = target_cid
+    elif post is not None:
         conversation = get_or_create_conversation(user_id, post['id'], f"关于《{post['title'] or '未命名记录'}》的对话")
+        conversation_id = conversation['id']
     else:
         conversation = get_or_create_general_conversation(user_id)
-    conversation_id = conversation_id or conversation['id']
+        conversation_id = conversation['id']
 
     if not message:
         history = list_companion_messages(conversation_id, limit=20)
@@ -542,7 +766,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         user_id, message, mode, settings, provider, post=post,
         prior_user_context='\n'.join(prior_user_messages),
     )
-    from backend.services.agent.tools import build_agent_tool_executor, tool_specs_for_groups
+    from backend.services.agent.tools import build_agent_tool_executor, tool_specs_for_turn
     from backend.ai_services.companion_understanding.prompts import AGENT_TOOLS_GUIDE
     from backend.models import get_user_by_id
     viewer_role = (get_user_by_id(user_id) or {}).get('role')
@@ -550,7 +774,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         user_id, conversation_id=conversation_id, viewer_role=viewer_role)
     sections['tool_executor'] = agent_executor
     sections['memory_tool_executor'] = agent_executor
-    sections['tool_specs'] = tool_specs_for_groups()
+    sections['tool_specs'] = tool_specs_for_turn(user_id, message, mode=mode)
     sections['tools_guide'] = AGENT_TOOLS_GUIDE
     if explicit_memory:
         if explicit_memory.get('type') == 'remember':
@@ -621,6 +845,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             payload, answer_usage = generate_deep_chat_stream(
                 user_id, sections, mode=mode, compact=compact, provider=provider,
                 on_delta=lambda piece: on_event({'type': 'delta', 'text': piece}),
+                on_status=on_event,
             )
         else:
             payload, answer_usage = generate_deep_chat_response(
@@ -666,6 +891,17 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         meta['memory_actions'] = memory_actions
     if tool_actions:
         meta['tool_actions'] = tool_actions
+    tool_trace = [
+        {
+            'name': str(t.get('name'))[:40],
+            'summary': str(t.get('summary') or '')[:60],
+            'ok': bool(t.get('ok', True)),
+        }
+        for t in (payload.get('tool_audit') or [])
+        if isinstance(t, dict) and t.get('name')
+    ][:8]
+    if tool_trace:
+        meta['tool_trace'] = tool_trace
     if sections.get('injected_style_ids'):
         meta['injected_style_ids'] = sections['injected_style_ids'][:6]
     if sections.get('injected_memory_ids'):
@@ -675,6 +911,8 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
     saved_user_msg = None
     if message:
         saved_user_msg = add_companion_message(conversation_id, 'user', message)
+        if post is None:
+            auto_title_general_conversation(user_id, conversation_id, message)
     assistant_msg = add_companion_message(
         conversation_id, 'assistant', payload['reply'], sources=sources,
         kind='message', meta=meta)

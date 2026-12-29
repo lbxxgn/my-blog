@@ -48,7 +48,10 @@ def tick_due_jobs(now_local=None, now_utc=None):
     now_local = now_local or local_now()
     now_utc = now_utc or utc_now()
     today_str = now_local.strftime('%Y-%m-%d')
-    counts = {'reminders_queued': 0, 'briefings_queued': 0}
+    counts = {
+        'reminders_queued': 0, 'briefings_queued': 0,
+        'custom_tasks_queued': 0, 'proactive_queued': 0,
+    }
 
     for rem in claim_due_reminders(limit=30, now_dt=now_utc):
         task_id = enqueue(
@@ -106,6 +109,77 @@ def tick_due_jobs(now_local=None, now_utc=None):
                             'DELETE FROM agent_schedule_runs WHERE user_id=? AND schedule_type=? AND run_key=?',
                             (user_id, kind, run_key),
                         )
+
+    # 自定义自然语言周期任务
+    from backend.models.agent_platform import list_all_enabled_scheduled_tasks
+    try:
+        custom_tasks = list_all_enabled_scheduled_tasks()
+    except Exception as exc:
+        logger.info('周期任务扫描跳过: %s', exc)
+        custom_tasks = []
+    for task in custom_tasks:
+        if not _hhmm_reached(now_local, task.get('time_of_day')):
+            continue
+        if task.get('repeat_type') == 'weekly':
+            weekdays = task.get('weekdays') or []
+            if weekdays and now_local.weekday() not in weekdays:
+                continue
+        uid = task['user_id']
+        run_key = f"{task['id']}:{today_str}"
+        if not claim_schedule_slot(uid, 'custom_task', run_key):
+            continue
+        dedupe = f'agent-sched-task:{task["id"]}:{today_str}'
+        task_id = enqueue(
+            'agent_scheduled_task',
+            {'user_id': uid, 'task_id': task['id'], 'run_key': run_key},
+            dedupe_key=dedupe, max_attempts=2, priority=5,
+        )
+        if task_id is not None:
+            counts['custom_tasks_queued'] += 1
+        else:
+            with get_db_context() as conn:
+                row = conn.execute(
+                    "SELECT id FROM background_tasks WHERE dedupe_key=? AND status IN ('pending','running')",
+                    (dedupe,),
+                ).fetchone()
+            if not row:
+                with get_db_context() as conn:
+                    conn.execute(
+                        'DELETE FROM agent_schedule_runs WHERE user_id=? AND schedule_type=? AND run_key=?',
+                        (uid, 'custom_task', run_key),
+                    )
+
+    # 低频主动接话：不再依赖打开对话页才触发，定时器按小时限频预检，过门槛才入队（低优先级）
+    for user_id in _eligible_user_ids():
+        try:
+            from backend.services.companion_living.proactive import pre_check_proactive_gate
+            ok, _reason = pre_check_proactive_gate(user_id, now_local)
+            if not ok:
+                continue
+        except Exception:
+            continue
+        hour_key = f'{today_str}-{now_local.hour:02d}'
+        if not claim_schedule_slot(user_id, 'proactive_check', hour_key):
+            continue
+        dedupe = f'companion-proactive:{user_id}'
+        task_id = enqueue(
+            'companion_proactive', {'user_id': user_id},
+            dedupe_key=dedupe, delay_seconds=5, priority=2,
+        )
+        if task_id is not None:
+            counts['proactive_queued'] += 1
+        else:
+            with get_db_context() as conn:
+                row = conn.execute(
+                    "SELECT id FROM background_tasks WHERE dedupe_key=? AND status IN ('pending','running')",
+                    (dedupe,),
+                ).fetchone()
+            if not row:
+                with get_db_context() as conn:
+                    conn.execute(
+                        'DELETE FROM agent_schedule_runs WHERE user_id=? AND schedule_type=? AND run_key=?',
+                        (user_id, 'proactive_check', hour_key),
+                    )
     return counts
 
 

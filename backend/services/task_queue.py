@@ -179,6 +179,10 @@ def _run_task(app, task):
     elif kind == 'agent_reminder':
         from backend.services.agent.notify import dispatch_reminder_by_id
         dispatch_reminder_by_id(payload['reminder_id'])
+    elif kind == 'agent_scheduled_task':
+        from backend.services.agent.autonomy import run_scheduled_task_background
+        run_scheduled_task_background(
+            payload['user_id'], payload['task_id'], run_key=payload.get('run_key'))
     else:
         raise ValueError(f'unknown task kind: {kind}')
 

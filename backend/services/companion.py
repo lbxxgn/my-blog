@@ -182,13 +182,18 @@ def find_related_records(user_id, query, exclude_post_id=None, limit=4):
     return records
 
 
-def general_conversation_payload(user_id, limit=100):
+def general_conversation_payload(user_id, limit=100, conversation_id=None):
     try:
         from backend.services.companion_living import maybe_enqueue_proactive_check
         maybe_enqueue_proactive_check(user_id)
     except Exception:
         pass
-    conversation = get_general_conversation(user_id)
+    if conversation_id:
+        conversation = get_companion_conversation(user_id, conversation_id)
+        if not conversation or conversation.get('post_id') is not None:
+            raise CompanionContentError('对话话题不存在')
+    else:
+        conversation = get_general_conversation(user_id)
     if not conversation:
         return {'conversation_id': None, 'messages': []}
     safe_limit = min(max(int(limit), 1), 100)
@@ -215,12 +220,14 @@ def _decision_history_context(user_id, limit=6):
     return '\n'.join(lines)
 
 
-def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False, on_event=None):
+def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False, on_event=None,
+                 conversation_id=None):
     from backend.services.companion_understanding import run_deep_chat, UnderstandingScopeError
     if mode not in CHAT_MODES:
         raise ValueError('不支持的交流方式')
     try:
         return run_deep_chat(
-            user_id, message, mode=mode, provider=provider, compact=bool(compact), blind=bool(blind), on_event=on_event)
+            user_id, message, mode=mode, provider=provider, compact=bool(compact), blind=bool(blind),
+            on_event=on_event, conversation_id=conversation_id)
     except UnderstandingScopeError as exc:
         raise CompanionContentError(str(exc)) from exc

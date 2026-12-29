@@ -33,8 +33,12 @@
             <h2>{{ companion_name }}设置</h2>
             <p class="companion-admin-subtitle">先写清楚“我是谁”和“他是谁”，阅读范围单独设；完整画像和记忆收在“画像与记忆”，其他维护都默认收起。</p>
         </div>
-        <a class="btn btn-primary" href="{{ url_for('companion.companion_page') }}">进入全屏对话</a>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a class="btn" href="{{ url_for('agent.agent_page') }}?tab=settings" title="人设话术、主动接话、简报推送、模型分层与自定义周期任务已集中在日常随记的智能体设置">智能体常用设置（人设/简报/周期任务）</a>
+            <a class="btn btn-primary" href="{{ url_for('companion.companion_page') }}">进入全屏对话</a>
+        </div>
     </div>
+    <p class="companion-admin-subtitle" style="margin:0 0 12px;">提示：人设话术、主动接话开关、定时简报与手机推送、模型分层和自定义周期任务已集中在 <a href="{{ url_for('agent.agent_page') }}?tab=settings">日常随记 → 智能体设置</a>；本页保留阅读范围、画像记忆与误读/假设审计。</p>
 
     {% if not ai_configured %}
     <div class="companion-notice">

@@ -65,6 +65,14 @@ def main():
     else:
         print(f"运行位置: {'当前数据库（in-place）' if report.get('snapshot') == 'in_place' else '临时快照副本（不影响真实数据）'}")
         print(f"平均耗时: {report['avg_latency_ms']} ms | 总 tokens: {report['total_tokens']} | 估算费用: {report['total_cost']}")
+        for label, key in (
+            ('预期来源命中率（链接或正文提及）', 'source_expected_pass_rate'),
+            ('结构化引用准确率（来源链接命中）', 'source_citation_accuracy'),
+            ('诚实拒答/不确定准确率', 'refusal_accuracy'),
+        ):
+            val = report.get(key)
+            val_text = 'N/A（本次题目未覆盖）' if val is None else f'{val * 100:.1f}%'
+            print(f'  {label}: {val_text}')
         if report.get('aborted_early'):
             print(f"[提前终止] {report.get('abort_reason')}")
         for cat, st in report['by_category'].items():

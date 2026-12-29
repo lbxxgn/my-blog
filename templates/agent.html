@@ -106,7 +106,7 @@
         <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-agent-tab="goals">
             目标与提醒<span class="agent-tab-badge" data-goals-badge hidden>0</span>
         </button>
-        <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-agent-tab="settings">简报与设置</button>
+        <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-agent-tab="settings">智能体设置</button>
     </div>
 
     <section class="agent-panel agent-focus-col" data-agent-panel="note" role="tabpanel">
@@ -175,6 +175,71 @@
     </section>
 
     <section class="agent-panel" data-agent-panel="settings" role="tabpanel" hidden>
+        <div class="agent-card">
+            <h2>🤖 我的周期任务</h2>
+            <p class="agent-muted">用大白话交代一件想让我定期做的事（比如“每周一早上帮我整理上周写作选题”“每天看看我有没有推进读书目标”）。到点自动执行，结果发进对话，可选推送到手机。</p>
+            <div class="agent-field" style="margin-top:10px;">
+                <input type="text" id="task-title" class="agent-input" maxlength="80" placeholder="任务名称（如：周一选题灵感）">
+            </div>
+            <div class="agent-field">
+                <textarea id="task-prompt" rows="3" maxlength="2000" placeholder="具体要做什么、去哪里找资料、希望输出成什么样…"></textarea>
+            </div>
+            <div class="agent-inline-row" style="flex-wrap:wrap;">
+                <select id="task-repeat" class="agent-input">
+                    <option value="daily">每天</option>
+                    <option value="weekly">每周</option>
+                </select>
+                <input type="time" id="task-time" class="agent-input" value="09:00">
+                <label class="agent-check-row" style="margin:0;">
+                    <input type="checkbox" id="task-push" checked> <span>推送到手机</span>
+                </label>
+            </div>
+            <div class="agent-inline-row" id="task-weekdays-wrap" style="display:none;flex-wrap:wrap;gap:8px;margin-top:6px;">
+                <label><input type="checkbox" data-task-weekday="0"> 周一</label>
+                <label><input type="checkbox" data-task-weekday="1"> 周二</label>
+                <label><input type="checkbox" data-task-weekday="2"> 周三</label>
+                <label><input type="checkbox" data-task-weekday="3"> 周四</label>
+                <label><input type="checkbox" data-task-weekday="4"> 周五</label>
+                <label><input type="checkbox" data-task-weekday="5"> 周六</label>
+                <label><input type="checkbox" data-task-weekday="6"> 周日</label>
+            </div>
+            <div class="agent-inline-row" style="margin-top:10px;">
+                <button type="button" class="agent-btn small primary" id="task-add-btn">保存周期任务</button>
+                <button type="button" class="agent-btn small" id="task-cancel-edit-btn" style="display:none;">取消编辑</button>
+                <span class="agent-muted" id="tasks-status"></span>
+            </div>
+            <div id="tasks-list" style="margin-top:10px;"></div>
+            <div id="task-run-result" class="agent-preview" style="display:none;"></div>
+        </div>
+
+        <div class="agent-card">
+            <h2>💬 对话与人设</h2>
+            <p class="agent-muted">调整我跟你说话的方式和分寸。记忆与画像审计在「<a href="{{ url_for('companion.companion_admin_page') }}">伴侣高级设置</a>」，API 密钥在「<a href="{{ url_for('ai.ai_settings') }}">AI 设置</a>」。</p>
+            <div class="agent-field" style="margin-top:8px;">
+                <span>希望我怎么称呼你</span>
+                <input type="text" id="persona-preferred-name" class="agent-input" maxlength="40" placeholder="如：老林、阿楠">
+            </div>
+            <div class="agent-field">
+                <span>关于我（你希望我了解你的背景）</span>
+                <textarea id="persona-about-user" rows="2" maxlength="2000" placeholder="你的职业、长期关心的事、不想被怎样评价…"></textarea>
+            </div>
+            <div class="agent-field">
+                <span>说话风格要求（人设提示）</span>
+                <textarea id="persona-prompt" rows="3" maxlength="1500" placeholder="如：直说、别端着、少讲大道理，必要时可以反驳我"></textarea>
+            </div>
+            <div class="agent-field">
+                <span>对话专用模型（选填，覆盖默认对话模型）</span>
+                <input type="text" id="persona-chat-model" class="agent-input" placeholder="留空则沿用默认对话模型">
+            </div>
+            <label class="agent-check-row">
+                <input type="checkbox" id="persona-proactive-enabled"> <span>允许我主动接话（白天、间隔至少 3 天，你刚聊过时不打扰）</span>
+            </label>
+            <div class="agent-inline-row" style="margin-top:8px;">
+                <button type="button" class="agent-btn small primary" id="persona-save-btn">保存对话与人设</button>
+                <span class="agent-muted" id="persona-status"></span>
+            </div>
+        </div>
+
         <div class="agent-card">
             <h2>定时简报与手机推送</h2>
             <p class="agent-muted">开启后每天到点自动发；不配外部推送也会在伴侣对话里看到。</p>

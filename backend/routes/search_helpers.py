@@ -43,70 +43,51 @@ def doc_url(doc_id):
 
 def unified_search(user_id, query, limit=6, user_role=None):
     """
-    关键词（LIKE，大小写不敏感）搜索：博客文章 + 知识库文档。
+    混合检索（FTS + 词法 + 向量 RRF）统一关键词/语义搜索：已发布博客文章 + 当前用户知识库文档。
 
     Returns:
         dict: {'posts': [...], 'docs': [...]}
     """
     result = {'posts': [], 'docs': []}
-    if not query:
+    query = str(query or '').strip()
+    if not query or not user_id:
         return result
 
     if user_role is None:
         user = get_user_by_id(user_id)
         user_role = user.get('role') if user else None
 
-    pattern = f'%{escape_like(query)}%'
-    fetch_limit = min(max(limit * 4, limit + 20), 200)
-    with get_db_context() as conn:
-        try:
-            cursor = conn.cursor()
+    limit = min(max(int(limit or 6), 1), 50)
+    from backend.services.agent.search import search_page
 
-            # 已发布的博客文章：SQL 预取后按查看者可见性过滤，避免受限文章占用 limit
-            cursor.execute('''
-                SELECT id, type, title, content, created_at, access_level, author_id
-                FROM posts
-                WHERE is_published = 1 AND post_type = 'blog' AND deleted_at IS NULL
-                  AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
-                ORDER BY created_at DESC LIMIT ?
-            ''', (pattern, pattern, fetch_limit))
-            for row in cursor.fetchall():
-                if len(result['posts']) >= limit:
-                    break
-                post = dict(row)
-                visibility = post_listing_visibility(
-                    post, user_id=user_id, role=user_role)
-                if visibility == 'hidden':
-                    continue
-                result['posts'].append({
-                    'id': post['id'],
-                    'type': post['type'],
-                    'title': post['title'],
-                    'url': post_url(post['id']),
-                    'excerpt': _make_excerpt(post['content']) if visibility == 'full' else '',
-                    'date': post['created_at'],
-                })
+    post_items, _ = search_page(
+        user_id, query, scopes=['blog'], limit=limit, offset=0,
+        viewer_role=user_role, companion_scope=False, include_private_notes=True,
+        published_only=True,
+    )
+    for item in post_items:
+        result['posts'].append({
+            'id': item['id'],
+            'type': item.get('type') or 'post',
+            'title': item['title'],
+            'url': item.get('url') or post_url(item['id']),
+            'excerpt': '' if item.get('access_limited') else (item.get('snippet') or '').strip()[:EXCERPT_LENGTH],
+            'date': item.get('created_at') or item.get('date') or '',
+        })
 
-            # 当前用户的知识库文档（含未发布）
-            cursor.execute('''
-                SELECT id, title, content
-                FROM posts
-                WHERE post_type = 'knowledge' AND deleted_at IS NULL AND author_id = ?
-                  AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
-                ORDER BY created_at DESC LIMIT ?
-            ''', (user_id, pattern, pattern, limit))
-            for row in cursor.fetchall():
-                result['docs'].append({
-                    'id': row['id'],
-                    'title': row['title'],
-                    'url': doc_url(row['id']),
-                    'excerpt': _make_excerpt(row['content']),
-                })
-
-        finally:
-            pass
-
-        return result
+    doc_items, _ = search_page(
+        user_id, query, scopes=['knowledge'], limit=limit, offset=0,
+        viewer_role=user_role, companion_scope=False, include_private_notes=True,
+        own_only=True,
+    )
+    for item in doc_items:
+        result['docs'].append({
+            'id': item['id'],
+            'title': item['title'],
+            'url': item.get('url') or doc_url(item['id']),
+            'excerpt': '' if item.get('access_limited') else (item.get('snippet') or '').strip()[:EXCERPT_LENGTH],
+        })
+    return result
 
 
 def search_cards_and_annotations(user_id, query, limit=20):

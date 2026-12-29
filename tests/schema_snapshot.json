@@ -1,6 +1,12 @@
 [
   {
     "type": "index",
+    "name": "idx_agent_confirmations_user_status",
+    "table": "agent_confirmations",
+    "sql": "CREATE INDEX idx_agent_confirmations_user_status ON agent_confirmations(user_id, status)"
+  },
+  {
+    "type": "index",
     "name": "idx_agent_reminders_user_status_time",
     "table": "agent_reminders",
     "sql": "CREATE INDEX idx_agent_reminders_user_status_time\n        ON agent_reminders(user_id, status, remind_at)\n    "
@@ -16,6 +22,12 @@
     "name": "idx_agent_runs_user_created",
     "table": "agent_runs",
     "sql": "CREATE INDEX idx_agent_runs_user_created\n        ON agent_runs(user_id, created_at DESC, id DESC)\n    "
+  },
+  {
+    "type": "index",
+    "name": "idx_agent_scheduled_tasks_user_enabled",
+    "table": "agent_scheduled_tasks",
+    "sql": "CREATE INDEX idx_agent_scheduled_tasks_user_enabled ON agent_scheduled_tasks(user_id, enabled)"
   },
   {
     "type": "index",
@@ -181,15 +193,15 @@
   },
   {
     "type": "index",
-    "name": "idx_companion_conversation_general",
-    "table": "companion_conversations",
-    "sql": "CREATE UNIQUE INDEX idx_companion_conversation_general\n            ON companion_conversations(user_id) WHERE post_id IS NULL\n        "
-  },
-  {
-    "type": "index",
     "name": "idx_companion_conversation_post",
     "table": "companion_conversations",
     "sql": "CREATE UNIQUE INDEX idx_companion_conversation_post\n            ON companion_conversations(user_id, post_id) WHERE post_id IS NOT NULL\n        "
+  },
+  {
+    "type": "index",
+    "name": "idx_companion_conversations_general",
+    "table": "companion_conversations",
+    "sql": "CREATE INDEX idx_companion_conversations_general ON companion_conversations(user_id, post_id, is_archived)"
   },
   {
     "type": "index",
@@ -457,9 +469,15 @@
   },
   {
     "type": "table",
+    "name": "agent_confirmations",
+    "table": "agent_confirmations",
+    "sql": "CREATE TABLE agent_confirmations (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                user_id INTEGER NOT NULL,\n                action TEXT NOT NULL,\n                target_id INTEGER NOT NULL,\n                token TEXT NOT NULL,\n                status TEXT NOT NULL DEFAULT 'pending',\n                expires_at TEXT NOT NULL,\n                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                consumed_at TEXT,\n                UNIQUE(user_id, token)\n            )"
+  },
+  {
+    "type": "table",
     "name": "agent_reminders",
     "table": "agent_reminders",
-    "sql": "CREATE TABLE agent_reminders (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        content TEXT NOT NULL,\n        remind_at TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending',\n        source TEXT NOT NULL DEFAULT 'chat',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        sent_at TEXT\n    )"
+    "sql": "CREATE TABLE agent_reminders (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        content TEXT NOT NULL,\n        remind_at TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending',\n        source TEXT NOT NULL DEFAULT 'chat',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        sent_at TEXT\n    , repeat_type TEXT NOT NULL DEFAULT 'none', repeat_weekdays TEXT NOT NULL DEFAULT '[]', last_sent_at TEXT NOT NULL DEFAULT '')"
   },
   {
     "type": "table",
@@ -472,6 +490,12 @@
     "name": "agent_schedule_runs",
     "table": "agent_schedule_runs",
     "sql": "CREATE TABLE agent_schedule_runs (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        schedule_type TEXT NOT NULL,\n        run_key TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'queued',\n        detail TEXT DEFAULT '',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(user_id, schedule_type, run_key)\n    )"
+  },
+  {
+    "type": "table",
+    "name": "agent_scheduled_tasks",
+    "table": "agent_scheduled_tasks",
+    "sql": "CREATE TABLE agent_scheduled_tasks (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                user_id INTEGER NOT NULL,\n                title TEXT NOT NULL DEFAULT '',\n                prompt TEXT NOT NULL,\n                repeat_type TEXT NOT NULL DEFAULT 'daily',\n                time_of_day TEXT NOT NULL DEFAULT '09:00',\n                weekdays_json TEXT NOT NULL DEFAULT '[]',\n                push_enabled INTEGER NOT NULL DEFAULT 1,\n                enabled INTEGER NOT NULL DEFAULT 1,\n                last_run_at TEXT NOT NULL DEFAULT '',\n                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE\n            )"
   },
   {
     "type": "table",
@@ -579,7 +603,7 @@
     "type": "table",
     "name": "companion_conversations",
     "table": "companion_conversations",
-    "sql": "CREATE TABLE \"companion_conversations\" (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    user_id INTEGER NOT NULL,\n                    post_id INTEGER,\n                    title TEXT NOT NULL,\n                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, summary_text TEXT NOT NULL DEFAULT '', summary_until_id INTEGER NOT NULL DEFAULT 0,\n                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n                    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n                )"
+    "sql": "CREATE TABLE \"companion_conversations\" (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    user_id INTEGER NOT NULL,\n                    post_id INTEGER,\n                    title TEXT NOT NULL,\n                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, summary_text TEXT NOT NULL DEFAULT '', summary_until_id INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,\n                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n                    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE\n                )"
   },
   {
     "type": "table",
@@ -850,6 +874,24 @@
     "name": "posts_au",
     "table": "posts",
     "sql": "CREATE TRIGGER posts_au AFTER UPDATE ON posts BEGIN\n        INSERT INTO posts_fts(posts_fts, rowid, title, content) VALUES('delete', old.id, old.title, old.content);\n        INSERT INTO posts_fts(rowid, title, content) VALUES (new.id, new.title, new.content);\n    END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_card_annotations_delete",
+    "table": "card_annotations",
+    "sql": "CREATE TRIGGER trg_agent_fts_card_annotations_delete AFTER DELETE ON card_annotations BEGIN DELETE FROM agent_search_fts WHERE rowid = 300000000 + OLD.id; END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_card_annotations_insert",
+    "table": "card_annotations",
+    "sql": "CREATE TRIGGER trg_agent_fts_card_annotations_insert AFTER INSERT ON card_annotations BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (300000000 + NEW.id, COALESCE(NEW.source_url,''), COALESCE(NEW.annotation_text,'') || ' ' || COALESCE(NEW.note,'')); END"
+  },
+  {
+    "type": "trigger",
+    "name": "trg_agent_fts_card_annotations_update",
+    "table": "card_annotations",
+    "sql": "CREATE TRIGGER trg_agent_fts_card_annotations_update AFTER UPDATE ON card_annotations BEGIN DELETE FROM agent_search_fts WHERE rowid = 300000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (300000000 + NEW.id, COALESCE(NEW.source_url,''), COALESCE(NEW.annotation_text,'') || ' ' || COALESCE(NEW.note,'')); END"
   },
   {
     "type": "trigger",

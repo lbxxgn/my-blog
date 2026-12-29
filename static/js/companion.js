@@ -87,6 +87,7 @@
             var meta = message.meta || {};
             var kind = message.kind || 'message';
             var item = element('div', 'companion-message is-' + message.role);
+            if (message.id) item.setAttribute('data-message-id', String(message.id));
 
             if (kind === 'milestone') {
                 item.classList.add('is-milestone');
@@ -125,7 +126,26 @@
                     }
                 });
                 actions.appendChild(lessButton);
+                if (meta.reminder_id) {
+                    var cancelRemBtn = element('button', 'companion-less-topic-btn', '取消这个提醒');
+                    cancelRemBtn.type = 'button';
+                    cancelRemBtn.addEventListener('click', async function () {
+                        cancelRemBtn.disabled = true;
+                        try {
+                            await request('/api/agent/reminders/' + encodeURIComponent(meta.reminder_id), jsonOptions('PATCH', { status: 'cancelled' }));
+                            cancelRemBtn.textContent = '已取消提醒';
+                        } catch (error) {
+                            cancelRemBtn.disabled = false;
+                            toast(error.message, 'error');
+                        }
+                    });
+                    actions.appendChild(cancelRemBtn);
+                }
                 item.appendChild(actions);
+                if (meta.tool_actions && meta.tool_actions.length) {
+                    var pCards = buildToolActionCards(meta.tool_actions);
+                    if (pCards) item.appendChild(pCards);
+                }
             } else {
                 var roleText = message.role === 'user' ? '我' : (
                     meta.blind ? assistantDisplayName() + ' · 双视角' : assistantDisplayName()
@@ -163,6 +183,13 @@
                 }
                 if (message.role === 'assistant' && meta.memory_actions && meta.memory_actions.length) {
                     item.appendChild(buildMemoryActionsNote(meta.memory_actions));
+                }
+                if (message.role === 'assistant' && meta.tool_actions && meta.tool_actions.length) {
+                    var actionCards = buildToolActionCards(meta.tool_actions);
+                    if (actionCards) item.appendChild(actionCards);
+                }
+                if (message.role === 'assistant' && meta.tool_trace && meta.tool_trace.length) {
+                    item.appendChild(buildToolTraceDetails(meta.tool_trace));
                 }
             }
 
@@ -239,20 +266,164 @@
         return wrap;
     }
 
+    function buildToolActionCards(actions) {
+        var wrap = element('div', 'companion-tool-cards');
+        var shown = 0;
+        (actions || []).forEach(function (act) {
+            if (!act || !act.action || shown >= 4) return;
+            var kind = act.action;
+            if (kind === 'save' || kind === 'update' || kind === 'forget' || kind === 'recall') return;
+            var card = element('div', 'companion-tool-card');
+            card.setAttribute('data-tool-action', kind);
+
+            if (kind === 'propose_goal') {
+                card.appendChild(element('div', 'companion-tool-card-text', '🎯 目标提案：' + (act.content || '')));
+                var goalOps = element('div', 'companion-tool-card-ops');
+                var okBtn = element('button', 'companion-tool-btn is-primary', '确认启用');
+                var noBtn = element('button', 'companion-tool-btn', '忽略');
+                okBtn.type = noBtn.type = 'button';
+                async function handleGoal(approve) {
+                    okBtn.disabled = noBtn.disabled = true;
+                    try {
+                        await request('/api/agent/goals/' + encodeURIComponent(act.id) + '/confirm', jsonOptions('POST', { approve: approve }));
+                        card.textContent = '';
+                        card.appendChild(element('div', 'companion-tool-card-text', approve ? '✓ 目标已启用' : '已忽略这个目标提案'));
+                    } catch (error) {
+                        okBtn.disabled = noBtn.disabled = false;
+                        toast(error.message, 'error');
+                    }
+                }
+                okBtn.addEventListener('click', function () { handleGoal(true); });
+                noBtn.addEventListener('click', function () { handleGoal(false); });
+                goalOps.appendChild(okBtn);
+                goalOps.appendChild(noBtn);
+                card.appendChild(goalOps);
+            } else if (kind === 'reminder') {
+                card.appendChild(element('div', 'companion-tool-card-text', '⏰ 提醒：' + (act.content || '')));
+                var remOps = element('div', 'companion-tool-card-ops');
+                var cancelBtn = element('button', 'companion-tool-btn', '取消提醒');
+                cancelBtn.type = 'button';
+                cancelBtn.addEventListener('click', async function () {
+                    cancelBtn.disabled = true;
+                    try {
+                        await request('/api/agent/reminders/' + encodeURIComponent(act.id), jsonOptions('PATCH', { status: 'cancelled' }));
+                        card.textContent = '';
+                        card.appendChild(element('div', 'companion-tool-card-text', '已取消这条提醒（含后续周期）'));
+                    } catch (error) {
+                        cancelBtn.disabled = false;
+                        toast(error.message, 'error');
+                    }
+                });
+                remOps.appendChild(cancelBtn);
+                card.appendChild(remOps);
+            } else if (kind === 'draft') {
+                var dRow = element('div', 'companion-tool-card-text', '📝 未发布草稿：' + (act.content || ''));
+                card.appendChild(dRow);
+                var dOps = element('div', 'companion-tool-card-ops');
+                var dLink = element('a', 'companion-tool-btn is-link', '去编辑草稿');
+                dLink.href = act.url || ('/admin/edit/' + act.id);
+                dOps.appendChild(dLink);
+                card.appendChild(dOps);
+            } else if (kind === 'confirm_publish' && act.token) {
+                card.appendChild(element('div', 'companion-tool-card-text', '🚀 待你确认发布：《' + (act.content || '') + '》（点确认后才会公开发布，30 分钟内有效）'));
+                var pOps = element('div', 'companion-tool-card-ops');
+                var pubBtn = element('button', 'companion-tool-btn is-primary', '确认发布');
+                pubBtn.type = 'button';
+                pubBtn.addEventListener('click', async function () {
+                    pubBtn.disabled = true;
+                    pubBtn.textContent = '正在发布…';
+                    try {
+                        var res = await request('/api/agent/confirmations/' + encodeURIComponent(act.token) + '/execute', jsonOptions('POST', {}));
+                        card.textContent = '';
+                        card.appendChild(element('div', 'companion-tool-card-text', '✓ ' + (res.message || '已公开发布') + '：'));
+                        var link = element('a', 'companion-tool-inline-link', '查看文章 ↗');
+                        link.href = res.post_url;
+                        card.appendChild(link);
+                    } catch (error) {
+                        pubBtn.textContent = '确认已失效或已使用';
+                        pubBtn.disabled = true;
+                        toast(error.message, 'error');
+                    }
+                });
+                pOps.appendChild(pubBtn);
+                card.appendChild(pOps);
+            } else if (kind === 'journal' || kind === 'update_doc' || kind === 'organize') {
+                var label = kind === 'journal' ? '📒 已记入私密随记' : (kind === 'update_doc' ? '✏️ 已更新文档' : '🏷️ 已整理标签/分类');
+                var line = element('div', 'companion-tool-card-text', label + (act.content ? '：' + String(act.content).slice(0, 36) : ''));
+                card.appendChild(line);
+                if (act.url) {
+                    var viewLink = element('a', 'companion-tool-inline-link', '查看详情 ↗');
+                    viewLink.href = act.url;
+                    card.appendChild(viewLink);
+                }
+            } else {
+                return;
+            }
+            wrap.appendChild(card);
+            shown += 1;
+        });
+        return shown ? wrap : null;
+    }
+
+    function buildToolTraceDetails(trace) {
+        var details = element('details', 'companion-tool-trace');
+        details.appendChild(element('summary', '', '本次查找与处理过程（' + trace.length + ' 步）'));
+        var list = element('ul', 'companion-tool-trace-list');
+        trace.forEach(function (step) {
+            if (!step) return;
+            var ok = step.ok !== false;
+            var li = element('li', ok ? 'is-ok' : 'is-fail', (ok ? '✓ ' : '· ') + (step.summary || '已处理'));
+            list.appendChild(li);
+        });
+        details.appendChild(list);
+        return details;
+    }
+
     function buildFeedbackBar(message, item) {
+        var barWrap = element('div', 'companion-feedback-wrap');
         var bar = element('div', 'companion-feedback-bar');
         var feedbackUrl = '/api/companion/messages/' + message.id + '/feedback';
         var upBtn = element('button', 'companion-feedback-btn' + (message.feedback === 'up' ? ' is-active' : ''));
         upBtn.type = 'button';
         var downBtn = element('button', 'companion-feedback-btn' + (message.feedback === 'down' ? ' is-active' : ''));
         downBtn.type = 'button';
+        var rewriteBtn = element('button', 'companion-feedback-btn companion-rewrite-btn');
+        rewriteBtn.type = 'button';
         var statusNote = element('span', 'companion-feedback-status', '');
+
+        var panel = element('div', 'companion-feedback-down-panel');
+        panel.hidden = true;
+        panel.appendChild(element('span', 'companion-feedback-panel-label', '哪里不合适（可选）：'));
+        var reasons = ['太套路', '事实不对', '太长了', '语气不对'];
+        var currentReason = (message.meta && message.meta.feedback_reason) || '';
+        var chipButtons = [];
+        reasons.forEach(function (label) {
+            var chip = element('button', 'companion-feedback-chip' + (currentReason === label ? ' is-active' : ''), label);
+            chip.type = 'button';
+            chip.addEventListener('click', async function () {
+                currentReason = currentReason === label ? '' : label;
+                chipButtons.forEach(function (c) { c.classList.toggle('is-active', c === chip && currentReason === label); });
+                try {
+                    await request(feedbackUrl, jsonOptions('POST', { action: 'down', reason: currentReason }));
+                    message.feedback = 'down';
+                    syncLabels();
+                    statusNote.textContent = '已记下原因';
+                } catch (error) {
+                    toast(error.message, 'error');
+                }
+            });
+            chipButtons.push(chip);
+            panel.appendChild(chip);
+        });
+        var panelHint = element('div', 'companion-feedback-panel-hint', '点踩只记录反馈、不改动原文；想换种说法点「重写这条」。');
+        panel.appendChild(panelHint);
 
         function syncLabels() {
             upBtn.textContent = message.feedback === 'up' ? '✓ 已点赞' : '👍 这句好';
             upBtn.classList.toggle('is-active', message.feedback === 'up');
-            downBtn.textContent = (message.meta && message.meta.rewritten_from)
-                ? '再换一种说法' : '太套路了，重说';
+            downBtn.textContent = message.feedback === 'down' ? '👎 已点踩' : '👎 不太行';
+            downBtn.classList.toggle('is-active', message.feedback === 'down');
+            rewriteBtn.textContent = (message.meta && message.meta.rewritten_from) ? '再换一种说法' : '重写这条';
         }
         syncLabels();
 
@@ -263,6 +434,7 @@
             try {
                 var res = await request(feedbackUrl, jsonOptions('POST', { action: nextAction }));
                 message.feedback = nextAction === 'up' ? 'up' : '';
+                if (nextAction === 'up') panel.hidden = true;
                 syncLabels();
                 if (nextAction === 'up' && res.toast) toast(res.toast);
             } catch (error) {
@@ -274,11 +446,34 @@
 
         downBtn.addEventListener('click', async function () {
             if (downBtn.disabled || message.role !== 'assistant') return;
+            if (!panel.hidden && message.feedback === 'down') {
+                panel.hidden = true;
+                return;
+            }
+            panel.hidden = false;
+            if (message.feedback === 'down') return;
+            downBtn.disabled = true;
+            try {
+                var res = await request(feedbackUrl, jsonOptions('POST', { action: 'down' }));
+                message.feedback = 'down';
+                message.meta = (res.message && res.message.meta) || message.meta || {};
+                syncLabels();
+                statusNote.textContent = '已记下反馈';
+            } catch (error) {
+                toast(error.message, 'error');
+            } finally {
+                downBtn.disabled = false;
+            }
+        });
+
+        rewriteBtn.addEventListener('click', async function () {
+            if (rewriteBtn.disabled || message.role !== 'assistant') return;
             downBtn.disabled = true;
             upBtn.disabled = true;
+            rewriteBtn.disabled = true;
             statusNote.textContent = '正在换一种说法重写…';
             try {
-                var res = await request(feedbackUrl, jsonOptions('POST', { action: 'down' }, 0));
+                var res = await request(feedbackUrl, jsonOptions('POST', { action: 'rewrite', reason: currentReason }, 0));
                 var updated = res.message || {};
                 message.content = updated.content || res.reply || message.content;
                 message.meta = updated.meta || message.meta || {};
@@ -287,20 +482,24 @@
                 if (contentEl) contentEl.textContent = message.content;
                 statusNote.textContent = '已重写并记下经验';
                 syncLabels();
-                toast(res.toast || '已重写，并把经验记进了相处规则');
+                toast(res.toast || '已重写，并把经验记下了');
             } catch (error) {
                 statusNote.textContent = '';
                 toast(error.message, 'error');
             } finally {
                 downBtn.disabled = false;
                 upBtn.disabled = false;
+                rewriteBtn.disabled = false;
             }
         });
 
         bar.appendChild(upBtn);
         bar.appendChild(downBtn);
+        bar.appendChild(rewriteBtn);
         bar.appendChild(statusNote);
-        return bar;
+        barWrap.appendChild(bar);
+        barWrap.appendChild(panel);
+        return barWrap;
     }
 
     function appendMessageNode(container, role, text, extraClass) {

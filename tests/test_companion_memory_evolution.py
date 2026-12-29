@@ -218,8 +218,15 @@ def test_ace_style_playbook_condition_and_feedback_attribution(test_user, monkey
             }
 
     monkeypatch.setattr('backend.services.companion_memory.feedback._provider_for_user', lambda u, p=None: _LessonProvider())
+    # 点踩立即归因 harmful 且不改正文；随后再点重写不重复扣 harmful，只产出重写和新经验
     res_down = submit_message_feedback(uid, msg_down['id'], 'down', reason='像客服套话')
     assert res_down['feedback'] == 'down'
+    assert res_down['message']['content'] == '听起来你挺辛苦的，要注意劳逸结合哦。'
+    assert res_down['lesson'] == ''
+    assert get_agent_memory(uid, rule_a)['harmful'] == 1
+
+    res_rw = submit_message_feedback(uid, msg_down['id'], 'rewrite', reason='像客服套话')
+    assert res_rw['reply'].startswith('又来了')
     assert get_agent_memory(uid, rule_a)['harmful'] == 1
 
     style_rules = [m for m in list_agent_memories(uid, status='active', category='style', limit=50) if not m['example_reply']]

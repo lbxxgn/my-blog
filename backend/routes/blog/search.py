@@ -2,8 +2,6 @@
 
 from flask import render_template, request, session
 from backend.models import (
-    search_posts,
-    sanitize_posts_for_viewer,
     search_knowledge_docs,
 )
 
@@ -44,10 +42,7 @@ def search():
             page=page, per_page=per_page,
         )
     elif source == 'all' and user_id:
-        posts_data = search_posts(query, include_drafts=False, page=page, per_page=per_page,
-                                  post_type_filter='blog')
-        posts_data['posts'] = attach_post_excerpts(sanitize_posts_for_viewer(
-            posts_data['posts'], user_id, session.get('role')), limit=200)
+        posts_data = _hybrid_blog_posts_page(query, user_id, session.get('role'), page, per_page)
         kb_results = search_knowledge_docs(
             query, viewer_id=user_id, viewer_role=session.get('role'),
             page=1, per_page=20,
@@ -58,11 +53,7 @@ def search():
         card_results = extra['cards']
         annotation_results = extra['annotations']
     else:
-        post_type_filter = 'blog' if source == 'blog' else 'all'
-        posts_data = search_posts(query, include_drafts=False, page=page, per_page=per_page,
-                                  post_type_filter=post_type_filter)
-        posts_data['posts'] = attach_post_excerpts(sanitize_posts_for_viewer(
-            posts_data['posts'], user_id, session.get('role')), limit=200)
+        posts_data = _hybrid_blog_posts_page(query, user_id, session.get('role'), page, per_page)
 
     # 计算分页信息
     start_item = (posts_data['page'] - 1) * posts_data['per_page'] + 1
@@ -88,6 +79,35 @@ def search():
                          kb_results=kb_results,
                          card_results=card_results,
                          annotation_results=annotation_results)
+
+def _hybrid_blog_posts_page(query, user_id, user_role, page, per_page):
+    """博客搜索页走统一混合检索（FTS + 词法 + 向量 RRF），保持模板字段与分页结构。"""
+    from backend.services.agent.search import search_page
+
+    page = max(1, int(page or 1))
+    per_page = int(per_page or 20)
+    raw_items, total = search_page(
+        user_id, query, scopes=['blog'], limit=per_page, offset=(page - 1) * per_page,
+        viewer_role=user_role, companion_scope=False, include_private_notes=True,
+        published_only=True,
+    )
+    posts_list = []
+    for it in raw_items:
+        posts_list.append({
+            'id': it['id'],
+            'post_type': 'blog',
+            'type': it.get('type') or 'post',
+            'title': it['title'],
+            'created_at': it.get('created_at') or it.get('date'),
+            'category_name': it.get('category_name') or '',
+            'excerpt': '' if it.get('access_limited') else (it.get('snippet') or ''),
+        })
+    total_pages = (total + per_page - 1) // per_page if total else 0
+    return {
+        'posts': posts_list, 'total': total, 'page': page, 'per_page': per_page,
+        'total_pages': total_pages,
+    }
+
 
 def _search_semantic(query, source):
     """语义搜索页：结果按相似度降序，不做分页与高亮"""

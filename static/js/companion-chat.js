@@ -20,7 +20,45 @@
         var blindButton = root.querySelector('[data-chat-blind]');
         var blindArmed = false;
         var backgroundTimers = [];
+        var threadSelect = root.querySelector('[data-chat-thread-select]');
+        var newThreadBtn = root.querySelector('[data-chat-thread-new]');
+        var renameThreadBtn = root.querySelector('[data-chat-thread-rename]');
+        var archiveThreadBtn = root.querySelector('[data-chat-thread-archive]');
+        var threadsList = [];
+        var conversationId = null;
         var state = { messages: [], busy: false, loading: false };
+
+        function generalListUrl() {
+            var base = urls.generalUrl + '?limit=' + (compact ? 20 : 50);
+            if (kind !== 'post' && conversationId) {
+                base += '&conversation_id=' + encodeURIComponent(conversationId);
+            }
+            return base;
+        }
+
+        function renderThreadOptions(list, activeId) {
+            threadsList = (list || []).slice();
+            if (!threadSelect) return;
+            threadSelect.textContent = '';
+            threadsList.forEach(function (t) {
+                var opt = document.createElement('option');
+                opt.value = String(t.id);
+                var title = t.title || '未命名话题';
+                opt.textContent = title + (t.message_count ? '（' + t.message_count + '）' : '');
+                threadSelect.appendChild(opt);
+            });
+            if (activeId) threadSelect.value = String(activeId);
+        }
+
+        async function refreshThreads() {
+            if (kind !== 'general') return;
+            try {
+                var data = await global.Companion.request('/api/companion/conversations');
+                renderThreadOptions(data.conversations || [], conversationId);
+            } catch (error) {
+                // 下拉刷新失败不打断对话
+            }
+        }
 
         function emptyCopy() {
             if (compact) return {
@@ -101,10 +139,11 @@
                     if (state.busy || state.loading || (global.document && global.document.hidden)) return;
                     if (root.dataset.loaded !== '1') return;
                     try {
-                        var url = urls.generalUrl + '?limit=' + (compact ? 20 : 50);
+                        var url = generalListUrl();
                         var data = await global.Companion.request(url);
                         var fresh = data.messages || [];
-                        if (messagesSignature(fresh) !== messagesSignature(state.messages)) {
+                        if (data.conversation_id && data.conversation_id === conversationId
+                                && messagesSignature(fresh) !== messagesSignature(state.messages)) {
                             render(fresh);
                         }
                     } catch (error) {
@@ -128,9 +167,14 @@
             try {
                 var url = kind === 'post'
                     ? urls.conversationUrl + '?post_id=' + encodeURIComponent(postId) + '&limit=50'
-                    : urls.generalUrl + '?limit=' + (compact ? 20 : 50);
+                    : generalListUrl();
                 var data = await global.Companion.request(url);
+                if (kind !== 'post' && data.conversation_id) conversationId = data.conversation_id;
                 render(data.messages || []);
+                if (kind === 'general') {
+                    if (data.threads) renderThreadOptions(data.threads, conversationId);
+                    else refreshThreads();
+                }
                 root.dataset.loaded = '1';
                 if (!root.dataset.bgScheduled) {
                     root.dataset.bgScheduled = '1';
@@ -174,9 +218,16 @@
             var payload = { message: message, mode: mode, compact: compact };
             if (useBlind) payload.blind = true;
             if (kind === 'post') payload.post_id = postId;
+            if (kind !== 'post' && conversationId) payload.conversation_id = conversationId;
             try {
                 var url = kind === 'post' ? urls.conversationUrl : urls.generalUrl;
                 var data = await sendSmart(url, payload);
+                if (kind !== 'post' && data.conversation_id) {
+                    var cidChanged = conversationId !== data.conversation_id;
+                    conversationId = data.conversation_id;
+                    if (threadSelect) threadSelect.value = String(conversationId);
+                    if (cidChanged || data.messages) refreshThreads();
+                }
                 render(data.messages || []);
                 root.dataset.loaded = '1';
                 setBusy(false, '');
@@ -258,6 +309,7 @@
                 if (!bubble && messagesEl) {
                     if (typingNode && typingNode.parentNode) typingNode.parentNode.removeChild(typingNode);
                     bubble = global.Companion.appendMessageNode(messagesEl, 'assistant', acc, 'is-streaming');
+                    setStatus('', false);
                 }
                 if (bubble) {
                     var contentNode = bubble.querySelector('.companion-message-content');
@@ -274,6 +326,7 @@
                     var ev;
                     try { ev = JSON.parse(raw); } catch (e) { return; }
                     if (ev.type === 'status') setStatus(ev.text || '', false);
+                    else if (ev.type === 'tool_step') setStatus('✓ ' + (ev.text || '已处理'), false);
                     else if (ev.type === 'delta') applyDelta(ev.text || '');
                     else if (ev.type === 'done') result = ev.result;
                     else if (ev.type === 'error') streamError = new Error(ev.error || '回应失败');
@@ -377,10 +430,103 @@
             });
         }
 
+        if (threadSelect) {
+            threadSelect.addEventListener('change', function () {
+                if (state.busy) return;
+                var nextId = Number(threadSelect.value) || null;
+                if (!nextId || nextId === conversationId) return;
+                conversationId = nextId;
+                root.dataset.loaded = '0';
+                render([]);
+                load(true);
+            });
+        }
+        if (newThreadBtn) {
+            newThreadBtn.addEventListener('click', async function () {
+                if (state.busy || newThreadBtn.disabled) return;
+                newThreadBtn.disabled = true;
+                try {
+                    var data = await global.Companion.request(
+                        '/api/companion/conversations',
+                        global.Companion.jsonOptions('POST', { title: '新对话' })
+                    );
+                    conversationId = data.conversation.id;
+                    renderThreadOptions(data.conversations || [], conversationId);
+                    render([]);
+                    root.dataset.loaded = '1';
+                    setStatus('新话题已开好，聊的内容不会和别的话题混在一起', false);
+                    if (input) input.focus();
+                } catch (error) {
+                    toastThreadError(error);
+                } finally {
+                    newThreadBtn.disabled = false;
+                }
+            });
+        }
+        function toastThreadError(error) {
+            if (global.Companion && global.Companion.toast) global.Companion.toast(error.message, 'error');
+        }
+        function currentThreadTitle() {
+            var found = threadsList.find(function (t) { return t.id === conversationId; });
+            return found ? (found.title || '') : '';
+        }
+        if (renameThreadBtn) {
+            renameThreadBtn.addEventListener('click', async function () {
+                if (!conversationId || renameThreadBtn.disabled) return;
+                var nextTitle = global.prompt('给这段对话起个名字：', currentThreadTitle());
+                if (!nextTitle || !nextTitle.trim()) return;
+                renameThreadBtn.disabled = true;
+                try {
+                    var data = await global.Companion.request(
+                        '/api/companion/conversations/' + conversationId,
+                        global.Companion.jsonOptions('PATCH', { title: nextTitle.trim() })
+                    );
+                    renderThreadOptions(data.conversations || threadsList, conversationId);
+                } catch (error) {
+                    toastThreadError(error);
+                } finally {
+                    renameThreadBtn.disabled = false;
+                }
+            });
+        }
+        if (archiveThreadBtn) {
+            archiveThreadBtn.addEventListener('click', async function () {
+                if (!conversationId || archiveThreadBtn.disabled) return;
+                if (global.confirm && !global.confirm('归档后这段对话会从话题列表收起（消息记录仍保留在数据库里）。确定归档吗？')) return;
+                archiveThreadBtn.disabled = true;
+                try {
+                    var data = await global.Companion.request(
+                        '/api/companion/conversations/' + conversationId,
+                        global.Companion.jsonOptions('PATCH', { is_archived: true })
+                    );
+                    var rest = data.conversations || [];
+                    if (rest.length) {
+                        conversationId = rest[0].id;
+                        renderThreadOptions(rest, conversationId);
+                    } else {
+                        var created = await global.Companion.request(
+                            '/api/companion/conversations',
+                            global.Companion.jsonOptions('POST', { title: '新对话' })
+                        );
+                        conversationId = created.conversation.id;
+                        renderThreadOptions(created.conversations || [], conversationId);
+                    }
+                    render([]);
+                    root.dataset.loaded = '1';
+                    global.Companion.toast('已归档这段对话');
+                } catch (error) {
+                    toastThreadError(error);
+                } finally {
+                    archiveThreadBtn.disabled = false;
+                }
+            });
+        }
+
         var controller = {
             load: load,
             send: send,
-            getMessages: function () { return state.messages.slice(); }
+            getMessages: function () { return state.messages.slice(); },
+            getConversationId: function () { return conversationId; }
         };
         root.companionChat = controller;
         syncMode();
