@@ -42,6 +42,34 @@
         </div>
 
         <div class="form-group editor-content-group">
+            <div class="markdown-help-bar" id="markdownHelpBar" hidden>
+                <span class="markdown-help-label">Markdown 编辑</span>
+                <div class="markdown-help" id="markdownHelp">
+                    <button type="button" class="markdown-help-btn" id="markdownHelpBtn"
+                            aria-label="查看 Markdown 语法帮助" aria-expanded="false"
+                            aria-controls="markdownHelpPanel" title="悬停查看 Markdown 语法">?</button>
+                    <div class="markdown-help-panel" id="markdownHelpPanel" hidden>
+                        <div class="markdown-help-title">Markdown 语法速查<span>（点 ? 可固定）</span></div>
+                        <table class="markdown-help-table">
+                            <tbody>
+                                <tr><td>标题</td><td><code># 一级</code>、<code>## 二级</code>、<code>### 三级</code></td></tr>
+                                <tr><td>加粗 / 斜体</td><td><code>**加粗**</code>、<code>*斜体*</code></td></tr>
+                                <tr><td>删除线</td><td><code>~~删除线~~</code></td></tr>
+                                <tr><td>引用</td><td><code>&gt; 引用一段话</code></td></tr>
+                                <tr><td>列表</td><td><code>- 无序项</code>、<code>1. 有序项</code></td></tr>
+                                <tr><td>待办</td><td><code>- [ ] 待办</code>、<code>- [x] 已完成</code></td></tr>
+                                <tr><td>链接</td><td><code>[文字](https://...)</code></td></tr>
+                                <tr><td>图片</td><td><code>![说明](图片地址)</code></td></tr>
+                                <tr><td>代码</td><td><code>`行内代码`</code></td></tr>
+                                <tr><td>代码块</td><td>第一行 <code>```python</code>，最后一行 <code>```</code></td></tr>
+                                <tr><td>分割线</td><td><code>---</code></td></tr>
+                                <tr><td>表格</td><td><code>| 列1 | 列2 |</code> 换行 <code>| --- | --- |</code></td></tr>
+                                <tr><td>分段 / 换行</td><td>段落间空一行；行末两个空格为换行</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
             <textarea id="content" name="content" rows="20">{% if post %}{{ post.content }}{% endif %}</textarea>
             <div id="markdownPreview" class="markdown-preview" hidden></div>
             <!-- Hidden file input for image upload -->
