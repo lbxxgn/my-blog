@@ -228,6 +228,8 @@ gunicorn -w 1 --worker-class gthread --threads 32 -b 127.0.0.1:5001 backend.app:
 - `-b 127.0.0.1:5001`: 仅监听本机，远程通过 Nginx 转发；需直连时再改 `0.0.0.0`
 - `backend.app:app`: 应用模块路径
 
+> 后台线程（自动备份、任务队列 worker、智能体调度器）只在 Web 服务器进程（gunicorn、直接运行 `backend/app.py`）内启动；`flask routes` / `flask init` / `generate-api-key` 等 Flask CLI 与脚本导入不会启动后台线程，避免只读排障命令抢走生产队列任务。如使用 uWSGI / mod_wsgi 等非 gunicorn WSGI 容器，可显式设置 `START_BACKGROUND_WORKERS=1` 启用后台线程。
+
 ### 使用 systemd（Linux）
 
 #### 方式一：使用安装脚本

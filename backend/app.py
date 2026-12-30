@@ -28,6 +28,7 @@ Flask博客系统 - 主应用文件
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 from flask import Flask
@@ -165,14 +166,40 @@ cache = app.cache
 # 后台线程：自动备份 / 异步任务
 # =============================================================================
 def _should_start_background_worker():
-    """测试环境与调试重载父进程中不启动后台线程。"""
+    """只在 Web 服务器进程内启动后台线程；只读 CLI、脚本与测试环境一律不启动。
+
+    背景：flask routes / flask init / generate-api-key 等命令也会 import backend.app，
+    若模块导入即拉起 worker，CLI 进程会抢走生产队列中的真实任务并在命令结束时丢弃。
+    """
+    # 测试与显式禁用拥有最高优先级（即便其它变量误设也不会在测试里启动）
     if os.environ.get('TESTING') == '1' or 'pytest' in sys.modules:
         return False
     if os.environ.get('BACKGROUND_WORKERS_DISABLED') == '1':
         return False
+
+    # 显式手动开启（用于 uWSGI / mod_wsgi 等自定义 WSGI 容器部署）
+    if os.environ.get('START_BACKGROUND_WORKERS', '').lower() in ('1', 'true', 'yes'):
+        return True
+
+    # Flask CLI（flask routes / init / generate-api-key 等）在加载 app 前会设置该标志
+    if os.environ.get('FLASK_RUN_FROM_CLI', '').lower() == 'true':
+        return False
+    argv0 = os.path.basename(sys.argv[0] or '').lower()
+    if argv0.startswith('flask') or argv0.startswith('pytest'):
+        return False
+
     if DEBUG and os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
         return False
-    return True
+
+    return _is_web_server_runtime()
+
+
+def _is_web_server_runtime():
+    """判断当前进程是否为 Web 服务器运行时（直接运行入口或 gunicorn worker）。"""
+    if __name__ == '__main__':
+        return True
+    server_software = os.environ.get('SERVER_SOFTWARE', '').lower()
+    return 'gunicorn' in server_software or 'gunicorn' in sys.modules
 
 
 def _maybe_start_backup_scheduler():
@@ -209,9 +236,26 @@ def _maybe_start_agent_scheduler():
     start_agent_scheduler(app)
 
 
-_maybe_start_backup_scheduler()
-_maybe_start_task_worker()
-_maybe_start_agent_scheduler()
+_background_start_lock = threading.Lock()
+_background_started = False
+
+
+def start_background_services():
+    """在 Web 服务器进程内幂等启动后台服务（备份调度、任务队列 worker、智能体调度器）。"""
+    global _background_started
+    if not _should_start_background_worker():
+        return False
+    with _background_start_lock:
+        if _background_started:
+            return False
+        _background_started = True
+    _maybe_start_backup_scheduler()
+    _maybe_start_task_worker()
+    _maybe_start_agent_scheduler()
+    return True
+
+
+start_background_services()
 
 
 # =============================================================================
