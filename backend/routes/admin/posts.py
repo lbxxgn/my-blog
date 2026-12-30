@@ -2,8 +2,6 @@
 
 from flask import render_template, request, redirect, url_for, session, flash, jsonify, make_response
 
-from urllib.parse import urlencode
-
 from backend.models import (
     get_all_posts, get_all_post_ids, get_post_by_id, create_post, update_post, get_all_categories, set_post_tags, get_db_context, get_all_users, get_all_tags,
     get_post_revisions, get_post_revision, restore_post_revision,
