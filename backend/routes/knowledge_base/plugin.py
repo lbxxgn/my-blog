@@ -1,19 +1,141 @@
-"""浏览器扩展插件 API（/api/plugin/*）。"""
+"""浏览器扩展插件 API（/api/plugin/*）：采集内容直接进入知识库默认分类。"""
+
+import json
+from urllib.parse import urldefrag, urlparse
 
 from . import knowledge_base_bp  # noqa: F401
-from flask import request
-from flask import jsonify
-from flask import g
+from flask import request, jsonify, g
+
 from backend.auth_decorators import api_key_required
-from backend.models import create_card
-from backend.models import create_annotation
-from backend.models import get_annotations_by_url
-from backend.models import create_post
-from backend.models import get_category_by_name
-from backend.models import create_category
-from backend.logger import log_operation
-from backend.logger import api_internal_error
-from ._shared import validate_annotation_data, validate_content_length
+from backend.models import (
+    get_category_by_id,
+    get_post_tags,
+    set_post_tags,
+)
+from backend.models.db import get_db_context, _safe_replace_post_fts
+from backend.models.knowledge import (
+    create_knowledge_doc,
+    get_or_create_extension_category,
+    html_to_markdown,
+)
+from backend.logger import log_operation, api_internal_error
+from backend.utils.timezone import local_now
+from ._shared import validate_content_length
+
+
+def normalize_source_url(raw_url):
+    """规范化来源 URL：去掉 #锚点 与末尾多余斜杠，便于同网页多次划词合并到同一篇。"""
+    url = str(raw_url or '').strip()
+    if not url:
+        return ''
+    url = urldefrag(url)[0].strip()
+    if url.startswith(('http://', 'https://')) and len(url) > 10:
+        url = url.rstrip('/')
+    return url[:2000]
+
+
+def _clean_tags(raw_tags):
+    if not isinstance(raw_tags, list):
+        return []
+    result = []
+    for t in raw_tags:
+        s = str(t or '').strip().lstrip('#')[:24]
+        if s and s not in result:
+            result.append(s)
+    return result[:10]
+
+
+def _to_markdown_content(content):
+    text = str(content or '').strip()
+    if not text:
+        return ''
+    lowered = text.lower()
+    if '<p' in lowered or '<div' in lowered or '<article' in lowered or '<br' in lowered or '<section' in lowered:
+        return html_to_markdown(text).strip()
+    return text
+
+
+def _build_capture_block(content_md, remark):
+    parts = []
+    if content_md:
+        parts.append(content_md)
+    remark_text = str(remark or '').strip()
+    if remark_text:
+        parts.append(f'**我的备注**：{remark_text}')
+    return '\n\n'.join(parts)
+
+
+def _find_existing_capture_doc(user_id, source_url, target_cat_id):
+    """优先找目标目录下同 source_url 的文档；找不到再查用户知识库其他目录（尊重用户移动归档）。"""
+    with get_db_context() as conn:
+        row = conn.execute('''
+            SELECT * FROM posts
+            WHERE author_id = ? AND post_type = 'knowledge' AND deleted_at IS NULL
+              AND source_url IS NOT NULL AND source_url != '' AND source_url = ?
+            ORDER BY (category_id = ?) DESC, updated_at DESC, id DESC
+            LIMIT 1
+        ''', (user_id, source_url, target_cat_id)).fetchone()
+        return dict(row) if row else None
+
+
+def _append_to_capture_doc(doc, content_md, remark, tags):
+    """带乐观锁的追加合并（最多重试 3 次防并发双写覆盖），返回 (是否追加了正文, 文档最新dict)。"""
+    block_md = _build_capture_block(content_md, remark)
+    for _attempt in range(3):
+        existing_content = doc.get('content') or ''
+        block_plain_core = content_md.strip()
+        already_has_block = bool(block_plain_core) and block_plain_core in existing_content
+        already_has_remark = (not remark) or (f'**我的备注**：{str(remark).strip()}') in existing_content
+
+        appended = False
+        if already_has_block and already_has_remark:
+            new_content = existing_content
+        else:
+            piece = block_md if not already_has_block else f'**我的备注**：{str(remark).strip()}'
+            ts_label = local_now().strftime('%m-%d %H:%M')
+            new_content = (
+                existing_content.rstrip()
+                + f'\n\n---\n\n> 追加采集 · {ts_label}\n\n'
+                + piece
+            )
+            appended = True
+
+        existing_tags = [t['name'] for t in get_post_tags(doc['id'])]
+        merged_tags = list(existing_tags)
+        for t in tags:
+            if t not in merged_tags:
+                merged_tags.append(t)
+
+        with get_db_context() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                UPDATE posts SET content = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND content = ? AND deleted_at IS NULL
+            ''', (new_content, doc['id'], existing_content))
+            if cursor.rowcount != 1:
+                row = conn.execute(
+                    'SELECT * FROM posts WHERE id = ? AND deleted_at IS NULL', (doc['id'],)
+                ).fetchone()
+                if not row:
+                    return False, doc
+                doc = dict(row)
+                continue
+            if appended:
+                _safe_replace_post_fts(cursor, doc['id'], doc['title'], new_content)
+            conn.commit()
+
+        if merged_tags != existing_tags:
+            set_post_tags(doc['id'], merged_tags[:30])
+        try:
+            from backend.tasks.embedding_task import enqueue_embedding
+            enqueue_embedding('doc', doc['id'])
+        except Exception:
+            pass
+
+        doc['content'] = new_content
+        return appended, doc
+
+    return False, doc
 
 
 @knowledge_base_bp.route('/api/plugin/validate', methods=['POST'])
@@ -26,163 +148,106 @@ def plugin_validate():
 @knowledge_base_bp.route('/api/plugin/submit', methods=['POST'])
 @api_key_required
 def plugin_submit():
-    """接收浏览器插件提交的内容"""
-    data = request.get_json()
-    title = data.get('title', 'Untitled')
-    content = data.get('content', '')
-    source_url = data.get('source_url') or data.get('url', '')
-    tags = data.get('tags', []) if isinstance(data.get('tags', []), list) else []
+    """接收浏览器插件提交的内容：直接进入知识库默认分类「资料卡片（外部收藏素材）」。"""
+    data = request.get_json(silent=True) or {}
+    title = str(data.get('title') or '').strip()
+    content = str(data.get('content') or '')
+    source_url = normalize_source_url(data.get('source_url') or data.get('url') or '')
+    tags = _clean_tags(data.get('tags'))
+    remark = str(data.get('remark') or '').strip()[:20000]
     annotation_type = data.get('annotation_type', 'capture')
-    # 默认存为知识库卡片（与扩展「最近捕获」读取的 cards 表一致），绝不默认公开建博客文章
     create_as_post = data.get('create_as_post', False) is True
+    dedupe_mode = str(data.get('dedupe_mode') or 'merge').strip()
 
-    # Validate content is not empty
     if not content or not content.strip():
         return jsonify({'success': False, 'error': 'Content is required'}), 400
 
-    # Validate content length
     valid, error_msg = validate_content_length(content)
     if not valid:
         return jsonify({'success': False, 'error': error_msg}), 413
 
     try:
-        if create_as_post:
-            # 调用方显式要求存为文章时，也默认保存为未发布的私密草稿，需作者到后台确认后才发布，
-            # 避免外部脚本/误触把网页内容直接公开发表到博客首页。
-            category = get_category_by_name('转载')
-            if not category:
-                category_id = create_category('转载')
-            else:
-                category_id = category['id']
+        target_cat_id = None
+        raw_cat_id = data.get('category_id')
+        if raw_cat_id not in (None, ''):
+            try:
+                cat = get_category_by_id(int(raw_cat_id))
+            except (TypeError, ValueError):
+                cat = None
+            if not cat or cat.get('space') != 'knowledge':
+                return jsonify({'success': False, 'error': '目标目录必须是知识库空间的有效分类'}), 400
+            target_cat_id = cat['id']
+        else:
+            target_cat_id = get_or_create_extension_category()['id']
 
-            body_text = f"{content}\n\n来源: {source_url}" if source_url else content
-            post_id = create_post(
-                title=title,
-                content=body_text,
-                is_published=False,
-                category_id=category_id,
-                author_id=g.user_id,
-                access_level='private',
-                content_format='markdown'
+        content_md = _to_markdown_content(content)
+        block_md = _build_capture_block(content_md, remark)
+
+        doc = None
+        appended = False
+        created = False
+        merged = False
+
+        if dedupe_mode != 'new' and source_url:
+            doc = _find_existing_capture_doc(g.user_id, source_url, target_cat_id)
+
+        if doc:
+            appended, doc = _append_to_capture_doc(doc, content_md, remark, tags)
+            merged = appended
+            cat_id = doc.get('category_id') or target_cat_id
+            message = (
+                f'已追加到知识库《{doc["title"]}》' if appended
+                else f'相同内容已在知识库《{doc["title"]}》中'
             )
+        else:
+            doc_title = title or (urlparse(source_url).netloc if source_url else '外部收藏素材')
+            doc_id = create_knowledge_doc(
+                title=doc_title,
+                content=block_md,
+                category_id=target_cat_id,
+                tag_names=tags,
+                is_published=True,
+                author_id=g.user_id,
+                source_url=source_url or None,
+            )
+            if not doc_id:
+                raise RuntimeError('创建知识库文档失败')
+            meta_json = json.dumps(
+                {'capture_source': 'extension', 'annotation_type': str(annotation_type)[:30]},
+                ensure_ascii=False,
+            )
+            with get_db_context() as conn:
+                conn.execute('UPDATE posts SET metadata = ? WHERE id = ?', (meta_json, doc_id))
+                conn.commit()
+            cat_id = target_cat_id
+            created = True
+            doc = {'id': doc_id, 'title': doc_title, 'content': block_md}
+            cat_obj = get_category_by_id(cat_id)
+            message = f'已保存到知识库「{cat_obj["name"] if cat_obj else ""}」'
 
-            log_operation(g.user_id, 'browser_extension',
-                          '浏览器插件提交(文章草稿)', f'文章ID: {post_id}, 类型: {annotation_type}')
-
-            return jsonify({
-                'success': True,
-                'post_id': post_id,
-                'type': 'post',
-                'is_published': False,
-                'message': '已保存为文章草稿（未发布，请在后台确认后发布）'
-            })
-
-        # 默认创建为卡片：进入 cards 表，与扩展 popup 的「最近捕获」读取保持一致。
-        # 来源 URL 采用 "Source: <url>\n\n正文" 规范格式，便于扩展预览提取来源且不丢失出处。
-        card_content = content
-        if source_url and not str(content).lstrip().startswith(('Source:', '来源:')):
-            card_content = f"Source: {source_url}\n\n{content}"
-
-        card_id = create_card(
-            user_id=g.user_id,
-            title=title,
-            content=card_content,
-            tags=tags,
-            status='idea',
-            source='plugin'
+        cat = get_category_by_id(cat_id)
+        log_operation(
+            g.user_id, 'browser_extension', '浏览器扩展采集',
+            f'知识库文档ID: {doc["id"]}, 新建={created}, 追加={merged}, 类型: {annotation_type}',
         )
 
-        log_operation(g.user_id, 'browser_extension',
-                      '浏览器插件提交', f'卡片ID: {card_id}, 类型: {annotation_type}')
-
-        return jsonify({
+        resp = {
             'success': True,
-            'card_id': card_id,
-            'type': 'card',
-            'message': '已保存到知识库卡片'
-        })
-    except Exception as e:
-        return api_internal_error(e)
-
-
-@knowledge_base_bp.route('/api/plugin/sync-annotations', methods=['POST'])
-@api_key_required
-def sync_annotations():
-    """同步页面标注"""
-    data = request.get_json()
-    url = data.get('url', '')
-    annotations = data.get('annotations', [])
-
-    if not annotations:
-        return jsonify({'success': False, 'error': 'No annotations provided'}), 400
-
-    try:
-        annotation_ids = []
-
-        for ann in annotations:
-            annotation_url = url or ann.get('url', '')
-            if not annotation_url:
-                return jsonify({'success': False, 'error': 'URL is required'}), 400
-
-            # Validate annotation data
-            errors = validate_annotation_data(ann)
-            if errors:
-                return jsonify({'success': False, 'error': 'Validation failed: ' + '; '.join(errors)}), 400
-
-            # Create annotation
-            ann_id = create_annotation(
-                user_id=g.user_id,
-                source_url=annotation_url,
-                annotation_text=ann.get('text') or ann.get('selection', ''),
-                xpath=ann.get('xpath', ''),
-                color=ann.get('color', 'yellow'),
-                note=ann.get('note', ''),
-                annotation_type=ann.get('annotation_type', 'highlight')
-            )
-            annotation_ids.append(ann_id)
-
-        log_operation(g.user_id, 'browser_extension',
-                      '浏览器插件同步标注', f'URL: {url}, 标注数: {len(annotation_ids)}')
-
-        return jsonify({
-            'success': True,
-            'annotation_ids': annotation_ids,
-            'count': len(annotation_ids)
-        })
-    except Exception as e:
-        return api_internal_error(e)
-
-
-@knowledge_base_bp.route('/api/plugin/annotations', methods=['GET'])
-@api_key_required
-def get_annotations():
-    """获取页面的标注"""
-    url = request.args.get('url')
-
-    if not url:
-        return jsonify({'success': False, 'error': 'URL parameter is required'}), 400
-
-    try:
-        annotations = get_annotations_by_url(g.user_id, url)
-
-        # Format response
-        formatted_annotations = []
-        for ann in annotations:
-            formatted_annotations.append({
-                'id': ann['id'],
-                'annotation_text': ann['annotation_text'],
-                'xpath': ann['xpath'],
-                'color': ann['color'],
-                'note': ann['note'],
-                'annotation_type': ann['annotation_type'],
-                'created_at': ann['created_at']
-            })
-
-        return jsonify({
-            'success': True,
-            'annotations': formatted_annotations,
-            'count': len(formatted_annotations)
-        })
+            'id': doc['id'],
+            'doc_id': doc['id'],
+            'type': 'knowledge',
+            'content_kind': 'knowledge',
+            'url': f'/knowledge/doc/{doc["id"]}',
+            'category_id': cat_id,
+            'category_name': cat['name'] if cat else '',
+            'created': created,
+            'merged': merged,
+            'is_published': True,
+            'message': message,
+        }
+        if create_as_post:
+            resp['deprecated'] = 'create_as_post 参数已废弃，浏览器采集统一存入知识库'
+        return jsonify(resp)
     except Exception as e:
         return api_internal_error(e)
 
@@ -190,32 +255,45 @@ def get_annotations():
 @knowledge_base_bp.route('/api/plugin/recent', methods=['GET'])
 @api_key_required
 def get_recent_captures():
-    """获取最近捕获的卡片"""
-    from backend.models import get_cards_by_user
-
+    """获取最近采集的知识库文档（替代原 cards 列表）。"""
     limit = request.args.get('limit', 10, type=int)
-    limit = min(limit, 50)  # Cap at 50
+    if limit is None or limit < 1:
+        limit = 10
+    limit = min(limit, 50)
 
     try:
-        cards = get_cards_by_user(g.user_id, limit=limit)
+        ext_cat = get_or_create_extension_category()
+        with get_db_context() as conn:
+            rows = conn.execute('''
+                SELECT id, title, content, created_at, updated_at, source_url, category_id
+                FROM posts
+                WHERE author_id = ? AND post_type = 'knowledge' AND deleted_at IS NULL
+                  AND (source_url IS NOT NULL OR category_id = ?)
+                ORDER BY COALESCE(updated_at, created_at) DESC, id DESC
+                LIMIT ?
+            ''', (g.user_id, ext_cat['id'], limit)).fetchall()
 
-        # Format cards for response
-        formatted_cards = []
-        for card in cards:
-            formatted_cards.append({
-                'id': card['id'],
-                'title': card['title'],
-                'content': card['content'],
-                'tags': card['tags'],  # Already parsed by get_cards_by_user
-                'status': card['status'],
-                'source': card['source'],
-                'created_at': card['created_at']
+        items = []
+        for row in rows:
+            tags = [t['name'] for t in get_post_tags(row['id'])]
+            items.append({
+                'id': row['id'],
+                'doc_id': row['id'],
+                'title': row['title'],
+                'content': row['content'],
+                'tags': tags,
+                'source_url': row['source_url'] or '',
+                'category_id': row['category_id'],
+                'url': f'/knowledge/doc/{row["id"]}',
+                'created_at': row['created_at'],
             })
 
         return jsonify({
             'success': True,
-            'cards': formatted_cards,
-            'count': len(formatted_cards)
+            'items': items,
+            # 兼容尚未重新加载的旧版扩展 popup（原读取 data.cards）
+            'cards': items,
+            'count': len(items),
         })
     except Exception as e:
         return api_internal_error(e)

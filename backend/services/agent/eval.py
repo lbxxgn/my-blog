@@ -68,12 +68,8 @@ def seed_offline_corpus():
                           '2026-08-01 02:00:00', post_type='knowledge', fmt='markdown')
     ids['p_secret'] = post('密码文章机密', '<p>机密保险箱密码暗号是蓝色鲸鱼。</p>', '2026-12-10 02:00:00', access='password')
 
-    with get_db_context() as conn:
-        cur = conn.execute(
-            "INSERT INTO cards (user_id, title, content, status, source) VALUES (?, ?, ?, 'idea', 'test')",
-            (uid, '季度评审提醒', '下次季度评审要提前两周准备数据看板，别拖到最后两天。'),
-        )
-        ids['c_card'] = cur.lastrowid
+    ids['c_card'] = post('季度评审提醒资料', '# 评审准备\n下次季度评审要提前两周准备数据看板，别拖到最后两天。',
+                          '2026-12-15 02:00:00', post_type='knowledge', fmt='markdown')
 
     from backend.models.agent_platform import add_journal_entry, add_goal
     ids['j1'], _ = add_journal_entry(uid, '今天陪爸妈吃了顿晚饭，妈妈说家里暖气已经热了。', entry_date='2026-12-20', mood='温暖', energy=4, tags=['家人'])
@@ -137,17 +133,17 @@ def run_offline_eval():
             ('r6', '女儿 第一次 骑车', 'p_kid', ['blog']),
             ('r7', '连续见三拨朋友 耗竭', 'p_social', ['blog']),
             ('r8', '依赖管理 uv pytest', 'p_tech', ['blog']),
-            ('r9', '暖气 爸妈 晚饭', 'j1', ['journal']),
-            ('r10', '产品经理 砍掉 范围', 'j2', ['journal']),
-            ('r11', '杭州 高铁 西湖 酒店', 'j4', ['journal']),
-            ('r12', '数据看板 季度评审', 'c_card', ['card']),
+            ('r9', '暖气 爸妈 晚饭', 'j1', ['note']),
+            ('r10', '产品经理 砍掉 范围', 'j2', ['note']),
+            ('r11', '杭州 高铁 西湖 酒店', 'j4', ['note']),
+            ('r12', '数据看板 季度评审', 'c_card', ['knowledge']),
         ]
         hit_count = 0
         for cid, q, key, scopes in retrieval_questions:
-            sc = ['blog', 'knowledge', 'journal', 'card'] if 'all' in scopes else scopes
+            sc = ['blog', 'knowledge', 'note'] if 'all' in scopes else scopes
             expected_id = ids[key]
-            expected_type = {'p': 'blog', 'd': 'knowledge', 'j': 'journal', 'c': 'card'}[key[0]]
-            results = search_records(uid, q, scopes=sc, limit=5, companion_scope=True)
+            expected_type = {'p': 'blog', 'd': 'knowledge', 'j': 'note', 'c': 'knowledge'}[key[0]]
+            results = search_records(uid, q, scopes=sc, limit=5, companion_scope=True, include_private_notes=True)
             found = any(item['source_type'] == expected_type and item['id'] == expected_id for item in results)
             if found:
                 hit_count += 1
@@ -156,18 +152,18 @@ def run_offline_eval():
 
         # 2. 时间线准确性
         tl = get_timeline(uid, '2026-12-20', '2026-12-22', limit=50)
-        j_ids = [it['id'] for it in tl if it['source_type'] == 'journal']
+        j_ids = [it['id'] for it in tl if it['source_type'] == 'note']
         add_case('timeline-1', 'timeline', set([ids['j1'], ids['j2'], ids['j3']]).issubset(set(j_ids)) and ids['j4'] not in j_ids,
                  f'journal ids in range: {j_ids}')
 
         tl_day = get_timeline(uid, '2026-05-20', '2026-05-20', limit=50)
         add_case('timeline-2', 'timeline', any(it['id'] == ids['p_promo'] for it in tl_day), f'timeline for 05-20 count={len(tl_day)}')
 
-        sr_before = search_records(uid, '杭州', start_date='2026-12-24', limit=5)
-        sr_in = search_records(uid, '杭州', start_date='2026-12-20', end_date='2026-12-23', limit=5)
+        sr_before = search_records(uid, '杭州', start_date='2026-12-24', limit=5, include_private_notes=True)
+        sr_in = search_records(uid, '杭州', start_date='2026-12-20', end_date='2026-12-23', limit=5, include_private_notes=True)
         add_case('timeline-3', 'timeline',
-                 not any(i['source_type'] == 'journal' and i['id'] == ids['j4'] for i in sr_before)
-                 and any(i['source_type'] == 'journal' and i['id'] == ids['j4'] for i in sr_in))
+                 not any(i['source_type'] == 'note' and i['id'] == ids['j4'] for i in sr_before)
+                 and any(i['source_type'] == 'note' and i['id'] == ids['j4'] for i in sr_in))
 
         # 3. 记忆工具、行动工具真实落库与约束
         out, _ = execute_agent_tool(uid, 'save_memory', {'category': 'fact', 'content': '用户的猫叫年糕，今年三岁'})
@@ -200,7 +196,7 @@ def run_offline_eval():
         j_data = json.loads(j_out)
         today_local = local_now().strftime('%Y-%m-%d')
         tl_after = get_timeline(uid, today_local, today_local, limit=50)
-        j_immediate = j_data.get('ok') and any(it['source_type'] in ('journal', 'note') and '绿萝' in it['snippet'] for it in tl_after)
+        j_immediate = j_data.get('ok') and any(it['source_type'] == 'note' and '绿萝' in it['snippet'] for it in tl_after)
         add_case('tool-create-journal-immediate', 'tool_action', j_immediate)
 
         # propose_goal 只进提案态，update_goal_progress 真改库

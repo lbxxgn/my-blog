@@ -59,7 +59,7 @@ class TestUnifiedPlusNote:
         with client.session_transaction() as sess:
             sess.clear()
         html = client.get('/').get_data(as_text=True)
-        assert '公开测试动态梧桐桥' in html and '笔记' in html
+        assert '公开测试动态梧桐桥' in html and '随记' in html
 
     def test_mobile_editor_markup_available_on_agent_and_home_but_not_anonymous(self, client, test_user):
         _login(client, test_user)
@@ -82,33 +82,30 @@ class TestUnifiedPlusNote:
 
 class TestUnifiedTimelineAndTools:
 
-    def test_unified_list_and_timeline_merge_legacy_and_new_without_dup(self, test_user):
+    def test_unified_list_stores_all_notes_in_posts_without_dup(self, test_user):
         uid = test_user['id']
-        legacy_id, _ = add_journal_entry(uid, '早前用 journal 表存的记录', entry_date='2026-12-28')
-        note_id, _ = create_quick_note(uid, '合并后新存的私密笔记', entry_date='2026-12-28')
+        compat_id, _ = add_journal_entry(uid, '早前入口写的日常随记', entry_date='2026-12-28')
+        note_id, _ = create_quick_note(uid, '合并后新存的私密随记', entry_date='2026-12-28')
 
         items = list_unified_notes(uid, start_date='2026-12-28', end_date='2026-12-28', limit=20)
-        origins = sorted((i['origin'], i['id']) for i in items)
-        assert ('journal', legacy_id) in origins and ('post', note_id) in origins
-        assert len([i for i in items if i['clean_text'] == '合并后新存的私密笔记']) == 1
+        assert all(i['origin'] == 'post' and not str(i['entry_key']).startswith('journal:') for i in items)
+        ids = {i['id'] for i in items}
+        assert compat_id in ids and note_id in ids
+        assert len([i for i in items if i['clean_text'] == '合并后新存的私密随记']) == 1
 
         tl = get_timeline(uid, '2026-12-28', '2026-12-28', limit=50)
         note_hits = [t for t in tl if t['source_type'] == 'note' and t['id'] == note_id]
         assert len(note_hits) == 1 and note_hits[0]['url'] == f'/post/{note_id}'
 
-    def test_patch_respects_origin_when_ids_overlap(self, test_user):
-        uid = test_user['id']
-        # 造出 posts 笔记 id 与 journal_entries id 相同的场景，验证 origin 路由不串表
-        pid, _ = create_quick_note(uid, '笔记初稿', entry_date='2026-12-28')
-        jid, _ = add_journal_entry(uid, '日记初稿', entry_date='2026-12-27')
-        with get_db_context() as conn:
-            conn.execute('UPDATE journal_entries SET id = ? WHERE id = ?', (pid, jid))
 
+    def test_update_note_ignores_legacy_origin_param(self, test_user):
         from backend.services.agent.notes import update_quick_note
-        u1 = update_quick_note(uid, pid, origin='post', content='只改笔记表')
-        u2 = update_quick_note(uid, pid, origin='journal', content='只改日记表')
-        assert u1['clean_text'] == '只改笔记表'
-        assert u2['clean_text'] == '只改日记表'
+        uid = test_user['id']
+        pid, _ = create_quick_note(uid, '笔记初稿', entry_date='2026-12-28')
+        u1 = update_quick_note(uid, pid, origin='post', content='只改这一条随记')
+        assert u1['clean_text'] == '只改这一条随记'
+        assert u1['origin'] == 'post'
+
 
     def test_agent_create_journal_writes_unified_private_note_and_tool_search_finds_it(self, test_user):
         from werkzeug.security import generate_password_hash
@@ -125,13 +122,13 @@ class TestUnifiedTimelineAndTools:
         assert row['type'] == 'note' and row['access_level'] == 'private'
 
         # 工具替本人搜索能搜到自己的私密笔记
-        s_out, _ = execute_agent_tool(uid, 'search_records', {'query': '蓝色水仙花 种球', 'scope': 'blog'})
+        s_out, _ = execute_agent_tool(uid, 'search_records', {'query': '蓝色水仙花 种球', 'scope': 'note'})
         sd = json.loads(s_out)
         assert any(item['id'] == d['entry_id'] for item in sd.get('results', []))
 
         # 同一查询在默认 companion public scope 下不会暴露私密内容
         from backend.services.agent.search import search_records
-        public_only = search_records(uid, '蓝色水仙花 种球', scopes=['blog'], limit=10, companion_scope=True)
+        public_only = search_records(uid, '蓝色水仙花 种球', scopes=['note'], limit=10, companion_scope=True)
         assert all(item['id'] != d['entry_id'] for item in public_only)
 
 

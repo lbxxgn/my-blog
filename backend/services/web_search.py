@@ -12,7 +12,7 @@ from flask import url_for
 from backend.ai_services.embeddings import embed_text, get_embedding_config
 from backend.models import get_db_context, get_user_by_id, post_listing_visibility
 from backend.models.embeddings import search_similar
-from backend.utils.text import escape_like, make_excerpt
+from backend.utils.text import make_excerpt
 
 logger = logging.getLogger(__name__)
 
@@ -89,48 +89,6 @@ def unified_search(user_id, query, limit=6, user_role=None):
             'excerpt': '' if item.get('access_limited') else (item.get('snippet') or '').strip()[:EXCERPT_LENGTH],
         })
     return result
-
-
-def search_cards_and_annotations(user_id, query, limit=20):
-    """关键词搜索当前用户的卡片和网页标注。"""
-    result = {'cards': [], 'annotations': []}
-    if not user_id or not query:
-        return result
-    pattern = f'%{escape_like(query)}%'
-    with get_db_context() as conn:
-        try:
-            cursor = conn.cursor()
-            cursor.execute('''
-                SELECT id, title, content, status, created_at
-                FROM cards
-                WHERE user_id = ? AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')
-                ORDER BY created_at DESC LIMIT ?
-            ''', (user_id, pattern, pattern, limit))
-            for row in cursor.fetchall():
-                result['cards'].append({
-                    'id': row['id'],
-                    'title': row['title'] or '未命名卡片',
-                    'excerpt': _make_excerpt(row['content']),
-                    'status': row['status'],
-                    'date': row['created_at'],
-                })
-            cursor.execute('''
-                SELECT id, source_url, annotation_text, note, created_at
-                FROM card_annotations
-                WHERE user_id = ? AND (annotation_text LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR source_url LIKE ? ESCAPE '\\')
-                ORDER BY created_at DESC LIMIT ?
-            ''', (user_id, pattern, pattern, pattern, limit))
-            for row in cursor.fetchall():
-                result['annotations'].append({
-                    'id': row['id'],
-                    'url': row['source_url'],
-                    'title': _make_excerpt(row['annotation_text'] or row['note'] or row['source_url'], 80),
-                    'excerpt': _make_excerpt(row['note'] or row['annotation_text'] or ''),
-                    'date': row['created_at'],
-                })
-        finally:
-            pass
-        return result
 
 
 def is_embedding_configured(user_id):
@@ -232,7 +190,7 @@ def semantic_search(user_id, query, limit=20):
 
 def find_related(user_id, text, exclude_type=None, exclude_id=None, limit=8):
     """
-    查找与给定文本相关的实体（供“相关阅读/相关卡片”使用）。
+    查找与给定文本相关的实体（供“相关阅读”使用）。
 
     Raises:
         EmbeddingNotConfigured: 未配置或未启用

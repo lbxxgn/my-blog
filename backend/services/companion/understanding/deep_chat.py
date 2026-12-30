@@ -408,7 +408,7 @@ def _pre_retrieve_personal_context(user_id, message, settings, agenda_key, casua
             lines = []
             for item in tl[:15]:
                 st = item.get('source_type')
-                st_label = {'note': '随记', 'journal': '日记', 'blog': '文章', 'knowledge': '知识库', 'reminder': '提醒'}.get(st, '记录')
+                st_label = {'note': '随记', 'blog': '文章', 'knowledge': '知识库', 'reminder': '提醒'}.get(st, '记录')
                 snippet = (item.get('snippet') or '').replace('\n', ' ')[:150]
                 head = f"- {item.get('date', '')} {item.get('time', '')}｜{st_label}｜{item.get('title') or ''}"
                 if st in ('blog', 'knowledge', 'note'):
@@ -431,7 +431,7 @@ def _pre_retrieve_personal_context(user_id, message, settings, agenda_key, casua
         try:
             hits = search_records(
                 user_id, message[:120],
-                scopes=['blog', 'knowledge', 'journal', 'card', 'annotation'],
+                scopes=['blog', 'note', 'knowledge'],
                 limit=8, include_private_notes=True,
             )
         except Exception as exc:
@@ -441,8 +441,7 @@ def _pre_retrieve_personal_context(user_id, message, settings, agenda_key, casua
         allowed_hit_pids = companion_allowed_post_ids(user_id, hit_pids, settings)
         lines = []
         scope_names = {
-            'blog': '博客文章', 'note': '私密随记', 'knowledge': '知识库', 'journal': '日常记录',
-            'card': '灵感卡片', 'annotation': '网页批注',
+            'blog': '文章', 'note': '日常随记', 'knowledge': '知识库',
         }
         added_count = 0
         for h in hits:

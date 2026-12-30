@@ -165,7 +165,6 @@ def cleanup_post_relations(conn, post_id):
     )
     cursor.execute('DELETE FROM ai_tag_history WHERE post_id = ?', (post_id,))
     cursor.execute('DELETE FROM drafts WHERE post_id = ?', (post_id,))
-    cursor.execute('UPDATE cards SET linked_article_id = NULL WHERE linked_article_id = ?', (post_id,))
     cursor.execute(
         "DELETE FROM embeddings WHERE source_type IN ('post', 'doc') AND source_id = ?",
         (post_id,),

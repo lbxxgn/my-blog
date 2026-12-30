@@ -138,20 +138,20 @@ class TestBlogKnowledgeBridge:
 
 @pytest.mark.usefixtures('client')
 class TestUnifiedSearch:
-    def test_all_source_includes_docs_cards_annotations(self, client, temp_db, test_user):
-        from backend.models import create_post, create_kb_category, create_knowledge_doc, create_card, create_annotation
+    def test_all_source_includes_docs_and_notes_without_card_sections(self, client, temp_db, test_user):
+        from backend.models import create_post, create_kb_category, create_knowledge_doc
         create_post('flask blog', 'flask body', True, None, test_user['id'])
+        create_post('flask 随记标题', 'flask 随记正文', True, None, test_user['id'], type='note', access_level='private')
         cat_id = create_kb_category('Search KB', space='knowledge')
         create_knowledge_doc('flask doc', 'flask doc body', cat_id, author_id=test_user['id'])
-        create_card(test_user['id'], 'flask card', 'card body', source='web')
-        create_annotation(test_user['id'], 'https://example.com', 'flask annotation', '/p', 'yellow', 'note')
 
         _login(client, test_user)
         page = client.get('/search?q=flask&source=all').get_data(as_text=True)
         assert '/post/' in page
         assert '知识库' in page
-        assert '卡片' in page
-        assert '标注' in page
+        assert '随记' in page
+        assert 'note-badge-card' not in page
+        assert 'note-badge-annotation' not in page
         assert 'flask' in page
 
 

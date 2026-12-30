@@ -525,7 +525,7 @@ class TestKnowledgeBaseRoutes:
     """知识库API路由测试"""
 
     def test_plugin_submit_content(self, client, test_admin_user):
-        """测试插件提交内容（默认创建知识库卡片）"""
+        """测试插件提交内容（直接进入知识库默认目录）"""
         from backend.models import create_user, generate_api_key
         from werkzeug.security import generate_password_hash
 
@@ -534,7 +534,7 @@ class TestKnowledgeBaseRoutes:
         user_id = create_user('extuser', password_hash, role='author')
         api_key = generate_api_key(user_id)
 
-        # Submit via plugin API (default: create as knowledge card)
+        # Submit via plugin API (default: into knowledge base default category)
         response = client.post('/knowledge_base/api/plugin/submit',
             json={
                 'title': 'Test Page',
@@ -548,8 +548,8 @@ class TestKnowledgeBaseRoutes:
         assert response.status_code == 200
         data = response.get_json()
         assert data['success'] is True
-        assert 'card_id' in data
-        assert data['type'] == 'card'
+        assert 'doc_id' in data
+        assert data['type'] == 'knowledge'
 
     def test_plugin_submit_requires_api_key(self, client):
         """测试插件提交需要API密钥"""
@@ -562,64 +562,6 @@ class TestKnowledgeBaseRoutes:
         )
 
         assert response.status_code == 401
-
-    def test_plugin_sync_annotations(self, client):
-        """测试插件同步标注"""
-        from backend.models import create_user, generate_api_key
-        from werkzeug.security import generate_password_hash
-
-        user_id = create_user('extuser2', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
-        api_key = generate_api_key(user_id)
-
-        response = client.post('/knowledge_base/api/plugin/sync-annotations',
-            json={
-                'url': 'https://example.com/test',
-                'annotations': [
-                    {
-                        'id': 'uuid-1',
-                        'text': 'Selected text',
-                        'xpath': '/html/body/p[1]',
-                        'color': 'yellow',
-                        'note': 'My note',
-                        'annotation_type': 'highlight'
-                    }
-                ]
-            },
-            headers={'X-API-Key': api_key}
-        )
-
-        assert response.status_code in [200, 201]
-        data = response.get_json()
-        assert data['success'] is True
-
-    def test_plugin_get_annotations(self, client):
-        """测试获取标注"""
-        from backend.models import create_user, generate_api_key, create_annotation
-        from werkzeug.security import generate_password_hash
-
-        user_id = create_user('extuser3', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
-        api_key = generate_api_key(user_id)
-
-        # Create a test annotation
-        create_annotation(
-            user_id=user_id,
-            source_url='https://example.com/test',
-            annotation_text='Test annotation',
-            xpath='/html/body/p[1]',
-            color='yellow',
-            note='Test note'
-        )
-
-        # Get annotations
-        response = client.get('/knowledge_base/api/plugin/annotations?url=https://example.com/test',
-            headers={'X-API-Key': api_key}
-        )
-
-        assert response.status_code == 200
-        data = response.get_json()
-        assert data['success'] is True
-        assert data['count'] >= 1
-        assert len(data['annotations']) >= 1
 
     def test_plugin_invalid_api_key(self, client):
         """测试无效的API密钥"""
@@ -673,53 +615,21 @@ class TestKnowledgeBaseRoutes:
         assert data['success'] is False
         assert 'error' in data
 
-    def test_plugin_sync_annotations_missing_params(self, client):
-        """测试同步标注时缺少参数"""
-        from backend.models import create_user, generate_api_key
-        from werkzeug.security import generate_password_hash
-
-        user_id = create_user('extuser5', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
-        api_key = generate_api_key(user_id)
-
-        # Missing URL
-        response = client.post('/knowledge_base/api/plugin/sync-annotations',
-            json={
-                'annotations': []
-            },
-            headers={'X-API-Key': api_key}
-        )
-
-        assert response.status_code == 400
-        data = response.get_json()
-        assert data['success'] is False
-
-    def test_plugin_get_annotations_missing_url(self, client):
-        """测试获取标注时缺少URL参数"""
-        from backend.models import create_user, generate_api_key
-        from werkzeug.security import generate_password_hash
-
-        user_id = create_user('extuser6', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
-        api_key = generate_api_key(user_id)
-
-        response = client.get('/knowledge_base/api/plugin/annotations',
-            headers={'X-API-Key': api_key}
-        )
-
-        assert response.status_code == 400
-        data = response.get_json()
-        assert data['success'] is False
-
     def test_plugin_recent_captures(self, client):
         """测试获取最近捕获"""
-        from backend.models import create_user, generate_api_key, create_card
+        from backend.models import create_user, generate_api_key
         from werkzeug.security import generate_password_hash
 
         user_id = create_user('extuser7', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
         api_key = generate_api_key(user_id)
 
-        # Create some test cards
-        create_card(user_id, 'Test Card 1', 'Content 1', 'idea', 'web')
-        create_card(user_id, 'Test Card 2', 'Content 2', 'idea', 'web')
+        # 通过扩展采集接口先写入两条不同 URL 的资料
+        for idx in (1, 2):
+            r_sub = client.post('/knowledge_base/api/plugin/submit', json={
+                'title': f'采集资料 {idx}', 'content': f'第 {idx} 条采集内容正文',
+                'source_url': f'https://example.com/item/{idx}',
+            }, headers={'X-API-Key': api_key})
+            assert r_sub.status_code == 200
 
         response = client.get('/knowledge_base/api/plugin/recent?limit=5',
             headers={'X-API-Key': api_key}
@@ -756,58 +666,3 @@ class TestKnowledgeBaseRoutes:
         assert data['success'] is False
         assert 'too large' in data['error'].lower()
 
-    def test_plugin_invalid_annotation_color(self, client):
-        """测试无效的标注颜色"""
-        from backend.models import create_user, generate_api_key
-        from werkzeug.security import generate_password_hash
-
-        user_id = create_user('extuser9', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
-        api_key = generate_api_key(user_id)
-
-        response = client.post('/knowledge_base/api/plugin/sync-annotations',
-            json={
-                'url': 'https://example.com/test',
-                'annotations': [
-                    {
-                        'text': 'Selected text',
-                        'xpath': '/html/body/p[1]',
-                        'color': 'invalid_color',
-                        'note': 'My note'
-                    }
-                ]
-            },
-            headers={'X-API-Key': api_key}
-        )
-
-        assert response.status_code == 400
-        data = response.get_json()
-        assert data['success'] is False
-        assert 'Validation failed' in data['error']
-
-    def test_plugin_invalid_annotation_type(self, client):
-        """测试无效的标注类型"""
-        from backend.models import create_user, generate_api_key
-        from werkzeug.security import generate_password_hash
-
-        user_id = create_user('extuser10', generate_password_hash('TestPass123!', method='pbkdf2:sha256'), role='author')
-        api_key = generate_api_key(user_id)
-
-        response = client.post('/knowledge_base/api/plugin/sync-annotations',
-            json={
-                'url': 'https://example.com/test',
-                'annotations': [
-                    {
-                        'text': 'Selected text',
-                        'xpath': '/html/body/p[1]',
-                        'color': 'yellow',
-                        'annotation_type': 'invalid_type'
-                    }
-                ]
-            },
-            headers={'X-API-Key': api_key}
-        )
-
-        assert response.status_code == 400
-        data = response.get_json()
-        assert data['success'] is False
-        assert 'Validation failed' in data['error']

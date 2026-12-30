@@ -8,8 +8,7 @@ from backend.models import (
     create_tag, get_all_tags, get_tag_by_id, get_popular_tags,
     create_comment, get_comments_by_post, get_all_comments,
     # Browser extension API functions
-    generate_api_key, validate_api_key, create_card, get_cards_by_user,
-    create_annotation, get_annotations_by_url
+    generate_api_key, validate_api_key
 )
 from werkzeug.security import generate_password_hash
 
@@ -143,7 +142,8 @@ class TestCategoryModels:
         create_category('Lifestyle')
 
         categories = get_all_categories()
-        assert len(categories) == 2
+        names = {c['name'] for c in categories}
+        assert {'Technology', 'Lifestyle'} <= names
 
     def test_get_all_categories_blog_filter(self, temp_db, test_user):
         """Blog 侧过滤：space='blog' + 有已发布博客文章；计数只算博客"""
@@ -179,7 +179,7 @@ class TestCategoryModels:
         assert blog_cat['post_count'] == 1
 
         # 无参数 = 历史行为：全部分类都返回
-        assert len(get_all_categories()) == 3
+        assert {'博客分类', '知识库分类'} <= {c['name'] for c in get_all_categories()}
 
     def test_get_category_by_id(self, temp_db):
         """测试通过ID获取分类"""
@@ -309,55 +309,6 @@ class TestCommentModels:
         assert len(comments) == 2
 
 
-class TestCardModels:
-    """卡片模型测试"""
-
-    def test_create_card(self, temp_db):
-        """测试创建卡片"""
-        from backend.models import create_card, get_card_by_id
-
-        card_id = create_card(
-            user_id=1,
-            title='Test Card',
-            content='Test content',
-            tags=['test', 'idea'],
-            status='idea',
-            source='web'
-        )
-
-        assert card_id is not None
-        assert card_id > 0
-
-        card = get_card_by_id(card_id)
-        assert card['title'] == 'Test Card'
-        assert card['content'] == 'Test content'
-        assert card['tags'] == ['test', 'idea']
-        assert card['status'] == 'idea'
-        assert card['source'] == 'web'
-
-    def test_get_cards_by_user(self, temp_db):
-        """测试获取用户的所有卡片"""
-        from backend.models import create_card, get_cards_by_user
-
-        create_card(user_id=1, title='Card 1', content='Content 1', status='idea')
-        create_card(user_id=1, title='Card 2', content='Content 2', status='draft')
-        create_card(user_id=2, title='Card 3', content='Content 3', status='idea')
-
-        cards = get_cards_by_user(user_id=1)
-        assert len(cards) == 2
-        assert all(c['user_id'] == 1 for c in cards)
-
-    def test_update_card_status(self, temp_db):
-        """测试更新卡片状态"""
-        from backend.models import create_card, update_card_status, get_card_by_id
-
-        card_id = create_card(user_id=1, title='Test', content='Content', status='idea')
-        update_card_status(card_id, 'incubating')
-
-        card = get_card_by_id(card_id)
-        assert card['status'] == 'incubating'
-
-
 class TestBrowserExtensionAPI:
     """浏览器插件API测试"""
 
@@ -422,115 +373,3 @@ class TestBrowserExtensionAPI:
         assert stored != 'legacy-plaintext-key-123'
         assert len(stored) == 64  # sha256 hex
 
-    def test_create_card(self, temp_db):
-        """测试创建知识库卡片"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('carduser', password_hash, role='author')
-
-        card_id = create_card(
-            user_id=user_id,
-            title='Test Card',
-            content='Test content for card',
-            status='idea',
-            source='web',
-            tags=['test', 'knowledge']
-        )
-
-        assert card_id is not None
-        assert card_id > 0
-
-    def test_create_card_with_defaults(self, temp_db):
-        """测试使用默认值创建卡片"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('carduser2', password_hash, role='author')
-
-        card_id = create_card(
-            user_id=user_id,
-            title='Test Card 2',
-            content='Test content'
-        )
-
-        assert card_id is not None
-
-    def test_get_cards_by_user(self, temp_db):
-        """测试获取用户卡片"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('carduser3', password_hash, role='author')
-
-        # Create multiple cards
-        create_card(user_id, 'Card 1', 'Content 1', status='idea')
-        create_card(user_id, 'Card 2', 'Content 2', status='draft')
-        create_card(user_id, 'Card 3', 'Content 3', status='idea')
-
-        cards = get_cards_by_user(user_id)
-        assert len(cards) == 3
-
-    def test_get_cards_by_user_with_status(self, temp_db):
-        """测试按状态获取用户卡片"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('carduser4', password_hash, role='author')
-
-        create_card(user_id, 'Card 1', 'Content 1', status='idea')
-        create_card(user_id, 'Card 2', 'Content 2', status='draft')
-        create_card(user_id, 'Card 3', 'Content 3', status='idea')
-
-        idea_cards = get_cards_by_user(user_id, status='idea')
-        draft_cards = get_cards_by_user(user_id, status='draft')
-
-        assert len(idea_cards) == 2
-        assert len(draft_cards) == 1
-
-    def test_create_annotation(self, temp_db):
-        """测试创建标注"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('annouser', password_hash, role='author')
-
-        annotation_id = create_annotation(
-            user_id=user_id,
-            source_url='https://example.com/test',
-            annotation_text='Selected text',
-            xpath='/html/body/p[1]',
-            color='yellow',
-            note='Test note',
-            annotation_type='highlight'
-        )
-
-        assert annotation_id is not None
-        assert annotation_id > 0
-
-    def test_create_annotation_with_defaults(self, temp_db):
-        """测试使用默认值创建标注"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('annouser2', password_hash, role='author')
-
-        annotation_id = create_annotation(
-            user_id=user_id,
-            source_url='https://example.com/test2',
-            annotation_text='Selected text 2',
-            xpath='/html/body/p[2]',
-            color='yellow',
-            note=''
-        )
-
-        assert annotation_id is not None
-
-    def test_get_annotations_by_url(self, temp_db):
-        """测试获取URL的标注"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('annouser3', password_hash, role='author')
-
-        # Create multiple annotations for same URL
-        create_annotation(user_id, 'https://example.com/test', 'Text 1', '/html/p[1]', 'yellow', '')
-        create_annotation(user_id, 'https://example.com/test', 'Text 2', '/html/p[2]', 'blue', '')
-        create_annotation(user_id, 'https://example.com/other', 'Text 3', '/html/p[3]', 'green', '')
-
-        annotations = get_annotations_by_url(user_id, 'https://example.com/test')
-        assert len(annotations) == 2
-
-    def test_get_annotations_by_url_empty(self, temp_db):
-        """测试获取不存在的URL的标注"""
-        password_hash = generate_password_hash('TestPassword123!', method='pbkdf2:sha256')
-        user_id = create_user('annouser4', password_hash, role='author')
-
-        annotations = get_annotations_by_url(user_id, 'https://example.com/nonexistent')
-        assert len(annotations) == 0

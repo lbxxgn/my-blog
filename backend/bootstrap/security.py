@@ -19,14 +19,12 @@ logger = logging.getLogger(__name__)
 # 需要豁免 CSRF 的端点：跨端调用（浏览器扩展、移动端、备份恢复）无法携带 CSRF token
 CSRF_EXEMPT_ENDPOINTS = (
     'knowledge_base.plugin_submit',
-    'knowledge_base.sync_annotations',
     'knowledge_base.plugin_validate',
     'mobile.mobile_upload_image',
     'ai.test_ai_config',
     # 全量备份恢复需要接收超过全局上限的 ZIP：先豁免，视图内提高 body 上限后手动校验 CSRF
     'admin.restore_backup',
     'legacy.plugin_submit',
-    'legacy.plugin_sync_annotations',
     'legacy.plugin_validate',
     # 个人智能体外部速记与语音入口：X-API-Key 或已登录 session（api_key_required 装饰器）
     'agent.api_agent_journal_create',
@@ -59,17 +57,8 @@ ROUTE_LIMITS = {
     # ai.organize_content 不单独限流：编辑器会在停止输入后自动调用，按小时
     # 计数会误伤正常写作；仍受全局默认限额（60/分钟、1500/小时、10000/天）约束。
     # 知识库 API
-    'knowledge_base.plugin_submit': '50 per hour',
-    'knowledge_base.sync_annotations': '50 per hour',
-    'knowledge_base.get_annotations': '30 per hour',
-    'knowledge_base.get_recent_captures': '50 per hour',
-    'knowledge_base.card_list': '20 per hour',
-    'knowledge_base.card_detail': '10 per minute',
-    'knowledge_base.card_status': '10 per minute',
-    'knowledge_base.merge_cards': '10 per minute',
-    'knowledge_base.generate_card_tags': '20 per hour',
-    'knowledge_base.ai_merge_cards': '10 per hour',
-    'knowledge_base.convert_card_to_post': '10 per hour',
+    'knowledge_base.plugin_submit': '100 per hour',
+    'knowledge_base.get_recent_captures': '120 per hour',
     # 回顾页 API
     'review.api_review_weekly_generate': '10 per hour',
     # 个人成长伴侣（正文会发送给云端模型，单独限制调用频率）

@@ -234,11 +234,10 @@ class TestConfirmPublishAndTools:
             conn.execute("UPDATE agent_confirmations SET expires_at = '2020-01-01 00:00:00' WHERE token = ?", (token,))
         assert consume_agent_confirmation(uid, token) is None
 
-    def test_annotation_tag_and_linked_notes_search(self, temp_db, test_user, test_admin_user):
+    def test_tag_and_linked_notes_search(self, temp_db, test_user, test_admin_user):
         from backend.services.agent.search import get_full_document, search_records
         from backend.models import set_post_tags
         uid = test_user['id']
-        other_uid = test_admin_user['id']
 
         p1 = create_post('关联起点文章', '<p>正文提到量子引力以外的词</p>', True, None, uid)
         p2 = create_post('被链接目标', '<p>热力学与信息论</p>', True, None, uid)
@@ -248,22 +247,6 @@ class TestConfirmPublishAndTools:
                 'INSERT INTO note_links (source_post_id, target_post_id, link_text) VALUES (?, ?, ?)',
                 (p1, p2, '热力学'),
             )
-            cur = conn.execute(
-                "INSERT INTO card_annotations (user_id, source_url, annotation_text, note) VALUES (?, ?, ?, ?)",
-                (uid, 'https://example.com/quantum', '薛定谔猫的思想实验摘要', '这与观测者效应有关'),
-            )
-            ann_id = cur.lastrowid
-            conn.execute(
-                "INSERT INTO card_annotations (user_id, source_url, annotation_text, note) VALUES (?, ?, ?, ?)",
-                (other_uid, 'https://evil.example', '别人的绝密批注代号紫罗兰', '不可见'),
-            )
-
-        hits = search_records(uid, '观测者效应', scopes=['annotation'], limit=5)
-        assert any(h['source_type'] == 'annotation' and h['id'] == ann_id for h in hits)
-        all_hits = search_records(uid, '薛定谔猫', scopes=['all'], limit=10)
-        assert any(h['source_type'] == 'annotation' and h['id'] == ann_id for h in all_hits)
-        leak = search_records(uid, '紫罗兰', scopes=['annotation'], limit=5)
-        assert leak == []
 
         tag_hits = search_records(uid, '正文提到', scopes=['blog'], tag='深度阅读', limit=5)
         assert any(h['id'] == p1 for h in tag_hits)
@@ -274,9 +257,6 @@ class TestConfirmPublishAndTools:
         assert doc['tags'] == ['深度阅读', '物理学'] or set(doc['tags']) == {'物理学', '深度阅读'}
         assert any(ln['id'] == p2 for ln in doc.get('linked_notes', []))
 
-        ann_doc = get_full_document(uid, 'annotation', ann_id)
-        assert ann_doc and '薛定谔猫' in ann_doc['content']
-        assert get_full_document(other_uid, 'annotation', ann_id) is None
 
     def test_update_and_organize_document_permissions_and_revision(self, temp_db, test_user, test_admin_user):
         from backend.services.agent.notes import create_quick_note

@@ -10,7 +10,6 @@
 - 权限（未登录 401 / 跳转登录）
 """
 
-import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -68,32 +67,6 @@ def _insert_post(db_path, user_id, title, created_at,
     conn.commit()
     conn.close()
     return post_id
-
-
-def _insert_card(db_path, user_id, title, created_at,
-                 status='idea', tags=None, updated_at=None):
-    conn = _connect(db_path)
-    cur = conn.execute('''
-        INSERT INTO cards (user_id, title, content, tags, status, source, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'web', ?, ?)
-    ''', (user_id, title, '卡片内容', json.dumps(tags) if tags else None,
-          status, created_at, updated_at or created_at))
-    card_id = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return card_id
-
-
-def _insert_annotation(db_path, user_id, created_at):
-    conn = _connect(db_path)
-    cur = conn.execute('''
-        INSERT INTO card_annotations (user_id, source_url, annotation_text, created_at, updated_at)
-        VALUES (?, 'https://example.com/page', '批注内容', ?, ?)
-    ''', (user_id, created_at, created_at))
-    annotation_id = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return annotation_id
 
 
 def _get_post(db_path, post_id):
@@ -191,13 +164,12 @@ class TestTodayAPI:
         assert '去年明天凌晨' not in titles
 
     def test_today_item_types(self, client, test_admin_user, temp_db):
-        """知识库文档 / 笔记 的类型标注；卡片不再出现"""
+        """知识库文档 / 日常随记 的类型标注"""
         uid = test_admin_user['id']
         ts = _utc_str(_same_day_last_year(_local_now()))
 
         doc_id = _insert_post(temp_db, uid, '去年的知识库文档', ts, post_type='knowledge')
         note_id = _insert_post(temp_db, uid, '去年的笔记', ts, type_='note')
-        _insert_card(temp_db, uid, '去年的卡片', ts)
 
         _login(client, test_admin_user)
         items = {i['title']: i for i in client.get('/api/review/today').get_json()['items']}
@@ -206,7 +178,6 @@ class TestTodayAPI:
         assert items['去年的知识库文档']['url'] == f'/knowledge/doc/{doc_id}'
         assert items['去年的笔记']['type'] == 'note'
         assert items['去年的笔记']['url'] == f'/post/{note_id}'
-        assert '去年的卡片' not in items
 
     def test_today_sorted_by_year_desc(self, client, test_admin_user, temp_db):
         """按年份倒序返回"""
@@ -247,7 +218,6 @@ class TestActivityAPI:
 
         _insert_post(temp_db, uid, '今天文章1', _utc_str(noon_today))
         _insert_post(temp_db, uid, '今天文章2', _utc_str(noon_today))
-        _insert_card(temp_db, uid, '今天卡片', _utc_str(noon_today))
         _insert_post(temp_db, uid, '十天前文章', _utc_str(ten_days_ago))
         _insert_post(temp_db, uid, '四百天前文章', _utc_str(four_hundred_days_ago))
 
@@ -256,7 +226,6 @@ class TestActivityAPI:
         assert data['success'] is True
         activity = data['activity']
 
-        # 卡片不计入（改为仅文章）
         assert activity[noon_today.strftime('%Y-%m-%d')] == 2
         assert activity[ten_days_ago.strftime('%Y-%m-%d')] == 1
         assert four_hundred_days_ago.strftime('%Y-%m-%d') not in activity
@@ -266,7 +235,6 @@ class TestActivityAPI:
         now = _local_now()
         other_id = _create_other_user()
         _insert_post(temp_db, other_id, '别人的文章', _utc_str(now))
-        _insert_card(temp_db, other_id, '别人的卡片', _utc_str(now))
 
         _login(client, test_admin_user)
         activity = client.get('/api/review/activity').get_json()['activity']
@@ -282,34 +250,27 @@ class TestWeeklyReviewService:
     """每周回顾服务（统计 + 落库 + 幂等）"""
 
     def test_collect_weekly_stats(self, temp_db, test_user):
-        """近 7 天汇总：新增、批注、想法积压、超期孵化"""
+        """近 7 天汇总：文章 / 日常随记 / 知识库新增与草稿积压"""
         from backend.services import weekly_review
 
         uid = test_user['id']
         now = _local_now()
-        noon = now.replace(hour=12, minute=0, second=0, microsecond=0)
 
-        # 本周内
         _insert_post(temp_db, uid, '本周文章', _utc_str(now - timedelta(days=2)))
-        _insert_card(temp_db, uid, '本周卡片', _utc_str(now - timedelta(days=1)), status='draft')
-        _insert_annotation(temp_db, uid, _utc_str(noon))
-        # 窗口外
+        _insert_post(temp_db, uid, '本周随记', _utc_str(now - timedelta(days=1)), type_='note')
         _insert_post(temp_db, uid, '十天前文章', _utc_str(now - timedelta(days=10)))
-        # 想法积压（一张旧、一张新）
-        _insert_card(temp_db, uid, '旧想法', _utc_str(now - timedelta(days=30)), status='idea')
-        _insert_card(temp_db, uid, '新想法', _utc_str(noon), status='idea')
-        # 孵化中（一张 20 天未更新超期，一张活跃）
-        _insert_card(temp_db, uid, '停滞孵化', _utc_str(now - timedelta(days=20)), status='incubating')
-        _insert_card(temp_db, uid, '活跃孵化', _utc_str(noon), status='incubating')
+        # 草稿积压（is_published=0）
+        conn = _connect(temp_db)
+        conn.execute("INSERT INTO posts (title, content, is_published, author_id, post_type, type) VALUES ('未写完草稿', 'x', 0, ?, 'blog', 'note')", (uid,))
+        conn.commit()
+        conn.close()
 
         stats = weekly_review.collect_weekly_stats(uid)
 
-        assert [p['title'] for p in stats['new_posts']] == ['本周文章']
-        assert {c['title'] for c in stats['new_cards']} == {'本周卡片', '新想法', '活跃孵化'}
-        assert stats['new_annotations'] == 1
-        assert stats['idea_backlog'] == 2
-        assert [c['title'] for c in stats['stale_incubating']] == ['停滞孵化']
+        assert {p['title'] for p in stats['new_posts']} == {'本周文章', '本周随记', '未写完草稿'}
+        assert stats['draft_backlog'] == 1
         assert stats['week_label'] == weekly_review.current_week_label()
+
 
     def test_generate_with_mock_provider(self, temp_db, test_user):
         """mock LLM：回顾文档落库到「每周回顾」分类"""
@@ -369,7 +330,7 @@ class TestWeeklyReviewService:
         from backend.services import weekly_review
 
         uid = test_user['id']
-        _insert_card(temp_db, uid, '积压想法', _utc_str(_local_now()), status='idea')
+        _insert_post(temp_db, uid, '一篇本周随记', _utc_str(_local_now()), type_='note')
 
         result = weekly_review.generate_weekly_review(uid)
         assert result['success'] is True
@@ -377,9 +338,10 @@ class TestWeeklyReviewService:
 
         doc = _get_post(temp_db, result['doc_id'])
         assert '本周概览' in doc['content']
-        assert '积压提醒' in doc['content']
-        assert '孵化建议' in doc['content']
+        assert '草稿提醒' in doc['content']
+        assert '下周建议' in doc['content']
         assert '统计区间' in doc['content']
+
 
     def test_generate_fallback_on_llm_error(self, temp_db, test_user):
         """LLM 调用抛异常时同样降级为统计版"""
