@@ -92,10 +92,11 @@ sqlite3 db/simple_blog.db
 ```
 
 ```sql
--- View saved cards
+-- 查看知识库中的最近扩展采集文档
 SELECT id, title, substr(content, 1, 50) AS content_preview,
-       source, created_at
-FROM cards
+       source_url, created_at
+FROM posts
+WHERE post_type = 'knowledge'
 ORDER BY created_at DESC
 LIMIT 5;
 ```

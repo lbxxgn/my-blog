@@ -268,7 +268,7 @@ async function loadRecentCaptures() {
   const apiUrl = await getAPIBaseURL();
 
   // Show loading state
-  container.innerHTML = '<p class="empty-state">Loading...</p>';
+  container.innerHTML = '<p class="empty-state">加载中…</p>';
 
   try {
     const apiKey = await getAPIKey();
@@ -295,19 +295,28 @@ async function loadRecentCaptures() {
     }
 
     const data = await response.json();
+    const items = data.items || data.cards || [];
 
-    if (!data.success || data.cards.length === 0) {
-      container.innerHTML = '<p class="empty-state">暂无捕获内容</p>';
+    if (!data.success || items.length === 0) {
+      container.innerHTML = '<p class="empty-state">还没有采集内容。选中网页文字即可存入知识库「资料卡片」</p>';
       return;
     }
 
-    container.innerHTML = data.cards.map(card => `
-      <div class="capture-item" data-id="${card.id}">
+    const rootUrl = getSiteRootUrl(apiUrl);
+    container.innerHTML = items.map(card => `
+      <div class="capture-item" data-id="${card.id}" data-url="${escapeHtml(card.url || ('/knowledge/doc/' + card.id))}" style="cursor:pointer" title="点击打开知识库文档">
         <h4>${escapeHtml(card.title)}</h4>
         <p class="preview">${escapeHtml(truncateContent(card.content, 100))}</p>
         <span class="time">${formatTime(card.created_at)}</span>
       </div>
     `).join('');
+
+    container.querySelectorAll('.capture-item').forEach(itemEl => {
+      itemEl.addEventListener('click', () => {
+        const rel = itemEl.getAttribute('data-url') || '/knowledge/';
+        chrome.tabs.create({ url: rootUrl + rel });
+      });
+    });
 
   } catch (error) {
     console.error('Failed to load recent captures:', error);
@@ -337,17 +346,11 @@ function escapeHtml(text) {
 
 function truncateContent(content, maxLength) {
   if (!content) return '';
-
-  // Remove leading "Source:" / "来源:" line only when present
-  const lines = content.split('\n\n');
-  const hasSourceHeader = lines.length > 1 && /^(Source|来源)\s*[:：]/i.test(lines[0].trim());
-  const actualContent = hasSourceHeader ? lines.slice(1).join('\n\n') : content;
-
-  if (actualContent.length <= maxLength) {
-    return actualContent;
+  const clean = String(content).replace(/[*#>`]/g, '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLength) {
+    return clean;
   }
-
-  return actualContent.substring(0, maxLength) + '...';
+  return clean.substring(0, maxLength) + '...';
 }
 
 function formatTime(timestamp) {

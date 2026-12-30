@@ -98,15 +98,15 @@ def test_command_palette_quick_record_opens_private_modal_and_saves(page, seed):
 
         page.eval('window.CommandPalette.open()')
         page.wait_for("document.querySelector('.cmdk-input') && window.CommandPalette.isOpen()")
-        page.set_value('.cmdk-input', '快速记录')
+        page.set_value('.cmdk-input', '记一条随记')
         page.wait_for(
-            "Array.from(document.querySelectorAll('.cmdk-item')).some(e => e.innerText.includes('快速记录'))"
+            "Array.from(document.querySelectorAll('.cmdk-item')).some(e => e.innerText.includes('记一条随记'))"
         )
-        # 点击匹配到的「快速记录」动作
+        # 点击匹配到的「记一条随记」动作
         clicked = page.eval(
             """(function() {
                 const items = Array.from(document.querySelectorAll('.cmdk-item'));
-                const target = items.find(e => e.innerText.includes('快速记录'));
+                const target = items.find(e => e.innerText.includes('记一条随记'));
                 if (!target) return false;
                 target.click();
                 return true;

@@ -30,10 +30,10 @@ def test_extension_api_parity_across_current_and_legacy_prefixes(e2e_server, see
     assert denied.status_code == 401
     assert denied.json()['success'] is False
 
-    # 2. 分别通过新前缀与顶层 legacy 前缀提交卡片
+    # 2. 分别通过新前缀与顶层 legacy 前缀提交采集（均落知识库）
     token = uuid.uuid4().hex[:8]
-    new_title = f'E2E 扩展新前缀卡片 {token}'
-    legacy_title = f'E2E 扩展兼容前缀卡片 {token}'
+    new_title = f'E2E 扩展新前缀采集 {token}'
+    legacy_title = f'E2E 扩展兼容前缀采集 {token}'
 
     r_new = requests.post(
         f'{base}/knowledge_base/api/plugin/submit',
@@ -48,7 +48,7 @@ def test_extension_api_parity_across_current_and_legacy_prefixes(e2e_server, see
     )
     assert r_new.status_code == 200, r_new.text
     data_new = r_new.json()
-    assert data_new['success'] and data_new['type'] == 'card'
+    assert data_new['success'] and data_new['type'] == 'knowledge'
 
     r_legacy = requests.post(
         f'{base}/api/plugin/submit',
@@ -62,16 +62,19 @@ def test_extension_api_parity_across_current_and_legacy_prefixes(e2e_server, see
     )
     assert r_legacy.status_code == 200, r_legacy.text
     data_legacy = r_legacy.json()
-    assert data_legacy['success'] and data_legacy['type'] == 'card'
-    assert data_legacy['card_id'] != data_new['card_id']
+    assert data_legacy['success'] and data_legacy['type'] == 'knowledge'
+    assert data_legacy['doc_id'] != data_new['doc_id']
 
-    # 3. 新前缀与 legacy 前缀的 recent 查询都走同一实现并能看到两张卡片
+    # 3. 新前缀与 legacy 前缀的 recent 查询都走同一实现并能看到两篇知识库采集文档
+    # （即使已被移动到别的目录，只要 source_url 仍在也能在 recent 看到）
     for path in ('/knowledge_base/api/plugin/recent?limit=50', '/api/plugin/recent?limit=50'):
         resp = requests.get(f'{base}{path}', headers=headers, timeout=10)
         assert resp.status_code == 200, resp.text
         payload = resp.json()
         assert payload['success'] is True
-        titles = {c['title'] for c in payload['cards']}
+        items = payload['items']
+        assert items == payload['cards']
+        titles = {c['title'] for c in items}
         assert new_title in titles and legacy_title in titles
 
     # 4. 默认采集绝不成为公开博客文章：匿名访客首页与搜索均看不到采集标题
@@ -100,12 +103,13 @@ def test_quick_note_post_and_legacy_page_redirects_in_browser(page, seed, e2e_se
     anon_resp = requests.get(f"{e2e_server['base_url']}/post/{post_id}", timeout=10)
     assert marker not in anon_resp.text
 
-    # 三个旧页面入口（GET）均重定向到知识库首页
-    for legacy_path in (
-        '/knowledge_base/quick-note',
-        '/knowledge_base/timeline',
-        '/knowledge_base/incubator',
-    ):
+    # 旧快速记事入口跳日常随记页，时间线/孵化箱跳知识库首页
+    expected_redirects = {
+        '/knowledge_base/quick-note': '/agent',
+        '/knowledge_base/timeline': '/knowledge',
+        '/knowledge_base/incubator': '/knowledge',
+    }
+    for legacy_path, expected_path in expected_redirects.items():
         result = page.eval(
             """
             (async function(p) {
@@ -116,4 +120,4 @@ def test_quick_note_post_and_legacy_page_redirects_in_browser(page, seed, e2e_se
             await_promise=True,
         )
         assert result['status'] == 200
-        assert result['finalPath'].rstrip('/') == '/knowledge', (legacy_path, result)
+        assert result['finalPath'].rstrip('/') == expected_path, (legacy_path, result)

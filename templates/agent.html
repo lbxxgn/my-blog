@@ -101,8 +101,8 @@
     </div>
     {% else %}
 
-    <div class="agent-tabs" role="tablist" aria-label="随记功能切换">
-        <button type="button" class="agent-tab-btn active" role="tab" aria-selected="true" data-agent-tab="note">随记时间线</button>
+    <div class="agent-tabs" role="tablist" aria-label="日常随记功能切换">
+        <button type="button" class="agent-tab-btn active" role="tab" aria-selected="true" data-agent-tab="note">时间线</button>
         <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-agent-tab="goals">
             目标与提醒<span class="agent-tab-badge" data-goals-badge hidden>0</span>
         </button>
@@ -113,9 +113,9 @@
         <div class="agent-card agent-launch-card">
             <div>
                 <strong style="font-size:16px;">想记点什么？</strong>
-                <div class="agent-muted">打字或语音都在统一的速记框里；手机上直接点底部「+」也可以。</div>
+                <div class="agent-muted">打字或语音随手记录，默认仅自己可见；手机底部「+」也是这个入口。</div>
             </div>
-            <button type="button" class="agent-btn primary big" id="open-quick-note-btn">+ 记一笔 / 语音</button>
+            <button type="button" class="agent-btn primary big" id="open-quick-note-btn">+ 记一条随记</button>
         </div>
 
         <div class="agent-card">
@@ -126,6 +126,10 @@
                     <button type="button" class="agent-btn small" id="journal-today-btn">今天</button>
                 </div>
                 <button type="button" class="agent-btn small" id="journal-next-day">后一天 ›</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;" id="journalStatusFilter" role="group" aria-label="随记状态筛选">
+                <button type="button" class="agent-btn small primary" data-note-status="published" aria-pressed="true">已记下</button>
+                <button type="button" class="agent-btn small" data-note-status="draft" aria-pressed="false">草稿箱</button>
             </div>
             <div class="agent-muted" id="journal-count-label" style="margin-bottom:6px;"></div>
             <div id="journal-list"></div>

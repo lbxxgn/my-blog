@@ -19,9 +19,9 @@ export default class Toolbar {
     this.toolbar = document.createElement('div');
     this.toolbar.className = 'kb-toolbar';
     this.toolbar.innerHTML = `
-      <button class="kb-btn kb-btn-save" title="保存">📌</button>
-      <button class="kb-btn kb-btn-tag" title="保存并添加标签">🏷️</button>
-      <button class="kb-btn kb-btn-note" title="保存并添加备注">✏️</button>
+      <button class="kb-btn kb-btn-save" title="保存到知识库">📌</button>
+      <button class="kb-btn kb-btn-tag" title="保存到知识库并添加标签">🏷️</button>
+      <button class="kb-btn kb-btn-note" title="保存到知识库并添加备注">✏️</button>
       <button class="kb-btn kb-btn-close" title="关闭">❌</button>
     `;
 
@@ -62,7 +62,7 @@ export default class Toolbar {
   }
 
   async saveWithTags() {
-    const tags = prompt('Enter tags (comma separated):');
+    const tags = prompt('输入标签（逗号分隔）：');
     if (!tags) return;
 
     const content = {
@@ -78,14 +78,15 @@ export default class Toolbar {
   }
 
   async saveWithNote() {
-    const note = prompt('Add a note:');
+    const note = prompt('添加备注：');
     if (!note) return;
 
     const content = {
       title: document.title,
-      content: `${this.currentSelection.text}\n\nNote: ${note}`,
+      content: this.currentSelection.text,
       source_url: window.location.href,
-      tags: ['note'],
+      remark: note,
+      tags: [],
       annotation_type: 'note'
     };
 

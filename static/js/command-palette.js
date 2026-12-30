@@ -31,7 +31,7 @@
             { icon: '✏️', title: '写文章', desc: '打开博客编辑器', badge: 'Ctrl+N', run: function () { location.href = '/admin/new'; } },
             { icon: '📚', title: '写文档', desc: '在知识库新建文档', run: function () { location.href = '/knowledge/doc/new'; } },
             {
-                icon: '⚡', title: '快速记录', desc: '记一条私密随记',
+                icon: '⚡', title: '记一条随记', desc: '记入日常随记，默认私密仅自己可见',
                 run: function () {
                     close();
                     if (typeof window.openMobileEditor === 'function') {

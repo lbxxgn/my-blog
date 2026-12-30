@@ -35,7 +35,7 @@
                     </span>
                     {% endif %}
 
-                    {% if post.category_name %}
+                    {% if post.category_name and post.type != 'note' %}
                     <span class="post-category">{{ post.category_name }}</span>
                     {% endif %}
                 </div>
@@ -61,6 +61,16 @@
                 <button type="button" class="btn btn-sm companion-post-trigger" id="companion-post-toggle"
                         aria-expanded="false" aria-controls="companion-post-panel">和这条聊聊</button>
             </div>
+        </div>
+        {% endif %}
+
+        {% if post.type == 'note' %}
+        <div class="post-note-meta-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 16px;padding:8px 12px;border-radius:8px;background:var(--card-bg,#f8f9fa);font-size:13px;color:var(--text-secondary,#666);">
+            <span class="note-badge">日常随记</span>
+            <span>{{ {'private':'私密（不对外公开）','public':'公开','login':'登录可见'}.get(post.access_level, '私密') }}</span>
+            {% if not post.is_published %}<span class="note-badge">草稿</span>{% endif %}
+            {% if note_meta and note_meta.mood %}<span>心情：{{ note_meta.mood }}</span>{% endif %}
+            {% if note_meta and note_meta.energy %}<span>精力：{{ note_meta.energy }}/5</span>{% endif %}
         </div>
         {% endif %}
 
@@ -159,7 +169,7 @@
     {% endif %}
     {% if kb_tree %}
     <!-- 沉淀到知识库（仅登录用户） -->
-    <div class="precipitate-section post-ai-actions">
+    <div class="precipitate-section post-ai-actions"{% if post.type == 'note' %} style="display:none;"{% endif %}>
         <button type="button" class="btn btn-sm precipitate-btn" id="precipitate-btn" aria-label="沉淀到知识库" title="沉淀到知识库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M8.5 8.5L12 12l3.5-3.5"/><path d="M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"/></svg><span class="action-btn-label">沉淀到知识库</span></button>
         <button type="button" class="btn btn-sm mentor-btn" id="mentor-btn" aria-label="导师点评" title="导师点评"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-1.9 4.6-4.1 1.4 1.9-4.6z"/></svg><span class="action-btn-label">导师点评</span></button>
         <div class="precipitate-modal u-hidden" id="mentor-modal" role="dialog" aria-modal="true" aria-labelledby="mentor-modal-title">
@@ -254,7 +264,7 @@
         </div>
     </section>
 
-    <div class="post-navigation">
+    <div class="post-navigation"{% if post.type == 'note' %} style="display:none;"{% endif %}>
         {% if adjacent and (adjacent.prev or adjacent.next) %}
         <div class="post-adjacent">
             {% if adjacent.prev %}

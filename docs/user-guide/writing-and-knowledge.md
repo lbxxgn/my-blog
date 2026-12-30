@@ -58,10 +58,10 @@
   - **相关**：基于向量语义推荐的相关文档/文章（需配置 Embedding）。
   - **目录（TOC）**：自动提取当前文档大纲，点击跳转。
 - **搜索与浏览**：全部文档 `/knowledge/documents`、知识库内搜索 `/knowledge/search`、按分类浏览 `/knowledge/category/<id>`。
-- **卡片与网页批注（扩展采集流）**：
-  - 浏览器/Safari 扩展采集的网页摘录、想法与批注保存在 `cards` 与 `card_annotations` 表中，API 在 `/knowledge_base/api/cards`、`/knowledge_base/api/plugin/annotations`。
-  - 旧的 `/knowledge_base/incubator` 和 `/knowledge_base/timeline` 页面现在会重定向到 `/knowledge`。卡片支持合并、AI 合并、打标签、转文章（对应 API 保留，智能体的检索工具也能直接搜到卡片与批注内容）。
-  - 网页批注现在也进入了智能体检索索引，你可以对伴侣说「我在网页批注里记过关于 XX 的东西吗？」
+- **浏览器扩展采集（直接进知识库）**：
+  - 浏览器/Safari 扩展划词采集的网页摘录（可附备注与标签）直接保存为**知识库文档**，默认进入知识库分类「资料卡片（外部收藏素材）」，来源网址显示在文档页「原文链接」，标签与普通知识库文档一样可以检索。
+  - 同一网页多次划词默认**合并追加到同一篇文档**（即便你后来把这篇资料移到了其他知识库目录，也会继续追加到移动后的那一篇）；文档右上角「转为文章草稿」可转成博客文章草稿。
+  - 旧的 `/knowledge_base/incubator`（卡片孵化箱）已废弃并跳转到 `/knowledge`；旧的卡片 API 不再提供。
 
 ## 三、编辑器 AI 副驾驶（博客与知识库通用）
 

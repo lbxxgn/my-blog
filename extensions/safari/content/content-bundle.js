@@ -157,14 +157,14 @@ class Toolbar {
   handleWithTags() {
     if (!this.currentSelection) return;
 
-    const tags = prompt('Enter tags separated by commas:');
+    const tags = prompt('输入标签（英文或中文逗号分隔）：');
     if (!tags) return;
 
     const content = {
       title: document.title,
       content: this.currentSelection.text,
       source_url: window.location.href,
-      tags: tags.split(',').map(t => t.trim()).filter(t => t)
+      tags: tags.split(/[,，]/).map(t => t.trim()).filter(t => t)
     };
 
     this.submitToBackend(content);
@@ -174,13 +174,14 @@ class Toolbar {
   handleWithNote() {
     if (!this.currentSelection) return;
 
-    const note = prompt('Add a note (optional):');
+    const note = prompt('添加一条备注（随原文一起存入知识库）：');
     if (!note) return;
 
     const content = {
       title: document.title,
-      content: this.currentSelection.text + '\n\nNote: ' + note,
+      content: this.currentSelection.text,
       source_url: window.location.href,
+      remark: note,
       tags: []
     };
 
@@ -239,10 +240,10 @@ class Toolbar {
       console.log('📥 Received response:', response);
 
       if (response && response.success) {
-        this.showNotification('✅ Saved to knowledge base!');
+        this.showNotification(response.data && response.data.merged ? '✅ 已追加到知识库已有采集文档' : '✅ 已保存到知识库「资料卡片」');
         console.log('✅ Saved successfully:', response.data);
       } else if (response) {
-        this.showNotification('❌ Failed: ' + (response.error || 'Unknown error'));
+        this.showNotification('❌ 保存失败：' + (response.error || '未知错误'));
         console.error('❌ Save failed:', response.error);
       } else {
         this.showNotification('❌ No response from extension');

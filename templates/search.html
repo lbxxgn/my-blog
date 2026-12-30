@@ -94,7 +94,7 @@
     </div>
     {% endif %}
     {% elif posts is none %}
-    {% elif posts or (kb_results and kb_results.posts) or card_results or annotation_results %}
+    {% elif posts or (kb_results and kb_results.posts) %}
     {% if source == 'all' and kb_results and kb_results.posts %}
     <p class="search-section-label">知识库 · {{ kb_results.total }} 条</p>
     <div class="posts-list">
@@ -110,35 +110,9 @@
     </div>
     {% endif %}
 
-    {% if source == 'all' and card_results %}
-    <p class="search-section-label">卡片 · {{ card_results|length }} 条</p>
-    <div class="posts-list">
-        {% for card in card_results %}
-        <article class="post-card">
-            <h2><span class="note-badge note-badge note-badge-card">卡片</span> {{ card.title|highlight(query) }}</h2>
-            <p class="post-excerpt">{{ card.excerpt|highlight(query) }}</p>
-        </article>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if source == 'all' and annotation_results %}
-    <p class="search-section-label">网页标注 · {{ annotation_results|length }} 条</p>
-    <div class="posts-list">
-        {% for item in annotation_results %}
-        <a href="{{ item.url }}" target="_blank" rel="noopener" class="post-card-link">
-            <article class="post-card">
-                <h2><span class="note-badge note-badge note-badge-annotation">标注</span> {{ item.title|highlight(query) }}</h2>
-                <p class="post-excerpt">{{ item.excerpt|highlight(query) }}</p>
-            </article>
-        </a>
-        {% endfor %}
-    </div>
-    {% endif %}
-
     {% if posts %}
     {% if source == 'all' %}
-    <p class="search-section-label">博客 · {{ pagination.total }} 条</p>
+    <p class="search-section-label">{{ '文章与随记' if source == 'all' else '博客文章' }} · {{ pagination.total }} 条</p>
     {% else %}
     <p class="search-summary">“{{ query }}” · {{ pagination.total }} 条结果</p>
     {% endif %}
@@ -149,7 +123,7 @@
         <a href="{% if is_kb %}{{ url_for('knowledge.view_doc', doc_id=post.id) }}{% else %}{{ url_for('blog.view_post', post_id=post.id) }}{% endif %}" class="post-card-link">
             <article class="post-card">
                 <h2>
-                    {% if is_kb %}<span class="note-badge u-bg-primary" >知识库</span>{% endif %}
+                    {% if is_kb %}<span class="note-badge u-bg-primary" >知识库</span>{% elif post.type == 'note' %}<span class="note-badge">随记</span>{% endif %}
                     {{ post.title|highlight(query) }}
                 </h2>
                 <div class="post-meta">

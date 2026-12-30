@@ -85,53 +85,7 @@ async function submitContent(data) {
   return result;
 }
 
-// Sync annotations to backend
-async function syncAnnotations(url, annotations) {
-  const apiKey = await getAPIKey();
-  const apiUrl = await getAPIBaseURL();
 
-  if (!apiKey) {
-    throw new Error('API key not configured');
-  }
-
-  const response = await fetchWithTimeout(`${apiUrl}/api/plugin/sync-annotations`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey
-    },
-    body: JSON.stringify({ url, annotations })
-  });
-
-  if (!response.ok) {
-    throw new Error(`API error: ${response.status}`);
-  }
-
-  return response.json();
-}
-
-// Get annotations from backend
-async function getAnnotations(url) {
-  const apiKey = await getAPIKey();
-  const apiUrl = await getAPIBaseURL();
-
-  if (!apiKey) {
-    throw new Error('API key not configured');
-  }
-
-  const response = await fetchWithTimeout(`${apiUrl}/api/plugin/annotations?url=${encodeURIComponent(url)}`, {
-    method: 'GET',
-    headers: {
-      'X-API-Key': apiKey
-    }
-  });
-
-  if (!response.ok) {
-    throw new Error(`API error: ${response.status}`);
-  }
-
-  return response.json();
-}
 
 // ==================== Service Worker Events ====================
 
@@ -176,13 +130,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true; // Keep message channel open for async response
   }
 
-  if (request.action === 'getAnnotations') {
-    getAnnotations(request.url)
-      .then(annotations => sendResponse({success: true, annotations}))
-      .catch(error => sendResponse({success: false, error: error.message}));
-    return true;
-  }
-
+  
   // Unknown action
   console.warn('⚠️ Unknown action:', request.action);
   return false;
