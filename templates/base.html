@@ -35,28 +35,28 @@
     <style>
     @media (min-width: 769px) {
         #mobileEditorOverlay.show { display: block !important; position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 3000; }
-        #mobileEditorPanel.show { display: flex !important; position: fixed; top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(660px, 92vw); height: auto; max-height: 88vh; min-height: 0; border-radius: 16px; z-index: 3001; visibility: visible; opacity: 1; pointer-events: auto; background: var(--card-bg, #fff); color: var(--text-color, #222); box-shadow: 0 20px 60px rgba(0,0,0,.25); padding: 0; overflow: hidden; }
-        #mobileEditorPanel .mobile-editor-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border-color, #e5e7eb); }
-        #mobileEditorPanel .mobile-editor-brand { display: flex; flex-direction: column; align-items: center; }
+        #mobileEditorPanel.show { display: flex !important; flex-direction: column; box-sizing: border-box; position: fixed; top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(660px, 92vw); height: auto; max-height: 88vh; min-height: 0; border-radius: 16px; z-index: 3001; visibility: visible; opacity: 1; pointer-events: auto; background: var(--card-bg, #fff); color: var(--text-color, #222); box-shadow: 0 20px 60px rgba(0,0,0,.25); padding: 0; overflow: hidden; }
+        #mobileEditorPanel .mobile-editor-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border-color, #e5e7eb); }
+        #mobileEditorPanel .mobile-editor-brand { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; align-items: center; }
         #mobileEditorPanel .mobile-editor-title { font-size: 16px; font-weight: 600; }
         #mobileEditorPanel .mobile-editor-subtitle { font-size: 12px; color: var(--text-secondary, #777); }
-        #mobileEditorPanel .mobile-editor-close, #mobileEditorPanel .mobile-editor-save-draft, #mobileEditorPanel .mobile-editor-publish { border: 0; background: transparent; font-size: 14px; cursor: pointer; padding: 6px 10px; color: var(--text-color, #333); }
+        #mobileEditorPanel .mobile-editor-close, #mobileEditorPanel .mobile-editor-save-draft, #mobileEditorPanel .mobile-editor-publish { flex: 0 0 auto; white-space: nowrap; border: 0; background: transparent; font-size: 14px; cursor: pointer; padding: 6px 10px; color: var(--text-color, #333); }
         #mobileEditorPanel .mobile-editor-publish { background: var(--primary-color, #3498db); color: #fff; border-radius: 8px; }
         #mobileEditorPanel .mobile-editor-publish:disabled { opacity: .45; cursor: not-allowed; }
-        #mobileEditorPanel .mobile-editor-content { padding: 12px 18px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-        #mobileEditorPanel .mobile-editor-title-input, #mobileEditorPanel .mobile-editor-textarea { width: 100%; box-sizing: border-box; border: 0; outline: none; background: transparent; color: var(--text-color, #222); font-family: inherit; }
-        #mobileEditorPanel .mobile-editor-title-input { font-size: 17px; font-weight: 600; }
-        #mobileEditorPanel .mobile-editor-textarea { min-height: 220px; resize: vertical; font-size: 16px; line-height: 1.65; }
-        #mobileEditorPanel .mobile-editor-images { display: flex; gap: 8px; flex-wrap: wrap; }
-        #mobileEditorPanel .mobile-editor-bottom-shell { border-top: 1px solid var(--border-color, #e5e7eb); padding: 8px 14px 12px; }
-        #mobileEditorPanel .mobile-editor-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-        #mobileEditorPanel .mobile-editor-access-seg { display: inline-flex; background: rgba(127,127,127,.1); border-radius: 9px; padding: 3px; gap: 2px; }
+        #mobileEditorPanel .mobile-editor-content { width: 100%; min-width: 0; box-sizing: border-box; padding: 12px 18px; flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+        #mobileEditorPanel .mobile-editor-title-input, #mobileEditorPanel .mobile-editor-textarea { width: 100%; min-width: 0; box-sizing: border-box; border: 0; outline: none; background: transparent; color: var(--text-color, #222); font-family: inherit; }
+        #mobileEditorPanel .mobile-editor-title-input { display: block; flex: 0 0 auto; font-size: 17px; font-weight: 600; }
+        #mobileEditorPanel .mobile-editor-textarea { display: block; flex: 0 0 auto; min-height: 220px; resize: vertical; font-size: 16px; line-height: 1.65; }
+        #mobileEditorPanel .mobile-editor-images { display: flex; width: 100%; gap: 8px; flex-wrap: wrap; }
+        #mobileEditorPanel .mobile-editor-bottom-shell { position: static; width: 100%; flex: 0 0 auto; box-sizing: border-box; border-top: 1px solid var(--border-color, #e5e7eb); padding: 8px 14px 12px; }
+        #mobileEditorPanel .mobile-editor-meta-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+        #mobileEditorPanel .mobile-editor-access-seg { flex-shrink: 0; white-space: nowrap; display: inline-flex; background: rgba(127,127,127,.1); border-radius: 9px; padding: 3px; gap: 2px; }
         #mobileEditorPanel .mobile-editor-access-seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 7px; font-size: 13px; cursor: pointer; color: var(--text-secondary, #555); }
         #mobileEditorPanel .mobile-editor-access-seg button.active { background: var(--primary-color, #3498db); color: #fff; font-weight: 600; }
-        #mobileEditorPanel .mobile-editor-toolbar { display: flex; gap: 8px; align-items: center; }
+        #mobileEditorPanel .mobile-editor-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
         #mobileEditorPanel .toolbar-btn { width: 40px; height: 38px; border-radius: 8px; border: 1px solid var(--border-color, #e5e7eb); background: transparent; cursor: pointer; font-size: 18px; color: var(--text-color, #333); display: inline-flex; align-items: center; justify-content: center; }
         #mobileEditorPanel .toolbar-btn svg, #mobileEditorPanel .toolbar-icon svg { width: 20px; height: 20px; }
-        #mobileEditorPanel .mobile-editor-status { font-size: 13px; color: var(--text-secondary, #666); }
+        #mobileEditorPanel .mobile-editor-status { flex: 1 1 160px; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: 13px; color: var(--text-secondary, #666); }
         #mobileEditorPanel .mobile-editor-selections { margin: 6px 0; display: flex; gap: 6px; flex-wrap: wrap; }
         .selector-overlay.show { display: block !important; position: fixed; inset: 0; background: rgba(15,23,42,.35); z-index: 3010; }
         .selector-panel.show { display: flex !important; flex-direction: column; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, 90vw); max-height: 75vh; background: var(--card-bg, #fff); color: var(--text-color, #222); border-radius: 14px; z-index: 3011; overflow: hidden; box-shadow: 0 16px 50px rgba(0,0,0,.25); }

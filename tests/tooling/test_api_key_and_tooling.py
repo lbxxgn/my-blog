@@ -202,7 +202,8 @@ class TestExtensionScriptsAndGates:
         broken = []
         link_re = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)')
         for md in PROJECT_ROOT.rglob('*.md'):
-            if '.git' in md.parts or 'node_modules' in md.parts:
+            # 排除依赖、虚拟环境与构建缓存目录（仓库根 .venv 内第三方包文档不在项目检查范围）
+            if {'.git', '.venv', 'venv', 'node_modules', '.npm-cache'} & set(md.parts):
                 continue
             text = md.read_text(encoding='utf-8', errors='ignore')
             # 去掉围栏代码块与行内代码，避免把示例代码误判为链接

@@ -30,7 +30,17 @@
         var actions = [
             { icon: '✏️', title: '写文章', desc: '打开博客编辑器', badge: 'Ctrl+N', run: function () { location.href = '/admin/new'; } },
             { icon: '📚', title: '写文档', desc: '在知识库新建文档', run: function () { location.href = '/knowledge/doc/new'; } },
-            { icon: '⚡', title: '快速记录', desc: '打开快速记事', run: function () { location.href = '/knowledge_base/quick-note'; } },
+            {
+                icon: '⚡', title: '快速记录', desc: '记一条私密随记',
+                run: function () {
+                    close();
+                    if (typeof window.openMobileEditor === 'function') {
+                        window.openMobileEditor();
+                    } else {
+                        location.href = '/?openEditor=1';
+                    }
+                }
+            },
             { icon: '📖', title: '去回顾', desc: '每日回顾', run: function () { location.href = '/review'; } },
             { icon: '🔍', title: '搜索', desc: '打开搜索页', run: function () { location.href = '/search'; } },
             { icon: '🗂️', title: '知识库', desc: '浏览知识库', run: function () { location.href = '/knowledge'; } },

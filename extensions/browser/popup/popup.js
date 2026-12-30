@@ -30,18 +30,32 @@ async function loadSettings() {
   });
 }
 
+function getSiteRootUrl(apiUrl) {
+  const trimmed = (apiUrl || DEFAULT_API_URL).trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/knowledge_base')) {
+    return trimmed.slice(0, -'/knowledge_base'.length);
+  }
+  try {
+    return new URL(trimmed).origin;
+  } catch (e) {
+    return trimmed;
+  }
+}
+
 function setupEventListeners() {
   document.getElementById('quickNoteBtn').addEventListener('click', () => {
     chrome.storage.local.get(['apiUrl'], (result) => {
       const apiUrl = result.apiUrl || DEFAULT_API_URL;
-      chrome.tabs.create({ url: `${apiUrl}/quick-note` });
+      // 直接打开站点首页并自动弹出统一随记弹窗（?openEditor=1），不再跳已重定向的旧 quick-note 地址
+      chrome.tabs.create({ url: `${getSiteRootUrl(apiUrl)}/?openEditor=1` });
     });
   });
 
   document.getElementById('knowledgeBaseBtn').addEventListener('click', () => {
     chrome.storage.local.get(['apiUrl'], (result) => {
       const apiUrl = result.apiUrl || DEFAULT_API_URL;
-      chrome.tabs.create({ url: `${apiUrl}/timeline` });
+      // 直达知识库空间，少一次 /timeline -> /knowledge 重定向
+      chrome.tabs.create({ url: `${getSiteRootUrl(apiUrl)}/knowledge/` });
     });
   });
 
@@ -245,9 +259,10 @@ function escapeHtml(text) {
 function truncateContent(content, maxLength) {
   if (!content) return '';
 
-  // Remove "Source: ..." prefix if present
+  // Remove leading "Source:" / "来源:" line only when present
   const lines = content.split('\n\n');
-  const actualContent = lines.length > 1 ? lines.slice(1).join('\n\n') : content;
+  const hasSourceHeader = lines.length > 1 && /^(Source|来源)\s*[:：]/i.test(lines[0].trim());
+  const actualContent = hasSourceHeader ? lines.slice(1).join('\n\n') : content;
 
   if (actualContent.length <= maxLength) {
     return actualContent;

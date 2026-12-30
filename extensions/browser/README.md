@@ -168,13 +168,16 @@ Create a new knowledge card from captured content.
 }
 ```
 
+Default behavior (`create_as_post` omitted or `false`) saves a **card** (shown in Recent Captures).
+If you explicitly pass `"create_as_post": true`, it saves an **unpublished private post draft** instead of publishing it directly.
+
 **Response (Success - Card):**
 ```json
 {
   "success": true,
   "card_id": 123,
   "type": "card",
-  "message": "Saved successfully"
+  "message": "已保存到知识库卡片"
 }
 ```
 
@@ -184,7 +187,8 @@ Create a new knowledge card from captured content.
   "success": true,
   "post_id": 456,
   "type": "post",
-  "message": "文章创建成功"
+  "is_published": false,
+  "message": "已保存为文章草稿（未发布，请在后台确认后发布）"
 }
 ```
 

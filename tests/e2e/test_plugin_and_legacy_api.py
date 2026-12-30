@@ -43,7 +43,6 @@ def test_extension_api_parity_across_current_and_legacy_prefixes(e2e_server, see
             'content': f'扩展采集正文 {token}',
             'url': f'https://example.com/{token}-new',
             'tags': ['e2e-ext'],
-            'create_as_post': False,
         },
         timeout=10,
     )
@@ -58,7 +57,6 @@ def test_extension_api_parity_across_current_and_legacy_prefixes(e2e_server, see
             'title': legacy_title,
             'content': f'兼容路径采集正文 {token}',
             'url': f'https://example.com/{token}-legacy',
-            'create_as_post': False,
         },
         timeout=10,
     )
@@ -76,8 +74,12 @@ def test_extension_api_parity_across_current_and_legacy_prefixes(e2e_server, see
         titles = {c['title'] for c in payload['cards']}
         assert new_title in titles and legacy_title in titles
 
+    # 4. 默认采集绝不成为公开博客文章：匿名访客首页与搜索均看不到采集标题
+    anon_home = requests.get(f'{base}/', timeout=10).text
+    assert new_title not in anon_home and legacy_title not in anon_home
 
-def test_quick_note_post_and_legacy_page_redirects_in_browser(page, seed):
+
+def test_quick_note_post_and_legacy_page_redirects_in_browser(page, seed, e2e_server):
     login(page, seed['admin_username'], seed['admin_password'])
 
     marker = f'e2e-quicknote-{uuid.uuid4().hex[:8]}'
@@ -90,9 +92,13 @@ def test_quick_note_post_and_legacy_page_redirects_in_browser(page, seed):
     assert created['data']['success'] is True
     post_id = created['data']['post_id']
 
-    # 真实跳转速记详情页验证已落库
+    # 真实跳转速记详情页验证已落库（作者本人可见）
     page.goto(f'/post/{post_id}')
     page.wait_for(f"document.body.innerText.includes('{marker}')")
+
+    # 默认私密：未登录匿名请求拿不到速记正文
+    anon_resp = requests.get(f"{e2e_server['base_url']}/post/{post_id}", timeout=10)
+    assert marker not in anon_resp.text
 
     # 三个旧页面入口（GET）均重定向到知识库首页
     for legacy_path in (

@@ -175,9 +175,9 @@ python3 backend/app.py
 
 数据库文件位置：`db/simple_blog.db`
 
-首次启动（`python3 backend/app.py`）会自动：
-1. 创建基础数据库表结构（`init_db()`）
-2. 创建默认管理员账号（使用环境变量中的用户名和密码）
+首次启动（无论 `python3 backend/app.py` 还是生产推荐的 `gunicorn ... backend.app:app`）在非测试环境且数据库为空时会自动：
+1. 应用数据库迁移、创建表结构
+2. 使用 `.env` / 环境变量中的 `ADMIN_USERNAME`（默认 `admin`）和 `ADMIN_PASSWORD` 创建管理员账号（已有任意用户时绝不覆盖或重复创建；未设置 `ADMIN_PASSWORD` 时仅打印提示，也可手动运行 `flask --app backend.app init`）
 3. 初始化全文搜索索引
 
 完整迁移需手动执行（非 DEBUG 环境默认 `AUTO_MIGRATE=True`，会在启动时自动应用）：
@@ -218,7 +218,7 @@ python3 -m backend.migrations status  # 查看已应用版本
 # 安装 Gunicorn
 pip install gunicorn
 
-# 启动应用
+# 启动应用（首次空库启动会自动执行迁移，并在配置了 ADMIN_PASSWORD 时自动创建管理员）
 gunicorn -w 1 -b 127.0.0.1:5001 backend.app:app
 ```
 

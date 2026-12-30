@@ -42,7 +42,7 @@ def quick_note():
             else:
                 category_id = category['id']
 
-            # Create post with type='note'（正文是用户输入的纯文本/Markdown，按 Markdown 渲染）
+            # 快速记事默认私密（与统一随记一致），避免随手记一句的内容被直接公开发表到博客首页
             post_id = create_post(
                 title=title if title else datetime.now().strftime('%Y-%m-%d %H:%M'),
                 content=content,
@@ -50,6 +50,7 @@ def quick_note():
                 is_published=True,
                 category_id=category_id,
                 author_id=session['user_id'],
+                access_level='private',
                 content_format='markdown'
             )
 
@@ -60,7 +61,8 @@ def quick_note():
                 return jsonify({
                     'success': True,
                     'post_id': post_id,
-                    'message': '笔记已保存，已在内容流中可见'
+                    'access_level': 'private',
+                    'message': '笔记已保存（默认私密）'
                 })
             else:
                 return redirect(url_for('knowledge_base.timeline'))

@@ -31,9 +31,10 @@ def plugin_submit():
     title = data.get('title', 'Untitled')
     content = data.get('content', '')
     source_url = data.get('source_url') or data.get('url', '')
-    tags = data.get('tags', [])
+    tags = data.get('tags', []) if isinstance(data.get('tags', []), list) else []
     annotation_type = data.get('annotation_type', 'capture')
-    create_as_post = data.get('create_as_post', True)  # 默认创建文章
+    # 默认存为知识库卡片（与扩展「最近捕获」读取的 cards 表一致），绝不默认公开建博客文章
+    create_as_post = data.get('create_as_post', False) is True
 
     # Validate content is not empty
     if not content or not content.strip():
@@ -44,59 +45,62 @@ def plugin_submit():
     if not valid:
         return jsonify({'success': False, 'error': error_msg}), 413
 
-    # Add source URL to content if provided
-    if source_url:
-        content = f"{content}\n\n<p>来源: <a href=\"{source_url}\" target=\"_blank\">{source_url}</a></p>"
-
     try:
         if create_as_post:
-            # 创建为文章
-            # 获取或创建"转载"分类
+            # 调用方显式要求存为文章时，也默认保存为未发布的私密草稿，需作者到后台确认后才发布，
+            # 避免外部脚本/误触把网页内容直接公开发表到博客首页。
             category = get_category_by_name('转载')
             if not category:
                 category_id = create_category('转载')
             else:
                 category_id = category['id']
 
-            # 创建已发布的文章（正文是插件提交的文本/Markdown，附少量 HTML 片段，按 Markdown 渲染）
+            body_text = f"{content}\n\n来源: {source_url}" if source_url else content
             post_id = create_post(
                 title=title,
-                content=content,
-                is_published=True,
+                content=body_text,
+                is_published=False,
                 category_id=category_id,
                 author_id=g.user_id,
+                access_level='private',
                 content_format='markdown'
             )
 
             log_operation(g.user_id, 'browser_extension',
-                          '浏览器插件提交(文章)', f'文章ID: {post_id}, 类型: {annotation_type}')
+                          '浏览器插件提交(文章草稿)', f'文章ID: {post_id}, 类型: {annotation_type}')
 
             return jsonify({
                 'success': True,
                 'post_id': post_id,
                 'type': 'post',
-                'message': '文章创建成功'
+                'is_published': False,
+                'message': '已保存为文章草稿（未发布，请在后台确认后发布）'
             })
-        else:
-            # 创建为卡片
-            card_id = create_card(
-                user_id=g.user_id,
-                title=title,
-                content=content,
-                tags=tags,
-                status='idea',
-                source='plugin'
-            )
 
-            log_operation(g.user_id, 'browser_extension',
-                          '浏览器插件提交', f'卡片ID: {card_id}, 类型: {annotation_type}')
+        # 默认创建为卡片：进入 cards 表，与扩展 popup 的「最近捕获」读取保持一致。
+        # 来源 URL 采用 "Source: <url>\n\n正文" 规范格式，便于扩展预览提取来源且不丢失出处。
+        card_content = content
+        if source_url and not str(content).lstrip().startswith(('Source:', '来源:')):
+            card_content = f"Source: {source_url}\n\n{content}"
 
-            return jsonify({
-                'success': True,
-                'card_id': card_id,
-                'type': 'card',
-                'message': 'Saved successfully'
-            })
+        card_id = create_card(
+            user_id=g.user_id,
+            title=title,
+            content=card_content,
+            tags=tags,
+            status='idea',
+            source='plugin'
+        )
+
+        log_operation(g.user_id, 'browser_extension',
+                      '浏览器插件提交', f'卡片ID: {card_id}, 类型: {annotation_type}')
+
+        return jsonify({
+            'success': True,
+            'card_id': card_id,
+            'type': 'card',
+            'message': '已保存到知识库卡片'
+        })
     except Exception as e:
         return api_internal_error(e)
 

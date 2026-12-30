@@ -907,18 +907,20 @@ POST /knowledge_base/api/plugin/submit
   "source_url": "https://example.com",
   "url": "https://example.com",
   "tags": ["tag1", "tag2"],
-  "annotation_type": "capture",
-  "create_as_post": true
+  "annotation_type": "capture"
 }
 ```
 
-**响应示例：**
+- `create_as_post` 默认为 `false`：保存为知识库卡片（进入 `cards` 表，可在「最近捕获」中立即看到，不会公开发表）。
+- 显式传 `"create_as_post": true` 时保存为**未发布、私密的「转载」文章草稿**（默认绝不自动公开），需作者在后台确认后手动发布。
+
+**响应示例（默认卡片模式）：**
 ```json
 {
   "success": true,
-  "post_id": 123,
-  "type": "post",
-  "message": "文章创建成功"
+  "card_id": 123,
+  "type": "card",
+  "message": "已保存到知识库卡片"
 }
 ```
 
