@@ -11,6 +11,7 @@ from .base import BaseLLMProvider
 from .dashscope_provider import DashscopeProvider
 from .deepseek_provider import DeepSeekProvider
 from .custom_provider import CustomOpenAIProvider
+from .url_guard import validate_ai_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ class TagGenerator:
             provider_name: Provider slug configured in the AI catalog
             api_key: API key for the provider
             model: Model name (optional, uses catalog default if not specified)
-            base_url: API base URL (required for providers that ask users to fill it)
+            base_url: API base URL (optional user override for any provider; takes precedence over catalog default)
 
         Returns:
             Provider instance
@@ -105,9 +106,12 @@ class TagGenerator:
                     else class_pricing.get('output', 0),
                 }
 
-            if catalog_provider.get('requires_base_url'):
-                # 优先使用用户指定地址，其次回退到供应商目录中的 Base URL
-                resolved_base_url = base_url or catalog_provider.get('base_url') or None
+            # 用户显式填写的非空 Base URL 优先于目录默认地址（与设置页提示文案保持一致）；
+            # 所有用户传入地址一律先做 SSRF 校验，未填写时才回退到目录配置。
+            user_base_url = (base_url or '').strip()
+            if user_base_url:
+                validate_ai_base_url(user_base_url)
+                resolved_base_url = user_base_url
             else:
                 resolved_base_url = catalog_provider.get('base_url') or None
 
@@ -137,10 +141,11 @@ class TagGenerator:
         if not model:
             model = cls.DRIVER_DEFAULT_MODELS.get(provider_name)
 
-        if provider_name == 'custom':
-            return provider_class(api_key=api_key, model=model, base_url=base_url)
+        user_base_url = (base_url or '').strip()
+        if user_base_url:
+            validate_ai_base_url(user_base_url)
 
-        return provider_class(api_key=api_key, model=model)
+        return provider_class(api_key=api_key, model=model, base_url=user_base_url or None)
 
     @classmethod
     def generate_for_post(
