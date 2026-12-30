@@ -101,7 +101,7 @@
 - 日常随记：`post_type='blog' AND type='note'`，默认 `access_level='private'`（`content_kind='note'`）。早期 `journal_entries` 历史速记已由迁移 `040` 无损迁入 `posts(type='note')` 并删除旧表。
 - 知识库文档（含浏览器扩展采集）：`post_type='knowledge' AND type='post'`（`content_kind='knowledge'`），来源网址存独立列 `posts.source_url`，标签走 `post_tags`。扩展采集默认进入知识库分类「资料卡片（外部收藏素材）」（固定 `slug='external-collections'` 定位，同 URL 合并追加）。
 
-迁移 `040` 已物理删除 `cards` 与 `card_annotations` 表（卡片数据不保留，迁移前自动生成 SQLite 整库备份与卡片 JSON 冷备到数据库同级 `backups/` 目录），并清理死列 `posts.source_card_ids`、`posts.parent_note_id`。
+迁移 `040` 已物理删除 `cards` 与 `card_annotations` 表（卡片数据不保留，迁移前自动生成 SQLite 整库备份与卡片 JSON 冷备到数据库同级 `backups/` 目录），并清理死列 `posts.source_card_ids`、`posts.parent_note_id`（仅在 SQLite ≥ 3.35.0 物理 `DROP COLUMN`；更低版本如 Debian 11 的 3.34.1、Ubuntu 20.04 的 3.31.1 仅删除 `idx_parent_note` 索引并保留两个不再被任何代码读写的历史空列，避免重建 `posts` 主表风险）。
 
 ### 3. 伴侣与长期理解（`companion_*`）
 
