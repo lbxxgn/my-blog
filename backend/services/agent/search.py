@@ -17,11 +17,9 @@ from backend.utils.text import strip_html_tags
 
 logger = logging.getLogger(__name__)
 
-JOURNAL_OFFSET = 100_000_000
-CARD_OFFSET = 200_000_000
-ANNOTATION_OFFSET = 300_000_000
+LEGACY_ROWID_MIN = 100_000_000
 
-ALL_SCOPES = ('blog', 'knowledge', 'journal', 'card', 'annotation')
+ALL_SCOPES = ('blog', 'note', 'knowledge')
 
 _STOP_BIGRAMS = {
     '我们', '什么', '一个', '觉得', '可以', '因为', '就是', '自己', '没有', '这个',
@@ -148,12 +146,8 @@ def _query_terms(query):
 
 def _rowid_to_ref(rowid):
     rid = int(rowid)
-    if rid >= ANNOTATION_OFFSET:
-        return ('annotation', rid - ANNOTATION_OFFSET)
-    if rid >= CARD_OFFSET:
-        return ('card', rid - CARD_OFFSET)
-    if rid >= JOURNAL_OFFSET:
-        return ('journal', rid - JOURNAL_OFFSET)
+    if rid >= LEGACY_ROWID_MIN:
+        return None
     return ('post', rid)
 
 
@@ -185,7 +179,7 @@ def _fts_candidate_refs(query, fts_terms, limit=80):
                 'WHERE agent_search_fts MATCH ? ORDER BY bm ASC LIMIT ?',
                 (match_query, limit),
             ).fetchall()
-        return [_rowid_to_ref(r['rowid']) for r in rows]
+        return [ref for ref in (_rowid_to_ref(r['rowid']) for r in rows) if ref is not None]
     except Exception as exc:
         logger.info('agent_search_fts(%s) 检索跳过: %s', mode, exc)
         _FTS_MODE_CACHE['ts'] = 0.0
@@ -205,7 +199,11 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50, 
     patterns = [f'%{escape_like(t)}%' for t in terms]
     try:
         with get_db_context() as conn:
-            allowed_types = ['blog' if s == 'blog' else 'knowledge' for s in scopes if s in ('blog', 'knowledge')]
+            allowed_types = []
+            if 'blog' in scopes or 'note' in scopes:
+                allowed_types.append('blog')
+            if 'knowledge' in scopes:
+                allowed_types.append('knowledge')
             if allowed_types and strict_query:
                 q_clean = str(strict_query).strip()
                 ph_types = ','.join('?' for _ in allowed_types)
@@ -252,42 +250,6 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50, 
 
             if not user_id:
                 return list(dict.fromkeys(priority + refs))
-
-            if 'journal' in scopes:
-                jconds = ' OR '.join("(clean_text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')" for _ in terms)
-                jparams = []
-                for p in patterns:
-                    jparams.extend([p, p])
-                jrows = conn.execute(
-                    f'SELECT id FROM journal_entries WHERE user_id = ? AND ({jconds}) ORDER BY entry_date DESC LIMIT ?',
-                    [user_id, *jparams, per_source],
-                ).fetchall()
-                refs.extend(('journal', r['id']) for r in jrows)
-
-            if 'card' in scopes:
-                cconds = ' OR '.join("(COALESCE(title,'') LIKE ? ESCAPE '\\' OR COALESCE(content,'') LIKE ? ESCAPE '\\')" for _ in terms)
-                cparams = []
-                for p in patterns:
-                    cparams.extend([p, p])
-                crows = conn.execute(
-                    f'SELECT id FROM cards WHERE user_id = ? AND ({cconds}) ORDER BY created_at DESC LIMIT ?',
-                    [user_id, *cparams, per_source],
-                ).fetchall()
-                refs.extend(('card', r['id']) for r in crows)
-
-            if 'annotation' in scopes:
-                aconds = ' OR '.join(
-                    "(COALESCE(annotation_text,'') LIKE ? ESCAPE '\\' OR COALESCE(note,'') LIKE ? ESCAPE '\\' OR COALESCE(source_url,'') LIKE ? ESCAPE '\\')"
-                    for _ in terms
-                )
-                aparams = []
-                for p in patterns:
-                    aparams.extend([p, p, p])
-                arows = conn.execute(
-                    f'SELECT id FROM card_annotations WHERE user_id = ? AND ({aconds}) ORDER BY created_at DESC LIMIT ?',
-                    [user_id, *aparams, per_source],
-                ).fetchall()
-                refs.extend(('annotation', r['id']) for r in arows)
     except Exception as exc:
         logger.info('LIKE 兜底召回跳过: %s', exc)
     seen = set()
@@ -350,54 +312,10 @@ def _post_to_item(row, user_id, viewer_role, query_terms):
     return item
 
 
-def _journal_to_item(row):
-    text = row.get('clean_text') or row.get('raw_text') or ''
-    snippet = text[:450]
-    title_bits = row.get('mood') or ''
-    return {
-        'id': row['id'],
-        'source_type': 'journal',
-        'title': f"{row.get('entry_date', '')} 记录" + (f"（{title_bits}）" if title_bits else ''),
-        'date': row.get('entry_date') or '',
-        'url': f"/agent?date={row.get('entry_date', '')}#journal-{row['id']}",
-        'snippet': snippet,
-        '_clean': text,
-        'access_limited': False,
-    }
 
 
-def _card_to_item(row):
-    text = strip_html_tags(row.get('content') or '')
-    return {
-        'id': row['id'],
-        'source_type': 'card',
-        'title': row.get('title') or '未命名卡片',
-        'date': str(row.get('created_at') or '')[:10],
-        'url': '/knowledge_base/api/cards',
-        'snippet': text[:450],
-        '_clean': text,
-        'access_limited': False,
-    }
 
 
-def _annotation_to_item(row):
-    ann_text = (row.get('annotation_text') or '').strip()
-    note = (row.get('note') or '').strip()
-    url = row.get('source_url') or ''
-    body = ann_text + (f"\n我的批注笔记：{note}" if note else '')
-    title = (ann_text[:32] + ('…' if len(ann_text) > 32 else '')) or (note[:32] or url or '网页批注')
-    return {
-        'id': row['id'],
-        'source_type': 'annotation',
-        'title': f'批注：{title}',
-        'date': str(row.get('created_at') or '')[:10],
-        'url': url or (f"/knowledge_base?card_id={row['card_id']}" if row.get('card_id') else '/knowledge_base'),
-        'source_url': url,
-        'card_id': row.get('card_id'),
-        'snippet': body[:450],
-        '_clean': body + ('\n' + url if url else ''),
-        'access_limited': False,
-    }
 
 
 def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, companion_scope=True, include_private_notes=False, tag=None,
@@ -406,11 +324,9 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
     if not refs:
         return {}
     post_ids = sorted({rid for kind, rid in refs if kind == 'post'})
-    want_note = 'journal' in scopes
+    want_note = 'note' in scopes
     want_blog = 'blog' in scopes
-    journal_ids = sorted({rid for kind, rid in refs if kind == 'journal'}) if want_note else []
-    card_ids = sorted({rid for kind, rid in refs if kind == 'card'}) if 'card' in scopes else []
-    annotation_ids = sorted({rid for kind, rid in refs if kind == 'annotation'}) if 'annotation' in scopes else []
+    want_knowledge = 'knowledge' in scopes
     tag_text = str(tag or '').strip()[:40]
 
     start_utc, end_utc = _date_bounds_utc(start_date, end_date)
@@ -432,9 +348,9 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
                 _add("COALESCE(p.type, 'post') != 'note'")
             if own_only:
                 _add('p.author_id = ?', user_id)
-            if 'knowledge' in scopes and (want_blog or want_note):
+            if want_knowledge and (want_blog or want_note):
                 _add('p.post_type IN (?, ?)', 'blog', 'knowledge')
-            elif 'knowledge' in scopes:
+            elif want_knowledge:
                 _add("p.post_type = 'knowledge'")
             else:
                 _add("p.post_type = 'blog'")
@@ -445,6 +361,8 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
                     _add('p.author_id = ?', user_id)
                     _add('NOT EXISTS (SELECT 1 FROM companion_excluded_posts cep WHERE cep.post_id = p.id AND cep.user_id = ?)', user_id)
                 else:
+                    # 严格尊重 include_private_notes=False：默认公开范围绝不返回私密文章或私密随记。
+                    # 作者本人工具调用方（tools.py）显式传 include_private_notes=True 才能检索到私密随记。
                     scope_cond, scope_params = build_companion_scope(user_id, settings, longterm=True, prefix='p.')
                     conditions.extend(scope_cond)
                     params.extend(scope_params)
@@ -471,63 +389,12 @@ def _hydrate_refs(refs, user_id, scopes, start_date, end_date, viewer_role, comp
                     continue
                 sk = item['source_type']
                 ok_scope = (
-                    (sk == 'note' and (want_blog or want_note))
+                    (sk == 'note' and want_note)
                     or (sk == 'blog' and want_blog)
-                    or (sk == 'knowledge' and 'knowledge' in scopes)
+                    or (sk == 'knowledge' and want_knowledge)
                 )
                 if ok_scope:
                     items[('post', d['id'])] = item
-
-        if journal_ids:
-            ph = ','.join('?' for _ in journal_ids)
-            conditions = [f'id IN ({ph})', 'user_id = ?']
-            params = [*journal_ids, user_id]
-            if start_date:
-                conditions.append('entry_date >= ?')
-                params.append(start_date)
-            if end_date:
-                conditions.append('entry_date <= ?')
-                params.append(end_date)
-            rows = conn.execute(
-                f"SELECT * FROM journal_entries WHERE {' AND '.join(conditions)}", params,
-            ).fetchall()
-            for row in rows:
-                d = dict(row)
-                items[('journal', d['id'])] = _journal_to_item(d)
-
-        if card_ids:
-            ph = ','.join('?' for _ in card_ids)
-            conditions = [f'id IN ({ph})', 'user_id = ?']
-            params = [*card_ids, user_id]
-            if start_utc:
-                conditions.append('created_at >= ?')
-                params.append(start_utc)
-            if end_utc:
-                conditions.append('created_at < ?')
-                params.append(end_utc)
-            rows = conn.execute(
-                f"SELECT * FROM cards WHERE {' AND '.join(conditions)}", params,
-            ).fetchall()
-            for row in rows:
-                d = dict(row)
-                items[('card', d['id'])] = _card_to_item(d)
-
-        if annotation_ids:
-            ph = ','.join('?' for _ in annotation_ids)
-            conditions = [f'id IN ({ph})', 'user_id = ?']
-            params = [*annotation_ids, user_id]
-            if start_date:
-                conditions.append('created_at >= ?')
-                params.append(f'{start_date} 00:00:00')
-            if end_date:
-                conditions.append('created_at <= ?')
-                params.append(f'{end_date} 23:59:59')
-            rows = conn.execute(
-                f"SELECT * FROM card_annotations WHERE {' AND '.join(conditions)}", params,
-            ).fetchall()
-            for row in rows:
-                d = dict(row)
-                items[('annotation', d['id'])] = _annotation_to_item(d)
     return items
 
 
@@ -536,7 +403,7 @@ def _tag_candidate_refs(user_id, tag, scopes, per_source=80):
     if not tag_text or not user_id:
         return []
     post_types = []
-    if 'blog' in scopes or 'journal' in scopes:
+    if 'blog' in scopes or 'note' in scopes:
         post_types.append('blog')
     if 'knowledge' in scopes:
         post_types.append('knowledge')
@@ -627,24 +494,24 @@ def _vector_search_refs(user_id, query, scopes, limit=60):
         if not config or not config.get('enabled') or not config.get('api_key'):
             return []
         vector = embed_text(str(query or '')[:2000], config)
-        type_map = {'blog': 'post', 'knowledge': 'doc', 'card': 'card'}
-        emb_types = [type_map[s] for s in scopes if s in type_map]
-        if 'journal' in scopes:
-            emb_types.extend(['journal', 'post'])
+        type_map = {'blog': 'post', 'note': 'post', 'knowledge': 'doc'}
+        emb_types = []
+        for sc in scopes:
+            t = type_map.get(sc)
+            if t and t not in emb_types:
+                emb_types.append(t)
+        if not emb_types:
+            return []
         matches = search_similar(
             vector, top_k=max(limit, 60), source_types=emb_types, model=config.get('model'))
         refs = []
         for emb_type, sid, score in matches:
             if score <= 0:
                 continue
-            if emb_type == 'journal':
-                refs.append(('journal', int(sid)))
-            elif emb_type == 'card':
-                refs.append(('card', int(sid)))
-            elif emb_type == 'post':
-                refs.append(('post', int(sid)))
-            elif emb_type == 'doc':
-                refs.append(('post', int(sid)))
+            if emb_type in ('post', 'doc'):
+                ref = ('post', int(sid))
+                if ref not in refs:
+                    refs.append(ref)
         return refs
     except Exception as exc:
         logger.info('统一检索向量通道跳过: %s', exc)
@@ -751,7 +618,7 @@ def _search_ranked(user_id, query, scopes=None, start_date=None, end_date=None,
 def search_records(user_id, query, scopes=None, start_date=None, end_date=None,
                    limit=8, viewer_role=None, companion_scope=True, include_private_notes=False, tag=None,
                    strict_keyword=False):
-    """统一混合检索入口：关键词（FTS BM25 + LIKE）与向量 RRF 融合，支持 tag 过滤与批注空间。
+    """统一混合检索入口：关键词（FTS BM25 + LIKE）与向量 RRF 融合，支持 tag 过滤与 blog/note/knowledge 空间。
 
     所有候选在回表加载时按业务权限过滤；无命中返回 []（不拿最近记录凑数）。
     strict_keyword=True 时只返回标题/正文真实包含关键词（或所有分段关键词）的条目。
@@ -833,7 +700,7 @@ def companion_allowed_post_ids(user_id, post_ids, settings):
 
 
 def get_timeline(user_id, start_date, end_date=None, limit=40, include_reminders=True, viewer_role=None):
-    """按本地日期范围拉取时间线：日记事件流 + 博客/笔记记录 + 该范围内提醒。"""
+    """按本地日期范围拉取时间线：日常随记 + 文章/知识库记录 + 该范围内提醒。"""
     try:
         start_date = _valid_date(start_date)
         end_date = _valid_date(end_date) or start_date
@@ -855,7 +722,7 @@ def get_timeline(user_id, start_date, end_date=None, limit=40, include_reminders
         timeline.append({
             'date': entry['entry_date'],
             'time': time_label,
-            'source_type': 'note' if entry.get('origin') == 'post' else 'journal',
+            'source_type': 'note',
             'id': entry['id'],
             'title': f"{time_label} 随记" + (f"｜{entry['mood']}" if entry.get('mood') else ''),
             'snippet': text[:400],
@@ -920,49 +787,6 @@ def get_full_document(user_id, source_type, doc_id, offset=0, max_chars=8000, vi
         return None
 
     source_type = str(source_type or '').strip()
-    if source_type == 'journal':
-        with get_db_context() as conn:
-            row = conn.execute('SELECT * FROM journal_entries WHERE id = ? AND user_id = ?',
-                               (doc_id, user_id)).fetchone()
-        if not row:
-            return None
-        text = row['clean_text'] or row['raw_text'] or ''
-        return {
-            'source_type': 'journal', 'id': doc_id, 'title': f"{row['entry_date']} 记录",
-            'date': row['entry_date'], 'url': f'/agent?date={row["entry_date"]}',
-            'total_chars': len(text), 'offset': offset, 'content': text[offset:offset + max_chars],
-            'has_more': offset + max_chars < len(text),
-        }
-
-    if source_type == 'card':
-        with get_db_context() as conn:
-            row = conn.execute('SELECT * FROM cards WHERE id = ? AND user_id = ?',
-                               (doc_id, user_id)).fetchone()
-        if not row:
-            return None
-        text = strip_html_tags(row['content'] or '')
-        return {
-            'source_type': 'card', 'id': doc_id, 'title': row['title'] or '未命名卡片',
-            'date': str(row['created_at'] or '')[:10], 'url': '/knowledge_base/api/cards',
-            'total_chars': len(text), 'offset': offset, 'content': text[offset:offset + max_chars],
-            'has_more': offset + max_chars < len(text),
-        }
-
-    if source_type == 'annotation':
-        with get_db_context() as conn:
-            row = conn.execute('SELECT * FROM card_annotations WHERE id = ? AND user_id = ?',
-                               (doc_id, user_id)).fetchone()
-        if not row:
-            return None
-        item = _annotation_to_item(dict(row))
-        text = item.pop('_clean', '') or item['snippet']
-        item.pop('snippet', None)
-        return {
-            **item, 'total_chars': len(text), 'offset': offset,
-            'content': text[offset:offset + max_chars],
-            'has_more': offset + max_chars < len(text),
-        }
-
     post_type_filter = 'knowledge' if source_type == 'knowledge' else 'blog'
     with get_db_context() as conn:
         row = conn.execute(
@@ -972,6 +796,8 @@ def get_full_document(user_id, source_type, doc_id, offset=0, max_chars=8000, vi
     if not row:
         return None
     d = dict(row)
+    if source_type == 'note' and d.get('type') != 'note':
+        return None
     if not _doc_allowed(d, user_id, viewer_role):
         return None
     vis = post_listing_visibility(d, user_id=user_id, role=viewer_role)

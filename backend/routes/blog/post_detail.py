@@ -40,10 +40,12 @@ def view_post(post_id):
     is_owner = viewer_id is not None and viewer_id == post.get('author_id')
     can_manage = viewer_role in ('admin', 'editor')
 
-    # 知识库是登录空间：匿名用户不得通过 /post/<id> 绕过 /knowledge 的登录门槛
-    if post.get('post_type') == 'knowledge' and viewer_id is None:
-        flash('此内容需要登录后才能查看', 'warning')
-        return redirect(url_for('auth.login', next=request.url))
+    # 知识库文档统一入口为 /knowledge/doc/<id>
+    if post.get('post_type') == 'knowledge':
+        if viewer_id is None:
+            flash('此内容需要登录后才能查看', 'warning')
+            return redirect(url_for('auth.login', next=request.url))
+        return redirect(url_for('knowledge.view_doc', doc_id=post_id))
 
     # 未发布内容只对作者/管理员/编辑可见，其他人一律 404，避免泄露草稿存在性
     if not post.get('is_published') and not (is_owner or can_manage):
@@ -116,7 +118,17 @@ def view_post(post_id):
         from backend.models import is_companion_post_excluded
         companion_post_excluded = is_companion_post_excluded(viewer_id, post_id)
 
-    return render_template('post.html', post=post, comments=comments, post_url=post_url,
+    note_meta = {}
+    if post.get('type') == 'note' and post.get('metadata'):
+        import json as _json
+        try:
+            parsed = _json.loads(post['metadata'])
+            if isinstance(parsed, dict):
+                note_meta = parsed
+        except (ValueError, TypeError):
+            note_meta = {}
+
+    return render_template('post.html', post=post, note_meta=note_meta, comments=comments, post_url=post_url,
                            kb_tree=kb_tree, kb_tree_flattened=kb_tree_flattened,
                            linked_kb_doc=linked_kb_doc, source_kb_doc=source_kb_doc,
                            adjacent=adjacent, companion_post_excluded=companion_post_excluded)

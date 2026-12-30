@@ -135,16 +135,16 @@
 
 ---
 
-## 七、知识库与卡片批注
+## 七、知识库与扩展采集
 
 | 功能 | 入口 | 说明 |
 |---|---|---|
 | 知识库独立空间 | `/knowledge`（重定向/首页树） | 目录树多级分类、拖拽排序、新建/重命名/删除目录 |
 | BlockNote 块编辑器 | `/knowledge/doc/new`、`/knowledge/doc/<id>/edit` | React 19 + BlockNote 编辑器，右侧 AI / 元信息 / 相关 / 目录四面板 |
-| 自动保存与草稿冲突 | `/knowledge/doc/<id>/autosave` | 自动保存 + 草稿版本冲突恢复 |
+| 自动保存与并发冲突保护 | `/knowledge/doc/<id>/autosave` | 未提交修改自动暂存与恢复提示；正式保存带版本 CAS 冲突保护 |
 | 文档浏览与搜索 | `/knowledge/documents`、`/knowledge/search`、`/knowledge/category/<id>` | 全部文档列表、目录聚合与关键词检索 |
-| 卡片与网页批注存储 | API `/knowledge_base/api/cards`、`/knowledge_base/api/plugin/*` | 浏览器扩展采集网页、高亮批注与想法（`cards`、`card_annotations` 表）；支持合并/AI 合并/生成标签/转文章 API |
-| 历史卡片页面兼容跳转 | `/knowledge_base/incubator`、`/knowledge_base/timeline` | 已迁移至知识库独立空间，访问这两个旧地址自动重定向到 `/knowledge` |
+| 扩展采集入知识库 | API `/knowledge_base/api/plugin/*` 与顶层 `/api/plugin/*` | 浏览器扩展划词采集直接写入知识库默认目录「资料卡片（外部收藏素材）」，同 URL 自动合并追加、标签入标签体系、原文链接独立保存；旧卡片与网页批注表已移除 |
+| 历史页面兼容跳转 | `/knowledge_base/incubator`、`/knowledge_base/timeline`、`/knowledge_base/quick-note` | 前两个重定向到 `/knowledge`，`quick-note` GET 跳 `/agent`、POST 兼容建私密随记 |
 
 ---
 

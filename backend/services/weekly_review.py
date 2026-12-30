@@ -1,4 +1,4 @@
-'\n每周 AI 回顾服务\n\n汇总用户近 7 天（本地时区）的写作活动（文章 / 卡片 / 批注），\n调用该用户配置的 chat provider 生成中文每周回顾（Markdown），\n并沉淀为知识库「每周回顾」分类下的文档（同周幂等：已存在则跳过或更新）。\n\n被三处复用：\n- routes/review.py 的「立即生成本周回顾」（review_weekly 持久化队列任务）\n- 任务队列服务中的 run_weekly_review\n- app.py 的 `flask weekly-review` CLI（crontab）\n- tests/routes/test_review.py\n'
+'\n每周 AI 回顾服务\n\n汇总用户近 7 天（本地时区）的写作活动（文章 / 日常随记 / 知识库），\n调用该用户配置的 chat provider 生成中文每周回顾（Markdown），\n并沉淀为知识库「每周回顾」分类下的文档（同周幂等：已存在则跳过或更新）。\n\n被三处复用：\n- routes/review.py 的「立即生成本周回顾」（review_weekly 持久化队列任务）\n- 任务队列服务中的 run_weekly_review\n- app.py 的 `flask weekly-review` CLI（crontab）\n- tests/routes/test_review.py\n'
 
 import logging
 import threading
@@ -10,19 +10,12 @@ from backend.models import (
     get_db_context, get_user_ai_config,
     create_kb_category, create_knowledge_doc, update_knowledge_doc,
 )
-from backend.utils.timezone import LOCAL_OFFSET, local_now, utc_now
+from backend.utils.timezone import LOCAL_OFFSET, local_now
 
 logger = logging.getLogger(__name__)
 
 REVIEW_CATEGORY_NAME = '每周回顾'
 REVIEW_TAG = '每周回顾'
-
-_STATUS_LABELS = {
-    'idea': '想法',
-    'draft': '草稿',
-    'incubating': '孵化中',
-    'published': '已发布',
-}
 
 
 def _local_date(utc_datetime_str):
@@ -32,10 +25,6 @@ def _local_date(utc_datetime_str):
         return (dt + LOCAL_OFFSET).strftime('%Y-%m-%d')
     except (ValueError, TypeError):
         return str(utc_datetime_str or '')[:10]
-
-
-def _status_label(status):
-    return _STATUS_LABELS.get(status, status or '想法')
 
 
 def current_week_label(now_local=None):
@@ -54,180 +43,147 @@ def weekly_review_title(now_local=None):
 # =============================================================================
 
 def collect_weekly_stats(user_id, now_local=None):
-    """
-    汇总指定用户近 7 天（按本地时区）的写作活动
+    """汇总近 7 天新增的文章 / 日常随记 / 知识库文档（含扩展采集）以及当前草稿积压。"""
+    from backend.models import get_lifecycle_status
 
-    Returns:
-        dict: week_label/week_start/week_end、新增 posts/cards/annotations、
-              想法积压数、孵化中超期（14 天未更新）卡片列表
-    """
     now_local = now_local or local_now()
     today = now_local.date()
     week_start_date = today - timedelta(days=6)
-    # 本地周起点换算为 UTC 字符串，与 created_at 直接比较
     week_start_utc = datetime.combine(week_start_date, datetime.min.time()) - LOCAL_OFFSET
     week_start_str = week_start_utc.strftime('%Y-%m-%d %H:%M:%S')
-    stale_before = (utc_now() - timedelta(days=14)).strftime('%Y-%m-%d %H:%M:%S')
 
     with get_db_context() as conn:
         cursor = conn.cursor()
-
-        cursor.execute('''
-            SELECT id, title, post_type, type, created_at FROM posts
-            WHERE author_id = ? AND created_at >= ?
+        cursor.execute("""
+            SELECT id, title, post_type, type, is_published, publish_at, access_level, source_url, created_at
+            FROM posts
+            WHERE author_id = ? AND created_at >= ? AND deleted_at IS NULL
             ORDER BY created_at DESC
-        ''', (user_id, week_start_str))
-        new_posts = [dict(r) for r in cursor.fetchall()]
+        """, (user_id, week_start_str))
+        new_posts = []
+        for r in cursor.fetchall():
+            d = dict(r)
+            d['status'] = get_lifecycle_status(d)
+            if d.get('post_type') == 'knowledge':
+                d['kind_label'] = '知识库'
+            elif d.get('type') == 'note':
+                d['kind_label'] = '日常随记'
+            else:
+                d['kind_label'] = '文章'
+            new_posts.append(d)
 
-        cursor.execute('''
-            SELECT id, title, status, created_at FROM cards
-            WHERE user_id = ? AND created_at >= ?
-            ORDER BY created_at DESC
-        ''', (user_id, week_start_str))
-        new_cards = [dict(r) for r in cursor.fetchall()]
+        draft_backlog = cursor.execute("""
+            SELECT COUNT(*) AS cnt FROM posts
+            WHERE author_id = ? AND post_type = 'blog' AND is_published = 0
+              AND publish_at IS NULL AND deleted_at IS NULL
+        """, (user_id,)).fetchone()['cnt']
 
-        cursor.execute('''
-            SELECT COUNT(*) AS cnt FROM card_annotations
-            WHERE user_id = ? AND created_at >= ?
-        ''', (user_id, week_start_str))
-        new_annotations = cursor.fetchone()['cnt']
+        new_captures = cursor.execute("""
+            SELECT COUNT(*) AS cnt FROM posts
+            WHERE author_id = ? AND post_type = 'knowledge' AND created_at >= ?
+              AND deleted_at IS NULL AND source_url IS NOT NULL AND source_url != ''
+        """, (user_id, week_start_str)).fetchone()['cnt']
 
-        cursor.execute('''
-            SELECT COUNT(*) AS cnt FROM cards
-            WHERE user_id = ? AND status = 'idea'
-        ''', (user_id,))
-        idea_backlog = cursor.fetchone()['cnt']
-
-        cursor.execute('''
-            SELECT id, title, updated_at FROM cards
-            WHERE user_id = ? AND status = 'incubating' AND updated_at < ?
-            ORDER BY updated_at ASC
-        ''', (user_id, stale_before))
-        stale_incubating = [dict(r) for r in cursor.fetchall()]
-
-
-        return {
-            'week_label': current_week_label(now_local),
-            'week_start': week_start_date.isoformat(),
-            'week_end': today.isoformat(),
-            'new_posts': new_posts,
-            'new_cards': new_cards,
-            'new_annotations': new_annotations,
-            'idea_backlog': idea_backlog,
-            'stale_incubating': stale_incubating,
-        }
-
-
-def _stats_summary(stats):
     return {
-        'new_posts': len(stats['new_posts']),
-        'new_cards': len(stats['new_cards']),
-        'new_annotations': stats['new_annotations'],
-        'idea_backlog': stats['idea_backlog'],
-        'stale_incubating': len(stats['stale_incubating']),
+        'week_label': current_week_label(now_local),
+        'week_start': week_start_date.isoformat(),
+        'week_end': today.isoformat(),
+        'new_posts': new_posts,
+        'draft_backlog': int(draft_backlog or 0),
+        'new_captures': int(new_captures or 0),
     }
 
 
-# =============================================================================
-# 回顾内容生成
-# =============================================================================
+def _stats_summary(stats):
+    notes = [p for p in stats['new_posts'] if p.get('kind_label') == '日常随记']
+    articles = [p for p in stats['new_posts'] if p.get('kind_label') == '文章']
+    docs = [p for p in stats['new_posts'] if p.get('kind_label') == '知识库']
+    return {
+        'new_posts': len(stats['new_posts']),
+        'new_articles': len(articles),
+        'new_notes': len(notes),
+        'new_knowledge': len(docs),
+        'draft_backlog': stats['draft_backlog'],
+        'new_captures': stats['new_captures'],
+    }
+
+
+def _status_text(p):
+    if p.get('status') == 'draft':
+        return '草稿'
+    if p.get('status') == 'scheduled':
+        return '定时'
+    if p.get('kind_label') == '日常随记':
+        return '已记下'
+    return '已收录' if p.get('kind_label') == '知识库' else '已发布'
+
 
 def build_stats_review_markdown(stats):
     """纯统计数据回顾（AI 未配置或调用失败时的降级内容）"""
+    summary = _stats_summary(stats)
     lines = [
         f"> 统计区间：{stats['week_start']} ~ {stats['week_end']}（未启用 AI，自动统计生成）",
         '',
         '## 本周概览',
         '',
-        f"- 新增文章 {len(stats['new_posts'])} 篇",
-        f"- 新增卡片 {len(stats['new_cards'])} 张",
-        f"- 新增批注 {stats['new_annotations']} 条",
-        f"- 想法积压 {stats['idea_backlog']} 张",
-        f"- 孵化中超期（14 天未更新）{len(stats['stale_incubating'])} 张",
+        f"- 新增内容 {summary['new_posts']} 条：文章 {summary['new_articles']} 篇、日常随记 {summary['new_notes']} 条、知识库 {summary['new_knowledge']} 篇",
+        f"- 其中来自浏览器扩展采集的外部资料 {summary['new_captures']} 条",
+        f"- 当前未写完的草稿共 {summary['draft_backlog']} 条",
         '',
         '## 内容亮点回顾',
         '',
     ]
     if stats['new_posts']:
-        lines.append('### 文章')
-        lines.append('')
-        for p in stats['new_posts']:
-            if p.get('post_type') == 'knowledge':
-                kind = '知识库文档'
-            elif p.get('type') == 'note':
-                kind = '笔记'
-            else:
-                kind = '文章'
-            lines.append(f"- 《{p['title']}》（{kind}，{_local_date(p['created_at'])}）")
-        lines.append('')
-    if stats['new_cards']:
-        lines.append('### 卡片')
-        lines.append('')
-        for c in stats['new_cards']:
-            lines.append(f"- {c['title'] or '未命名卡片'}（{_status_label(c['status'])}，{_local_date(c['created_at'])}）")
-        lines.append('')
-    if not stats['new_posts'] and not stats['new_cards']:
-        lines.append('本周没有新增内容。')
-        lines.append('')
-
-    lines += ['## 积压提醒', '']
-    if stats['idea_backlog']:
-        lines.append(f"- 有 {stats['idea_backlog']} 张卡片仍停留在「想法」状态，挑几张推进到草稿吧。")
+        for p in stats['new_posts'][:20]:
+            lines.append(
+                f"- 《{p['title']}》（{p['kind_label']} · {_status_text(p)}，{_local_date(p['created_at'])}）"
+            )
     else:
-        lines.append('- 没有积压的想法卡片，保持！')
+        lines.append('本周没有新增内容。')
     lines.append('')
 
-    lines += ['## 孵化建议', '']
-    if stats['stale_incubating']:
-        for c in stats['stale_incubating']:
-            lines.append(
-                f"- 「{c['title'] or '未命名卡片'}」在孵化中已超过 14 天未更新"
-                f"（最后更新 {_local_date(c['updated_at'])}），考虑继续推进或归档。")
+    lines += ['## 草稿提醒', '']
+    if summary['draft_backlog']:
+        lines.append(f"- 还有 {summary['draft_backlog']} 条草稿未完成，挑最想写的一条收尾发布吧。")
     else:
-        lines.append('- 没有长期停滞的孵化卡片。')
+        lines.append('- 没有积压草稿，清爽开新的一周。')
+    lines.append('')
+
+    lines += ['## 下周建议', '']
+    if summary['new_notes']:
+        lines.append('- 本周的日常随记里如果有反复出现的主题，可以挑一条「转为文章」写成完整作品。')
+    if summary['new_captures']:
+        lines.append('- 本周采集了不少外部资料，去知识库「资料卡片（外部收藏素材）」目录里翻翻，把有价值的整理成自己的文档。')
+    if not summary['new_notes'] and not summary['new_captures']:
+        lines.append('- 保持自己的节奏，随手记录或写一篇长文都可以。')
     lines.append('')
     return '\n'.join(lines)
 
 
 def build_ai_prompt(stats):
     """组装给 LLM 的每周回顾 prompt"""
+    summary = _stats_summary(stats)
     if stats['new_posts']:
         posts_text = '\n'.join(
-            f"- 《{p['title']}》（{'笔记' if p.get('type') == 'note' else ('知识库文档' if p.get('post_type') == 'knowledge' else '文章')}，{_local_date(p['created_at'])}）"
+            f"- 《{p['title']}》（{p['kind_label']} · {_status_text(p)}，{_local_date(p['created_at'])}）"
             for p in stats['new_posts'][:30])
     else:
         posts_text = '（无）'
-    if stats['new_cards']:
-        cards_text = '\n'.join(
-            f"- {c['title'] or '未命名卡片'}（{_status_label(c['status'])}）"
-            for c in stats['new_cards'][:30])
-    else:
-        cards_text = '（无）'
-    if stats['stale_incubating']:
-        stale_text = '\n'.join(
-            f"- {c['title'] or '未命名卡片'}（最后更新 {_local_date(c['updated_at'])}）"
-            for c in stats['stale_incubating'][:10])
-    else:
-        stale_text = '（无）'
 
     return f"""请根据以下数据，为作者写一份中文每周回顾（{stats['week_label']}，{stats['week_start']} ~ {stats['week_end']}）。
 
 【本周数据】
-- 新增文章 {len(stats['new_posts'])} 篇
+- 新增文章 {summary['new_articles']} 篇、日常随记 {summary['new_notes']} 条、知识库文档 {summary['new_knowledge']} 篇
+- 其中扩展采集的外部资料 {summary['new_captures']} 条
+- 当前未写完的草稿积压 {summary['draft_backlog']} 条
 {posts_text}
-- 新增卡片 {len(stats['new_cards'])} 张
-{cards_text}
-- 新增批注 {stats['new_annotations']} 条
-- 想法积压 {stats['idea_backlog']} 张（status=idea 的卡片总数）
-- 孵化中超期（14 天未更新）{len(stats['stale_incubating'])} 张
-{stale_text}
 
 【输出要求】
-1. Markdown 格式，包含且仅包含这四个二级小节：## 本周概览、## 内容亮点回顾、## 积压提醒、## 孵化建议
-2. 「本周概览」用几句话自然概括本周的写作状态，不要罗列干巴巴的数字
+1. Markdown 格式，包含且仅包含这四个二级小节：## 本周概览、## 内容亮点回顾、## 草稿提醒、## 下周建议
+2. 「本周概览」用几句话自然概括本周的写作与记录状态，不要罗列干巴巴的数字
 3. 「内容亮点回顾」挑 2-4 条本周新增内容，说出它们之间可能的关联或值得回味的点；引用具体标题
-4. 「积压提醒」针对想法积压给出一句诚恳的提醒（没有积压就给予肯定）
-5. 「孵化建议」针对超期孵化卡片，每张给一条具体、可执行的下一步建议
+4. 「草稿提醒」针对未写完的草稿给一句诚恳的提醒（没有草稿就给予肯定）
+5. 「下周建议」给 1-3 条具体可执行的建议（例如把某条随记转为文章，或整理某类采集资料）
 6. 语气像一个了解作者的老朋友，温暖但不空洞；全文 300-600 字
 7. 直接输出 Markdown 正文，不要用代码围栏包裹，不要输出一级标题，不要任何解释性文字
 """

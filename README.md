@@ -79,7 +79,7 @@ my-blog/
 │   │   ├── knowledge_base/      # /knowledge_base 插件与卡片 API、速记与旧页入口（plugin/cards/pages）
 │   │   ├── knowledge.py         # /knowledge 知识库空间页面与文档 API
 │   │   ├── agent.py             # /agent 与 /api/agent/*
-│   │   └── api.py / legacy.py   # 公共 /api 与顶层 /api/plugin、/api/cards 旧路径兼容
+│   │   └── api.py / legacy.py   # 公共 /api 与顶层 /api/plugin/* 旧路径兼容
 │   ├── services/                # 业务编排层（只调 models/tasks，不反向 import routes）
 │   │   ├── companion/           # 伴侣域：conversation/review/profile/decision/dream + memory/understanding/living/llm
 │   │   ├── agent/               # 个人智能体平台（tools/search/autonomy/scheduler/vision/copilot/eval）

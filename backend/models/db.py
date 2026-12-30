@@ -183,11 +183,10 @@ def init_db(db_path=None):
         ('type', "TEXT DEFAULT 'post'"),
         ('publish_at', 'TIMESTAMP'),
         ('deleted_at', 'TIMESTAMP'),
-        ('source_card_ids', 'TEXT'),
+        ('source_url', 'TEXT'),
         # note-related columns
         ('excerpt', 'TEXT'),
         ('metadata', 'TEXT'),
-        ('parent_note_id', 'INTEGER'),
         ('link_count', 'INTEGER DEFAULT 0'),
         # knowledge base columns
         ('content_format', "TEXT DEFAULT 'html'"),
@@ -300,6 +299,7 @@ def init_db(db_path=None):
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_posts_post_type_created ON posts(post_type, created_at DESC)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_posts_content_format ON posts(content_format)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_posts_source_post_id ON posts(source_post_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_posts_source_url ON posts(author_id, source_url)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_posts_kb_order ON posts(category_id, sort_order)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_categories_parent ON categories(parent_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_categories_space ON categories(space)')
@@ -344,29 +344,6 @@ def init_db(db_path=None):
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ai_history_user ON ai_tag_history(user_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ai_history_created ON ai_tag_history(created_at DESC)')
 
-    # Create cards table for knowledge base system
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS cards (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            title TEXT,
-            content TEXT NOT NULL,
-            tags TEXT,
-            status TEXT DEFAULT 'idea',
-            source TEXT DEFAULT 'web',
-            linked_article_id INTEGER,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users(id),
-            FOREIGN KEY (linked_article_id) REFERENCES posts(id)
-        )
-    ''')
-
-    # Create cards indexes
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_cards_user_status ON cards(user_id, status)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_cards_created ON cards(created_at DESC)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_cards_linked_article ON cards(linked_article_id)')
-
     # Create api_keys table
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS api_keys (
@@ -380,27 +357,6 @@ def init_db(db_path=None):
     ''')
 
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id)')
-
-    # Create card_annotations table
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS card_annotations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            card_id INTEGER,
-            source_url TEXT NOT NULL,
-            annotation_text TEXT,
-            xpath TEXT,
-            color TEXT DEFAULT 'yellow',
-            note TEXT,
-            annotation_type TEXT DEFAULT 'highlight',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users(id),
-            FOREIGN KEY (card_id) REFERENCES cards(id)
-        )
-    ''')
-
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_annotations_user_url ON card_annotations(user_id, source_url)')
 
     # Create note_links table for note linking feature
     cursor.execute('''
@@ -419,7 +375,6 @@ def init_db(db_path=None):
 
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_note_links_source ON note_links(source_post_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_post_id)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_parent_note ON posts(parent_note_id)')
 
     # 文章修订历史
     cursor.execute('''

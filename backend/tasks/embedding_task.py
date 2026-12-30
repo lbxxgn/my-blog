@@ -87,7 +87,7 @@ def enqueue_embedding(source_type, source_id):
                        全局未启用或参数非法时快速返回 None
     """
     try:
-        if source_type not in ('post', 'card', 'doc', 'journal') or not source_id:
+        if source_type not in ('post', 'doc') or not source_id:
             return None
         if not _any_embedding_enabled():
             return None
@@ -142,34 +142,6 @@ def _load_entity(source_type, source_id):
                     'content': row['content'],
                     'owner_id': row['author_id'],
                     'source_type': 'doc' if row['post_type'] == 'knowledge' else 'post',
-                }
-            if source_type == 'journal':
-                cursor.execute(
-                    'SELECT id, entry_date, kind, clean_text, raw_text, user_id FROM journal_entries WHERE id = ?',
-                    (source_id,)
-                )
-                row = cursor.fetchone()
-                if not row:
-                    return None
-                return {
-                    'title': f"{row['entry_date']} 日常记录",
-                    'content': row['clean_text'] or row['raw_text'] or '',
-                    'owner_id': row['user_id'],
-                    'source_type': 'journal',
-                }
-            if source_type == 'card':
-                cursor.execute(
-                    'SELECT id, title, content, user_id FROM cards WHERE id = ?',
-                    (source_id,)
-                )
-                row = cursor.fetchone()
-                if not row:
-                    return None
-                return {
-                    'title': row['title'],
-                    'content': row['content'],
-                    'owner_id': row['user_id'],
-                    'source_type': 'card',
                 }
             return None
         finally:

@@ -11,17 +11,16 @@ from backend.services.post_media import get_optimized_image_url, get_optimized_i
 
 @blog_bp.route('/search')
 def search():
-    """搜索文章（默认博客，支持 source=all/knowledge/semantic 切换来源）"""
+    """搜索内容（来源：blog 文章 / knowledge 知识库 / all 文章+随记+知识库 / semantic 语义）"""
     query = request.args.get('q', '').strip()
     page = request.args.get('page', 1, type=int)
     per_page = request.args.get('per_page', 20, type=int)
-    source = request.args.get('source', 'blog')  # blog / knowledge / all / semantic
+    source = request.args.get('source', 'blog')
 
-    # 知识库是登录空间：匿名搜索只能命中博客，避免通过搜索页泄露知识库标题/摘要
+    # 知识库与私密随记仅登录可见：匿名搜索强制只搜公开文章
     if source in ('knowledge', 'all') and not session.get('user_id'):
         source = 'blog'
 
-    # 验证 per_page
     if per_page not in [10, 20, 40, 80]:
         per_page = 20
 
@@ -34,8 +33,6 @@ def search():
 
     user_id = session.get('user_id')
     kb_results = None
-    card_results = []
-    annotation_results = []
 
     if source == 'knowledge' and user_id:
         posts_data = search_knowledge_docs(
@@ -43,28 +40,26 @@ def search():
             page=page, per_page=per_page,
         )
     elif source == 'all' and user_id:
-        posts_data = _hybrid_blog_posts_page(query, user_id, session.get('role'), page, per_page)
+        posts_data = _hybrid_blog_posts_page(
+            query, user_id, session.get('role'), page, per_page, include_notes=True
+        )
         kb_results = search_knowledge_docs(
             query, viewer_id=user_id, viewer_role=session.get('role'),
             page=1, per_page=20,
         )
         attach_post_excerpts(kb_results.get('posts'), limit=200)
-        from backend.services.web_search import search_cards_and_annotations
-        extra = search_cards_and_annotations(user_id, query, limit=20)
-        card_results = extra['cards']
-        annotation_results = extra['annotations']
     else:
-        posts_data = _hybrid_blog_posts_page(query, user_id, session.get('role'), page, per_page)
+        posts_data = _hybrid_blog_posts_page(
+            query, user_id, session.get('role'), page, per_page, include_notes=False
+        )
 
-    # 计算分页信息
-    start_item = (posts_data['page'] - 1) * posts_data['per_page'] + 1
+    start_item = (posts_data['page'] - 1) * posts_data['per_page'] + 1 if posts_data['total'] else 0
     end_item = min(posts_data['page'] * posts_data['per_page'], posts_data['total'])
 
-    # 计算显示的页码范围
     page_start = max(1, posts_data['page'] - 2)
     page_end = min(posts_data['total_pages'] + 1, posts_data['page'] + 3)
     page_range = list(range(page_start, page_end))
-    show_ellipsis = posts_data['total_pages'] > posts_data['page'] + 2
+    show_ellipsis = posts_data['total_pages'] > posts_data['page'] + 3
 
     return render_template('search.html',
                          query=query,
@@ -77,18 +72,17 @@ def search():
                          source=source,
                          embedding_configured=False,
                          semantic_items=None,
-                         kb_results=kb_results,
-                         card_results=card_results,
-                         annotation_results=annotation_results)
+                         kb_results=kb_results)
 
-def _hybrid_blog_posts_page(query, user_id, user_role, page, per_page):
+
+def _hybrid_blog_posts_page(query, user_id, user_role, page, per_page, include_notes=False):
     """博客搜索页关键词模式：只返回标题/正文真实包含关键词的结果（向量分仅参与命中项排序），保持模板字段与分页结构。"""
     from backend.services.agent.search import search_page
 
     page = max(1, int(page or 1))
     per_page = int(per_page or 20)
     raw_items, total = search_page(
-        user_id, query, scopes=['blog'], limit=per_page, offset=(page - 1) * per_page,
+        user_id, query, scopes=(['blog', 'note'] if include_notes else ['blog']), limit=per_page, offset=(page - 1) * per_page,
         viewer_role=user_role, companion_scope=False, include_private_notes=True,
         published_only=True, strict_keyword=True,
     )

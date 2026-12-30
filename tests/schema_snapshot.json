@@ -55,12 +55,6 @@
   },
   {
     "type": "index",
-    "name": "idx_annotations_user_url",
-    "table": "card_annotations",
-    "sql": "CREATE INDEX idx_annotations_user_url ON card_annotations(user_id, source_url)"
-  },
-  {
-    "type": "index",
     "name": "idx_api_keys_user",
     "table": "api_keys",
     "sql": "CREATE INDEX idx_api_keys_user ON api_keys(user_id)"
@@ -97,27 +91,15 @@
   },
   {
     "type": "index",
-    "name": "idx_cards_created",
-    "table": "cards",
-    "sql": "CREATE INDEX idx_cards_created ON cards(created_at DESC)"
-  },
-  {
-    "type": "index",
-    "name": "idx_cards_linked_article",
-    "table": "cards",
-    "sql": "CREATE INDEX idx_cards_linked_article ON cards(linked_article_id)"
-  },
-  {
-    "type": "index",
-    "name": "idx_cards_user_status",
-    "table": "cards",
-    "sql": "CREATE INDEX idx_cards_user_status ON cards(user_id, status)"
-  },
-  {
-    "type": "index",
     "name": "idx_categories_parent",
     "table": "categories",
     "sql": "CREATE INDEX idx_categories_parent ON categories(parent_id)"
+  },
+  {
+    "type": "index",
+    "name": "idx_categories_slug_unique",
+    "table": "categories",
+    "sql": "CREATE UNIQUE INDEX idx_categories_slug_unique\n        ON categories(slug) WHERE slug IS NOT NULL\n    "
   },
   {
     "type": "index",
@@ -325,12 +307,6 @@
   },
   {
     "type": "index",
-    "name": "idx_journal_user_date",
-    "table": "journal_entries",
-    "sql": "CREATE INDEX idx_journal_user_date\n        ON journal_entries(user_id, entry_date DESC, id DESC)\n    "
-  },
-  {
-    "type": "index",
     "name": "idx_note_links_source",
     "table": "note_links",
     "sql": "CREATE INDEX idx_note_links_source ON note_links(source_post_id)"
@@ -358,12 +334,6 @@
     "name": "idx_optimized_status",
     "table": "optimized_images",
     "sql": "CREATE INDEX idx_optimized_status ON optimized_images(status)"
-  },
-  {
-    "type": "index",
-    "name": "idx_parent_note",
-    "table": "posts",
-    "sql": "CREATE INDEX idx_parent_note ON posts(parent_note_id)"
   },
   {
     "type": "index",
@@ -430,6 +400,12 @@
     "name": "idx_posts_source_post_id",
     "table": "posts",
     "sql": "CREATE INDEX idx_posts_source_post_id ON posts(source_post_id)"
+  },
+  {
+    "type": "index",
+    "name": "idx_posts_source_url",
+    "table": "posts",
+    "sql": "CREATE INDEX idx_posts_source_url ON posts(author_id, source_url)"
   },
   {
     "type": "index",
@@ -562,18 +538,6 @@
     "name": "background_tasks",
     "table": "background_tasks",
     "sql": "CREATE TABLE background_tasks (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        kind TEXT NOT NULL,\n        dedupe_key TEXT,\n        payload TEXT NOT NULL,\n        status TEXT NOT NULL DEFAULT 'pending',\n        attempts INTEGER NOT NULL DEFAULT 0,\n        max_attempts INTEGER NOT NULL DEFAULT 3,\n        run_after TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        locked_at TIMESTAMP,\n        locked_by TEXT,\n        last_error TEXT,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    , priority INTEGER NOT NULL DEFAULT 5)"
-  },
-  {
-    "type": "table",
-    "name": "card_annotations",
-    "table": "card_annotations",
-    "sql": "CREATE TABLE card_annotations (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            user_id INTEGER NOT NULL,\n            card_id INTEGER,\n            source_url TEXT NOT NULL,\n            annotation_text TEXT,\n            xpath TEXT,\n            color TEXT DEFAULT 'yellow',\n            note TEXT,\n            annotation_type TEXT DEFAULT 'highlight',\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            FOREIGN KEY (user_id) REFERENCES users(id),\n            FOREIGN KEY (card_id) REFERENCES cards(id)\n        )"
-  },
-  {
-    "type": "table",
-    "name": "cards",
-    "table": "cards",
-    "sql": "CREATE TABLE cards (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            user_id INTEGER NOT NULL,\n            title TEXT,\n            content TEXT NOT NULL,\n            tags TEXT,\n            status TEXT DEFAULT 'idea',\n            source TEXT DEFAULT 'web',\n            linked_article_id INTEGER,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            FOREIGN KEY (user_id) REFERENCES users(id),\n            FOREIGN KEY (linked_article_id) REFERENCES posts(id)\n        )"
   },
   {
     "type": "table",
@@ -733,48 +697,6 @@
   },
   {
     "type": "table",
-    "name": "journal_entries",
-    "table": "journal_entries",
-    "sql": "CREATE TABLE journal_entries (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        user_id INTEGER NOT NULL,\n        entry_date TEXT NOT NULL,\n        recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        kind TEXT NOT NULL DEFAULT 'moment',\n        raw_text TEXT,\n        clean_text TEXT NOT NULL,\n        mood TEXT DEFAULT '',\n        energy INTEGER,\n        tags_json TEXT NOT NULL DEFAULT '[]',\n        source TEXT NOT NULL DEFAULT 'web',\n        audio_path TEXT DEFAULT '',\n        duration_sec REAL,\n        visibility TEXT NOT NULL DEFAULT 'private',\n        transcript_status TEXT NOT NULL DEFAULT 'done',\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n    )"
-  },
-  {
-    "type": "table",
-    "name": "journal_fts",
-    "table": "journal_fts",
-    "sql": "CREATE VIRTUAL TABLE journal_fts USING fts5(\n        content\n    )"
-  },
-  {
-    "type": "table",
-    "name": "journal_fts_config",
-    "table": "journal_fts_config",
-    "sql": "CREATE TABLE 'journal_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
-  },
-  {
-    "type": "table",
-    "name": "journal_fts_content",
-    "table": "journal_fts_content",
-    "sql": "CREATE TABLE 'journal_fts_content'(id INTEGER PRIMARY KEY, c0)"
-  },
-  {
-    "type": "table",
-    "name": "journal_fts_data",
-    "table": "journal_fts_data",
-    "sql": "CREATE TABLE 'journal_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
-  },
-  {
-    "type": "table",
-    "name": "journal_fts_docsize",
-    "table": "journal_fts_docsize",
-    "sql": "CREATE TABLE 'journal_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
-  },
-  {
-    "type": "table",
-    "name": "journal_fts_idx",
-    "table": "journal_fts_idx",
-    "sql": "CREATE TABLE 'journal_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
-  },
-  {
-    "type": "table",
     "name": "note_links",
     "table": "note_links",
     "sql": "CREATE TABLE note_links (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            source_post_id INTEGER NOT NULL,\n            target_post_id INTEGER NOT NULL,\n            link_text TEXT,\n            link_context TEXT,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            FOREIGN KEY (source_post_id) REFERENCES posts(id) ON DELETE CASCADE,\n            FOREIGN KEY (target_post_id) REFERENCES posts(id) ON DELETE CASCADE,\n            UNIQUE(source_post_id, target_post_id)\n        )"
@@ -801,7 +723,7 @@
     "type": "table",
     "name": "posts",
     "table": "posts",
-    "sql": "CREATE TABLE posts (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            title TEXT NOT NULL,\n            content TEXT NOT NULL,\n            is_published BOOLEAN DEFAULT 0,\n            category_id INTEGER,\n            author_id INTEGER DEFAULT 1,\n            access_level TEXT DEFAULT 'public',\n            access_password TEXT,\n            publish_at TIMESTAMP,\n            deleted_at TIMESTAMP,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, post_type TEXT DEFAULT 'blog', type TEXT DEFAULT 'post', source_card_ids TEXT, excerpt TEXT, metadata TEXT, parent_note_id INTEGER, link_count INTEGER DEFAULT 0, content_format TEXT DEFAULT 'html', sort_order INTEGER DEFAULT 0, source_post_id INTEGER,\n            FOREIGN KEY (category_id) REFERENCES categories(id),\n            FOREIGN KEY (author_id) REFERENCES users(id)\n        )"
+    "sql": "CREATE TABLE posts (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            title TEXT NOT NULL,\n            content TEXT NOT NULL,\n            is_published BOOLEAN DEFAULT 0,\n            category_id INTEGER,\n            author_id INTEGER DEFAULT 1,\n            access_level TEXT DEFAULT 'public',\n            access_password TEXT,\n            publish_at TIMESTAMP,\n            deleted_at TIMESTAMP,\n            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, post_type TEXT DEFAULT 'blog', type TEXT DEFAULT 'post', source_url TEXT, excerpt TEXT, metadata TEXT, link_count INTEGER DEFAULT 0, content_format TEXT DEFAULT 'html', sort_order INTEGER DEFAULT 0, source_post_id INTEGER,\n            FOREIGN KEY (category_id) REFERENCES categories(id),\n            FOREIGN KEY (author_id) REFERENCES users(id)\n        )"
   },
   {
     "type": "table",
@@ -874,60 +796,6 @@
     "name": "posts_au",
     "table": "posts",
     "sql": "CREATE TRIGGER posts_au AFTER UPDATE ON posts BEGIN\n        INSERT INTO posts_fts(posts_fts, rowid, title, content) VALUES('delete', old.id, old.title, old.content);\n        INSERT INTO posts_fts(rowid, title, content) VALUES (new.id, new.title, new.content);\n    END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_card_annotations_delete",
-    "table": "card_annotations",
-    "sql": "CREATE TRIGGER trg_agent_fts_card_annotations_delete AFTER DELETE ON card_annotations BEGIN DELETE FROM agent_search_fts WHERE rowid = 300000000 + OLD.id; END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_card_annotations_insert",
-    "table": "card_annotations",
-    "sql": "CREATE TRIGGER trg_agent_fts_card_annotations_insert AFTER INSERT ON card_annotations BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (300000000 + NEW.id, COALESCE(NEW.source_url,''), COALESCE(NEW.annotation_text,'') || ' ' || COALESCE(NEW.note,'')); END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_card_annotations_update",
-    "table": "card_annotations",
-    "sql": "CREATE TRIGGER trg_agent_fts_card_annotations_update AFTER UPDATE ON card_annotations BEGIN DELETE FROM agent_search_fts WHERE rowid = 300000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (300000000 + NEW.id, COALESCE(NEW.source_url,''), COALESCE(NEW.annotation_text,'') || ' ' || COALESCE(NEW.note,'')); END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_cards_delete",
-    "table": "cards",
-    "sql": "CREATE TRIGGER trg_agent_fts_cards_delete AFTER DELETE ON cards BEGIN DELETE FROM agent_search_fts WHERE rowid = 200000000 + OLD.id; END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_cards_insert",
-    "table": "cards",
-    "sql": "CREATE TRIGGER trg_agent_fts_cards_insert AFTER INSERT ON cards BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (200000000 + NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,'')); END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_cards_update",
-    "table": "cards",
-    "sql": "CREATE TRIGGER trg_agent_fts_cards_update AFTER UPDATE ON cards BEGIN DELETE FROM agent_search_fts WHERE rowid = 200000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (200000000 + NEW.id, COALESCE(NEW.title,''), COALESCE(NEW.content,'')); END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_journal_entries_delete",
-    "table": "journal_entries",
-    "sql": "CREATE TRIGGER trg_agent_fts_journal_entries_delete AFTER DELETE ON journal_entries BEGIN DELETE FROM agent_search_fts WHERE rowid = 100000000 + OLD.id; END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_journal_entries_insert",
-    "table": "journal_entries",
-    "sql": "CREATE TRIGGER trg_agent_fts_journal_entries_insert AFTER INSERT ON journal_entries BEGIN INSERT INTO agent_search_fts(rowid, title, body) VALUES (100000000 + NEW.id, NEW.entry_date, COALESCE(NEW.clean_text,'')); END"
-  },
-  {
-    "type": "trigger",
-    "name": "trg_agent_fts_journal_entries_update",
-    "table": "journal_entries",
-    "sql": "CREATE TRIGGER trg_agent_fts_journal_entries_update AFTER UPDATE ON journal_entries BEGIN DELETE FROM agent_search_fts WHERE rowid = 100000000 + OLD.id; INSERT INTO agent_search_fts(rowid, title, body) VALUES (100000000 + NEW.id, NEW.entry_date, COALESCE(NEW.clean_text,'')); END"
   },
   {
     "type": "trigger",

@@ -41,27 +41,19 @@ def test_extension_legacy_and_mobile_route_contract_unchanged(client):
     expected = {
         ('/knowledge_base/api/plugin/validate', 'knowledge_base.plugin_validate'),
         ('/knowledge_base/api/plugin/submit', 'knowledge_base.plugin_submit'),
-        ('/knowledge_base/api/plugin/sync-annotations', 'knowledge_base.sync_annotations'),
-        ('/knowledge_base/api/plugin/annotations', 'knowledge_base.get_annotations'),
         ('/knowledge_base/api/plugin/recent', 'knowledge_base.get_recent_captures'),
-        ('/knowledge_base/api/cards', 'knowledge_base.card_list'),
-        ('/knowledge_base/api/cards', 'knowledge_base.api_create_card'),
-        ('/knowledge_base/api/cards/merge', 'knowledge_base.merge_cards'),
-        ('/knowledge_base/api/cards/ai-merge', 'knowledge_base.ai_merge_cards'),
-        ('/knowledge_base/api/cards/generate-tags', 'knowledge_base.generate_card_tags'),
         ('/knowledge_base/quick-note', 'knowledge_base.quick_note'),
         ('/knowledge_base/timeline', 'knowledge_base.timeline'),
         ('/knowledge_base/incubator', 'knowledge_base.incubator'),
         ('/api/plugin/submit', 'legacy.plugin_submit'),
-        ('/api/plugin/sync-annotations', 'legacy.plugin_sync_annotations'),
-        ('/api/plugin/annotations', 'legacy.plugin_annotations'),
         ('/api/plugin/recent', 'legacy.plugin_recent'),
-        ('/api/cards', 'legacy.cards_list'),
-        ('/api/cards/merge', 'legacy.cards_merge'),
         ('/mobile/my-posts', 'blog.mobile_my_posts'),
         ('/mobile/upload', 'mobile.mobile_upload_image'),
     }
     assert expected <= rules, f'缺失兼容路由：{sorted(expected - rules)}'
+
+    # 卡片与网页批注接口已随统一内容模型废弃下线
+    assert not any('cards' in r or 'annotations' in r for r, _ in rules)
 
     # knowledge_base 包拆分后原模块公开常量与蓝图仍可导入
     from backend.routes.knowledge_base import MAX_PLUGIN_CONTENT_BYTES, knowledge_base_bp
@@ -78,6 +70,5 @@ def test_plugin_and_legacy_http_endpoints_work_after_split(client, temp_db, test
     assert r1.get_json() == {'success': True, 'user_id': test_user['id']}
 
     # legacy_bp 通过 current_app.view_functions 转发到拆分后的插件子模块
-    r2 = client.get('/api/plugin/annotations')
-    assert r2.status_code == 200
-    assert r2.get_json()['success'] is True
+    r2 = client.get('/api/plugin/recent', headers={'X-API-Key': api_key})
+    assert r2.status_code == 200 and r2.get_json()['success'] is True

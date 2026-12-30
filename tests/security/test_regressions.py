@@ -19,53 +19,6 @@ def _create_user(username, role='author'):
     return {'id': user_id, 'username': username, 'role': role}
 
 
-def test_merge_cards_cannot_append_to_other_users_post(client, test_user):
-    from backend.models import create_card, create_post, get_post_by_id
-
-    other = _create_user('other_author')
-    post_id = create_post(
-        title='他人文章', content='原始正文', is_published=True,
-        author_id=other['id'], access_level='public',
-    )
-    card_id = create_card(
-        content='攻击者卡片内容', url='https://example.com/evil',
-        title='evil', user_id=test_user['id'], status='idea',
-    )
-
-    _login(client, test_user)
-    resp = client.post('/api/cards/merge', json={
-        'card_ids': [card_id],
-        'action': 'append_post',
-        'post_id': post_id,
-    })
-
-    assert resp.status_code == 403
-    assert get_post_by_id(post_id)['content'] == '原始正文'
-
-
-def test_merge_cards_can_append_to_own_post(client, test_user):
-    from backend.models import create_card, create_post, get_post_by_id
-
-    post_id = create_post(
-        title='我的文章', content='原始正文', is_published=True,
-        author_id=test_user['id'], access_level='public',
-    )
-    card_id = create_card(
-        content='我的卡片内容', url='https://example.com/own',
-        title='own', user_id=test_user['id'], status='idea',
-    )
-
-    _login(client, test_user)
-    resp = client.post('/api/cards/merge', json={
-        'card_ids': [card_id],
-        'action': 'append_post',
-        'post_id': post_id,
-    })
-
-    assert resp.status_code == 200
-    assert '我的卡片内容' in get_post_by_id(post_id)['content']
-
-
 def test_stale_admin_role_in_session_is_refreshed(client, test_user):
     _login(client, test_user, role='admin')
 

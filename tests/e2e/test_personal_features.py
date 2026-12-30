@@ -1,4 +1,4 @@
-"""端到端：回顾页、统一搜索、快速笔记与卡片 API。"""
+"""端到端：回顾页、统一搜索、日常随记与扩展采集 API。"""
 
 import uuid
 
@@ -34,27 +34,35 @@ def test_unified_search_api(page, seed):
     assert seed['post_title'] in titles
 
 
-def test_quick_note_and_card_apis(page, seed):
+def test_quick_note_and_extension_capture_apis(page, seed):
+    """随记与扩展采集各归其位：随记进 posts(note)，采集进知识库默认分类，卡片接口下线。"""
     login(page, seed['admin_username'], seed['admin_password'])
 
     marker = uuid.uuid4().hex[:8]
     note = page.fetch_json(
         '/knowledge_base/quick-note',
         method='POST',
-        payload={'title': f'E2E 快速笔记 {marker}', 'content': f'E2E 快速笔记内容 {marker}'},
+        payload={'title': f'E2E 日常随记 {marker}', 'content': f'E2E 日常随记内容 {marker}'},
     )
     assert note['status'] == 200
-    assert note['data']['success'] is True
+    assert note['data']['success'] is True and note['data']['type'] == 'note'
 
-    card = page.fetch_json(
-        '/knowledge_base/api/cards',
+    capture = page.fetch_json(
+        '/api/plugin/submit',
         method='POST',
-        payload={'title': f'E2E 卡片 {marker}', 'content': f'E2E 卡片内容 {marker}'},
+        payload={
+            'title': f'E2E 外部采集 {marker}',
+            'content': f'E2E 外部采集内容 {marker}',
+            'source_url': f'https://example.com/capture/{marker}',
+        },
     )
-    assert card['status'] == 201
-    assert card['data']['success'] is True
+    assert capture['status'] == 200 and capture['data']['success'] is True
+    assert capture['data']['type'] == 'knowledge'
 
-    cards = page.fetch_json(f'/knowledge_base/api/cards?q={marker}')
-    assert cards['status'] == 200
-    assert cards['data']['success'] is True
-    assert any(marker in (item.get('title') or '') for item in cards['data']['cards'])
+    recent = page.fetch_json('/api/plugin/recent?limit=10')
+    assert recent['status'] == 200 and recent['data']['success'] is True
+    assert any(item['id'] == capture['data']['doc_id'] for item in recent['data']['items'])
+
+    # 已废弃的卡片接口返回 404
+    retired = page.fetch_json('/knowledge_base/api/cards')
+    assert retired['status'] == 404

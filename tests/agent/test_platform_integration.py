@@ -72,8 +72,8 @@ class TestSearchGatewayAndTriggers:
         assert any(i['id'] == pid and i['source_type'] == 'blog' for i in r_post)
         r_doc = search_records(uid, '发酵温度 二十六度', scopes=['knowledge'], limit=5)
         assert any(i['id'] == doc_id and i['source_type'] == 'knowledge' for i in r_doc)
-        r_j = search_records(uid, '厨房 乡村面包 耳朵', scopes=['journal'], limit=5, include_private_notes=True)
-        assert any(i['source_type'] in ('journal', 'note') and i['id'] == eid for i in r_j)
+        r_j = search_records(uid, '厨房 乡村面包 耳朵', scopes=['note'], limit=5, include_private_notes=True)
+        assert any(i['source_type'] == 'note' and i['id'] == eid for i in r_j)
         r_only_blog = search_records(uid, '乡村面包', scopes=['blog'], limit=5)
         assert all(i['source_type'] in ('blog', 'note') for i in r_only_blog)
 

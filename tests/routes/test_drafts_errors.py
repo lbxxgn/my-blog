@@ -28,7 +28,7 @@ class TestSaveDraft:
         _patch(monkeypatch, 'save_draft', lambda **kwargs: {'success': False, 'error': 'conflict'})
         _login(client, test_user)
 
-        response = client.post('/api/drafts', json={'title': 'T', 'content': 'C'})
+        response = client.post('/api/drafts', json={'post_id': 1, 'title': 'T', 'content': 'C'})
 
         assert response.status_code == 500
         assert response.get_json()['error'] == 'conflict'
@@ -37,7 +37,7 @@ class TestSaveDraft:
         _patch(monkeypatch, 'save_draft', _boom)
         _login(client, test_user)
 
-        response = client.post('/api/drafts', json={'title': 'T'})
+        response = client.post('/api/drafts', json={'post_id': 1, 'title': 'T'})
 
         assert response.status_code == 500
         assert response.get_json()['success'] is False

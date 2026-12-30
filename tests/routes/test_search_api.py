@@ -62,7 +62,7 @@ def configured_embedding(monkeypatch):
 
 @pytest.fixture
 def search_data(temp_db, test_user):
-    """预置搜索数据：文章、知识库文档、卡片、批注"""
+    """预置搜索数据：文章与知识库文档"""
     from backend.models import get_db_connection
 
     conn = get_db_connection()
@@ -85,23 +85,6 @@ def search_data(temp_db, test_user):
     ''', (test_user['id'],))
     doc_id = cur.lastrowid
 
-    cur.execute('''
-        INSERT INTO cards (user_id, title, content, tags, status, source)
-        VALUES (?, 'Flask 卡片', '卡片里关于 Flask 的摘抄', '["flask","web"]', 'idea', 'web')
-    ''', (test_user['id'],))
-    card_id = cur.lastrowid
-
-    cur.execute('''
-        INSERT INTO cards (user_id, title, content, tags, status, source)
-        VALUES (?, '无关卡片', '完全不同的主题内容', '[]', 'idea', 'web')
-    ''', (test_user['id'],))
-
-    cur.execute('''
-        INSERT INTO card_annotations (user_id, card_id, source_url, annotation_text, note)
-        VALUES (?, ?, 'https://example.com/a', 'Flask 的关键段落', '这是我的批注')
-    ''', (test_user['id'], card_id))
-    annotation_id = cur.lastrowid
-
     conn.commit()
     conn.close()
 
@@ -109,8 +92,6 @@ def search_data(temp_db, test_user):
         'user': test_user,
         'blog_post_id': blog_post_id,
         'doc_id': doc_id,
-        'card_id': card_id,
-        'annotation_id': annotation_id,
     }
 
 

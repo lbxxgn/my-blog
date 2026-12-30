@@ -232,81 +232,87 @@ def dashboard_post_ids():
 @admin_bp.route('/new', methods=['GET', 'POST'])
 @login_required
 def new_post():
-    """创建新文章"""
+    """新建内容（文章 type='post' 或 日常随记 type='note'，随记默认私密）"""
     if request.method == 'POST':
-        raw_title = (request.form.get('title') or '').strip()
+        is_json = request.is_json
+        data = (request.get_json(silent=True) or {}) if is_json else request.form
+
+        def _field(name, default=None):
+            return data.get(name, default)
+
+        raw_title = str(_field('title', '') or '').strip()
         title = raw_title
-        content = request.form.get('content')
-        content_format = _normalize_content_format(request.form.get('content_format'))
-        note_type = request.form.get('type', 'post')
+        content = _field('content')
+        content_format = _normalize_content_format(_field('content_format'))
+        note_type = _field('type', 'post')
         if note_type not in ('post', 'note'):
             note_type = 'post'
-        is_published = request.form.get('is_published') is not None
-        category_id = request.form.get('category_id')
-        if category_id == '':
+
+        if is_json:
+            is_published = bool(_field('is_published', False)) and str(_field('is_published')) not in ('0', 'false', 'False')
+        else:
+            raw_pub = _field('is_published')
+            is_published = raw_pub is not None and raw_pub not in ('0', '', 'false', 'False', False)
+
+        category_id = _field('category_id')
+        if category_id in ('', None):
             category_id = None
-        elif category_id is not None:
+        else:
             category_id = int(category_id)
 
-        # 访问权限设置：密码保护必须提供非空密码，避免创建后永久锁死
-        access_level = request.form.get('access_level', 'public')
-        access_password = (request.form.get('access_password') or '').strip() if access_level == 'password' else None
+        default_access = 'private' if note_type == 'note' else 'public'
+        access_level = _field('access_level') or default_access
+        if note_type == 'note' and access_level not in ('public', 'login', 'private'):
+            access_level = default_access
+        access_password = (_field('access_password') or '').strip() if access_level == 'password' else None
 
-        publish_at = _normalize_publish_at(request.form.get('publish_at'))
+        publish_at = _normalize_publish_at(_field('publish_at'))
         if publish_at:
             is_published = False
 
-        if access_level == 'password' and not access_password:
-            message = '密码保护文章必须设置非空密码'
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return jsonify({'success': False, 'message': message}), 400
+        def _error_response(message):
+            if is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({'success': False, 'message': message, 'error': message}), 400
             flash(message, 'error')
             categories = get_all_categories(post_type='blog', space='blog')
             all_tags = get_all_tags(post_type='blog')
             return render_template('admin/editor.html',
                 post={
-                    'title': title or '',
-                    'content': content or '',
-                    'content_format': content_format,
-                    'is_published': is_published,
-                    'category_id': category_id,
-                    'access_level': access_level,
-                    'access_password': '',
-                },
-                categories=categories, all_tags=all_tags)
-
-        if not content:
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                return jsonify({'success': False, 'message': '内容不能为空'}), 400
-            flash('内容不能为空', 'error')
-            categories = get_all_categories(post_type='blog', space='blog')
-            all_tags = get_all_tags(post_type='blog')
-            return render_template('admin/editor.html',
-                post={
-                    'title': title or '',
-                    'content': content or '',
-                    'content_format': content_format,
-                    'is_published': is_published,
-                    'category_id': category_id,
-                    'access_level': access_level,
+                    'title': title or '', 'content': content or '',
+                    'content_format': content_format, 'is_published': is_published,
+                    'category_id': category_id, 'access_level': access_level,
                     'access_password': access_password,
                 },
                 categories=categories, all_tags=all_tags)
 
+        if access_level == 'password' and not access_password:
+            return _error_response('密码保护文章必须设置非空密码')
+        if not content or not str(content).strip():
+            return _error_response('内容不能为空')
+
         if not title:
-            title = _auto_title(content)
+            if note_type == 'note':
+                from backend.services.note_title import build_quick_note_title
+                title, _locked = build_quick_note_title(
+                    '', content,
+                    image_count=str(content).lower().count('<img'),
+                    local_date=_field('local_date') or None,
+                    title_rule='paragraph',
+                )
+            else:
+                title = _auto_title(content)
 
-        # 获取当前用户ID作为作者
         author_id = session.get('user_id')
-
-        # 创建文章
-        post_id = create_post(title, content, is_published, category_id, author_id, access_level, access_password, type=note_type, content_format=content_format)
+        post_id = create_post(
+            title, content, is_published, category_id, author_id, access_level, access_password,
+            type=note_type, content_format=content_format,
+        )
         if post_id and publish_at:
             with get_db_context() as conn:
                 conn.execute('UPDATE posts SET publish_at = ? WHERE id = ?', (publish_at, post_id))
                 conn.commit()
 
-        # 如果原标题为空，后台异步调用AI生成更好的标题（持久化任务队列）
+        # 只有普通文章空标题时才异步 AI 生成标题；日常随记永不触发 AI 改标题
         if not raw_title and post_id and note_type != 'note':
             from backend.services.task_queue import enqueue
             enqueue('ai_title', {
@@ -315,58 +321,55 @@ def new_post():
                 'user_id': author_id,
             }, dedupe_key=f'ai_title:{post_id}', priority=8)
 
-        # 更新AI历史记录
+        # 关联预先生成的 AI 标签历史
         try:
             with get_db_context() as conn:
                 cursor = conn.cursor()
-
-                cursor.execute('''
+                cursor.execute("""
                     UPDATE ai_tag_history
                     SET post_id = ?
                     WHERE id = (
                         SELECT id FROM ai_tag_history
                         WHERE user_id = ? AND post_id IS NULL
-                        ORDER BY created_at DESC
-                        LIMIT 1
+                        ORDER BY created_at DESC LIMIT 1
                     )
-                ''', (post_id, author_id))
-
-                updated = cursor.rowcount
+                """, (post_id, author_id))
                 conn.commit()
-
-            if updated > 0:
-                print(f"[AI History] Updated {updated} history record(s) with post_id={post_id}")
         except Exception as e:
-            print(f"[AI History] Failed to update history: {e}")
+            logger.warning(f'[AI History] 关联失败: {e}')
 
-        # 处理标签
-        tag_names = _parse_tag_names(request.form.get('tags', ''))
+        tag_names = _parse_tag_names(_field('tags', '')) if not isinstance(_field('tags'), list) else [str(t).strip() for t in _field('tags') if str(t).strip()]
         if tag_names and tag_names[0]:
             set_post_tags(post_id, tag_names)
         if note_type == 'note' and post_id:
             from backend.services.agent.notes import set_post_metadata
             set_post_metadata(post_id, {
-                'kind': request.form.get('kind') or 'moment',
-                'mood': request.form.get('mood') or '',
-                'source': 'quick_note',
+                'kind': _field('kind') or 'moment',
+                'mood': _field('mood') or '',
+                'source': _field('source') or 'quick_note',
+                'title_locked': bool(raw_title),
             })
 
-        if is_published:
-            flash('文章发布成功', 'success')
-        else:
-            flash('草稿保存成功', 'success')
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        if is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return jsonify({
                 'success': True,
                 'post_id': post_id,
                 'is_published': is_published,
+                'type': note_type,
+                'content_kind': 'note' if note_type == 'note' else 'article',
+                'access_level': access_level,
                 'redirect': url_for('blog.view_post', post_id=post_id)
             })
+        if note_type == 'note':
+            flash('日常随记已记下' if is_published else '随记草稿已保存', 'success')
+            return redirect(url_for('blog.view_post', post_id=post_id))
+        flash('文章发布成功' if is_published else '草稿保存成功', 'success')
         return redirect(url_for('blog.view_post', post_id=post_id))
 
     categories = get_all_categories(post_type='blog', space='blog')
     all_tags = get_all_tags(post_type='blog')
     return render_template('admin/editor.html', post=None, categories=categories, all_tags=all_tags)
+
 
 @admin_bp.route('/edit/<int:post_id>', methods=['GET', 'POST'])
 @can_edit_post
@@ -435,7 +438,7 @@ def edit_post(post_id):
             return render_template('admin/editor.html', post=post, categories=categories, all_tags=all_tags)
 
         if not title:
-            title = _auto_title(content)
+            title = post['title'] if post.get('type') == 'note' and post.get('title') else _auto_title(content)
 
         # 处理标签
         tag_names = _parse_tag_names(request.form.get('tags', ''))
@@ -446,8 +449,8 @@ def edit_post(post_id):
             conn.execute('UPDATE posts SET publish_at = ? WHERE id = ?', (publish_at, post_id))
             conn.commit()
 
-        # 如果原标题为空，后台异步调用AI生成更好的标题（持久化任务队列）
-        if not raw_title:
+        # 只有普通文章空标题才入队 AI 改标题（日常随记保持自己的标题规则）
+        if not raw_title and post.get('type') != 'note':
             from backend.services.task_queue import enqueue
             enqueue('ai_title', {
                 'post_id': post_id,
@@ -514,24 +517,31 @@ def delete_post_route(post_id):
 @admin_bp.route('/convert-note/<int:post_id>', methods=['POST'])
 @can_edit_post
 def convert_note_to_post(post_id):
-    """将笔记转换为文章"""
+    """将日常随记转为文章草稿（不直接公开，跳编辑器确认标题与可见性）"""
     post = get_post_by_id(post_id)
     if post is None:
-        flash('文章不存在', 'error')
+        flash('内容不存在', 'error')
         return redirect(url_for('admin.admin_dashboard'))
 
     user_id = session.get('user_id')
     username = session.get('username', 'Unknown')
 
-    update_post(post_id, post['title'], post['content'], post['is_published'],
-                post.get('category_id'), post.get('access_level', 'public'),
-                post.get('access_password'), type='post')
+    if post.get('type') != 'note' or post.get('post_type') != 'blog':
+        flash('只有日常随记可以转为文章草稿', 'info')
+        return redirect(url_for('admin.edit_post', post_id=post_id))
 
-    log_operation(user_id, username, '转换笔记为文章',
+    update_post(post_id, post['title'], post['content'], False,
+                post.get('category_id'), post.get('access_level', 'private'),
+                post.get('access_password'), type='post')
+    with get_db_context() as conn:
+        conn.execute('UPDATE posts SET publish_at = NULL WHERE id = ?', (post_id,))
+        conn.commit()
+
+    log_operation(user_id, username, '随记转为文章草稿',
                   f'文章ID: {post_id}, 标题: {post["title"]}')
 
-    flash('笔记已成功转换为文章', 'success')
-    return redirect(url_for('admin.admin_dashboard'))
+    flash('已转为文章草稿，请确认标题与可见性后再发布', 'success')
+    return redirect(url_for('admin.edit_post', post_id=post_id))
 
 
 @admin_bp.route('/trash')

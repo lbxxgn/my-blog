@@ -1,4 +1,8 @@
-"""个人智能体平台数据访问：运行审计、日常事件流 journal_entries、目标 goals、提醒与偏好。"""
+"""个人智能体平台数据访问：运行审计、目标 goals、提醒与偏好。
+
+日常随记统一由 backend.services.agent.notes 写入 posts(type='note')；
+add_journal_entry 仅保留为兼容包装函数。
+"""
 
 import json
 import logging
@@ -15,19 +19,6 @@ JOURNAL_KINDS = ('moment', 'daily', 'review', 'decision')
 GOAL_HORIZONS = ('year', 'quarter', 'month')
 GOAL_STATUSES = ('proposed', 'active', 'paused', 'done', 'dropped')
 NOTIFY_PROVIDERS = ('', 'webhook', 'serverchan', 'telegram')
-
-
-def _journal_dict(row):
-    if row is None:
-        return None
-    item = dict(row)
-    try:
-        item['tags'] = json.loads(item.pop('tags_json', None) or '[]')
-    except (TypeError, json.JSONDecodeError):
-        item['tags'] = []
-        item.pop('tags_json', None)
-    item['recorded_local'] = utc_to_local(item.get('recorded_at'), fmt='%Y-%m-%d %H:%M')
-    return item
 
 
 def _goal_dict(row):
@@ -153,143 +144,43 @@ def get_agent_run_summary(user_id, days=7):
 
 
 # ---------------------------------------------------------------------------
-# 日常事件流 journal_entries
+# 日常随记兼容入口（统一写入 posts(type='note')，不再使用独立 journal_entries 表）
 # ---------------------------------------------------------------------------
-
-def _sync_journal_fts(conn, entry_id, text):
-    try:
-        conn.execute('DELETE FROM journal_fts WHERE rowid = ?', (entry_id,))
-        if text:
-            conn.execute('INSERT INTO journal_fts(rowid, content) VALUES (?, ?)', (entry_id, text))
-    except sqlite3.OperationalError as exc:
-        logger.warning('同步 journal_fts 跳过: %s', exc)
-
 
 def add_journal_entry(user_id, content, entry_date=None, kind='moment', raw_text=None,
                       source='web', mood='', energy=None, tags=None, audio_path='',
                       duration_sec=None, visibility='private', transcript_status='done',
                       recorded_at=None):
-    """写入一条日常记录；10 分钟内同来源同文本去重。返回 (id, created)。"""
+    """兼容旧调用的日常速记写入：统一落库到 posts(type='note')（默认私密）。返回 (post_id, created)。"""
+    from backend.services.agent.notes import create_quick_note
+
     clean = str(content or '').strip()
-    raw = str(raw_text if raw_text is not None else clean or '').strip()
+    raw = str(raw_text if raw_text is not None else clean).strip()
     if not clean and not raw:
         raise ValueError('记录内容不能为空')
     if len(clean) > 50000 or len(raw) > 50000:
         raise ValueError('单条记录过长（上限 50000 字）')
-    kind = kind if kind in JOURNAL_KINDS else 'moment'
-    mood = str(mood or '').strip()[:40]
-    if energy is not None:
-        try:
-            energy = min(5, max(1, int(energy)))
-        except (TypeError, ValueError):
-            energy = None
-    tag_list = []
-    for tag in (tags or []):
-        text = str(tag or '').strip().lstrip('#')[:30]
-        if text and text not in tag_list:
-            tag_list.append(text)
-    tag_list = tag_list[:12]
-    entry_date = (entry_date or local_now().strftime('%Y-%m-%d'))[:10]
-    datetime.strptime(entry_date, '%Y-%m-%d')
-    recorded_sql = recorded_at or utc_now().strftime(DEFAULT_FMT)
 
     with get_db_context() as conn:
-        if clean and transcript_status == 'done':
-            dup = conn.execute(
-                '''SELECT id FROM journal_entries
-                   WHERE user_id = ? AND source = ? AND clean_text = ? AND recorded_at >= ?
-                   ORDER BY id DESC LIMIT 1''',
-                (user_id, str(source or 'web')[:20], clean,
-                 (utc_now() - timedelta(minutes=10)).strftime(DEFAULT_FMT)),
-            ).fetchone()
-            if dup:
-                return dup['id'], False
-        cur = conn.execute(
-            '''INSERT INTO journal_entries
-               (user_id, entry_date, recorded_at, kind, raw_text, clean_text, mood, energy,
-                tags_json, source, audio_path, duration_sec, visibility, transcript_status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-            (user_id, entry_date, recorded_sql, kind, raw or clean, clean or raw, mood, energy,
-             json.dumps(tag_list, ensure_ascii=False), str(source or 'web')[:20],
-             str(audio_path or '')[:500], duration_sec, str(visibility or 'private')[:20],
-             str(transcript_status or 'done')[:20]),
-        )
-        entry_id = cur.lastrowid
-        _sync_journal_fts(conn, entry_id, clean or raw)
-
-    from backend.tasks.embedding_task import enqueue_embedding
-    enqueue_embedding('journal', entry_id)
-    return entry_id, True
-
-
-def get_journal_entry(user_id, entry_id):
-    with get_db_context() as conn:
-        row = conn.execute(
-            'SELECT * FROM journal_entries WHERE id = ? AND user_id = ?',
-            (entry_id, user_id),
+        dup = conn.execute(
+            """SELECT id FROM posts
+               WHERE author_id = ? AND type = 'note' AND deleted_at IS NULL
+                 AND (content LIKE ? OR title LIKE ?)
+                 AND created_at >= datetime('now', '-10 minutes')
+               ORDER BY id DESC LIMIT 1""",
+            (user_id, f'%{clean[:60]}%', f'%{clean[:24]}%'),
         ).fetchone()
-    return _journal_dict(row)
+        if dup and clean:
+            return dup['id'], False
 
-
-def update_journal_entry(user_id, entry_id, clean_text=None, mood=None, energy=None, tags=None, kind=None):
-    existing = get_journal_entry(user_id, entry_id)
-    if not existing:
-        return None
-    clean = str(clean_text if clean_text is not None else existing['clean_text']).strip()
-    if not clean:
-        raise ValueError('记录内容不能为空')
-    mood_val = str(mood if mood is not None else existing.get('mood') or '').strip()[:40]
-    energy_val = energy if energy is not None else existing.get('energy')
-    if energy_val is not None:
-        energy_val = min(5, max(1, int(energy_val)))
-    tag_list = existing.get('tags') or []
-    if tags is not None:
-        tag_list = []
-        for tag in tags:
-            text = str(tag or '').strip().lstrip('#')[:30]
-            if text and text not in tag_list:
-                tag_list.append(text)
-        tag_list = tag_list[:12]
-    kind_val = kind if kind in JOURNAL_KINDS else existing['kind']
-    now_sql = utc_now().strftime(DEFAULT_FMT)
-    with get_db_context() as conn:
-        conn.execute(
-            '''UPDATE journal_entries
-               SET clean_text = ?, mood = ?, energy = ?, tags_json = ?, kind = ?, updated_at = ?
-               WHERE id = ? AND user_id = ?''',
-            (clean, mood_val, energy_val, json.dumps(tag_list, ensure_ascii=False),
-             kind_val, now_sql, entry_id, user_id),
-        )
-        _sync_journal_fts(conn, entry_id, clean)
-    from backend.tasks.embedding_task import enqueue_embedding
-    enqueue_embedding('journal', entry_id)
-    return get_journal_entry(user_id, entry_id)
-
-
-def list_journal_entries(user_id, start_date=None, end_date=None, kind=None,
-                         limit=100, offset=0, desc=False):
-    conditions = ['user_id = ?']
-    params = [user_id]
-    if start_date:
-        conditions.append('entry_date >= ?')
-        params.append(str(start_date)[:10])
-    if end_date:
-        conditions.append('entry_date <= ?')
-        params.append(str(end_date)[:10])
-    if kind:
-        conditions.append('kind = ?')
-        params.append(str(kind))
-    order = 'entry_date DESC, id DESC' if desc else 'entry_date ASC, id ASC'
-    limit = min(max(int(limit or 100), 1), 500)
-    offset = max(0, int(offset or 0))
-    params.extend([limit, offset])
-    with get_db_context() as conn:
-        rows = conn.execute(
-            f"SELECT * FROM journal_entries WHERE {' AND '.join(conditions)} "
-            f"ORDER BY {order} LIMIT ? OFFSET ?",
-            params,
-        ).fetchall()
-    return [_journal_dict(row) for row in rows]
+    entry_id, _ = create_quick_note(
+        user_id, clean or raw, kind=kind if kind in JOURNAL_KINDS else 'moment',
+        mood=mood, energy=energy, tags=tags, entry_date=entry_date,
+        access_level=visibility if visibility in ('private', 'public', 'login') else 'private',
+        raw_text=raw or None, audio_path=audio_path or None, source=source or 'web',
+        title_rule='sentence',
+    )
+    return entry_id, True
 
 
 # ---------------------------------------------------------------------------

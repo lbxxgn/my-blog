@@ -156,7 +156,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (inEditor) {
         registerEditorShortcuts();
     } else if (currentPage === 'quick_note') {
-        registerQuickNoteShortcuts();
+        
     }
 });
 
@@ -178,17 +178,7 @@ function registerEditorShortcuts() {
     // 原先的 ⌘P（预览）、⌘⇧S（另存为）、⌘⇧T（恢复标签页）、⌃⌥L/O 均已移除。
 }
 
-function registerQuickNoteShortcuts() {
-    shortcutHandler.register('mod+s', function () {
-        const form = document.getElementById('quick-note-form');
-        if (!form) return;
-        if (form.requestSubmit) {
-            form.requestSubmit();
-        } else {
-            form.dispatchEvent(new Event('submit', { cancelable: true }));
-        }
-    }, '保存笔记', { allowInEditable: true });
-}
+
 
 function registerAdminShortcuts() {}
 

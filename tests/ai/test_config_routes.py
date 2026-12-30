@@ -372,17 +372,11 @@ class TestRebuildEmbeddings:
 
         assert response.status_code in (302, 403)
 
-    def test_admin_enqueues_posts_and_cards(self, client, test_admin_user, temp_db, monkeypatch):
+    def test_admin_enqueues_posts_and_docs(self, client, test_admin_user, temp_db, monkeypatch):
         from backend.models import create_post
 
         create_post('Rebuild Post', 'content', True, None, test_admin_user['id'])
-        with client.application.app_context():
-            from backend.models import get_db_context
-            with get_db_context() as conn:
-                conn.execute(
-                    'INSERT INTO cards (user_id, title, content, status) VALUES (?, ?, ?, ?)',
-                    (test_admin_user['id'], 'Card', 'card content', 'idea'),
-                )
+        create_post('Rebuild Doc', 'doc content', True, None, test_admin_user['id'], post_type='knowledge')
 
         enqueued = []
         monkeypatch.setattr('backend.tasks.embedding_task.enqueue_embedding',
@@ -393,8 +387,9 @@ class TestRebuildEmbeddings:
 
         assert body['success'] is True
         assert body['enqueued'] == 2
-        assert {item[0] for item in enqueued} == {'post', 'card'}
+        assert {item[0] for item in enqueued} == {'post', 'doc'}
         assert '已入队 2 条' in body['message']
+
 
     def test_nothing_to_enqueue(self, client, test_admin_user, temp_db, monkeypatch):
         monkeypatch.setattr('backend.tasks.embedding_task.enqueue_embedding',

@@ -54,12 +54,12 @@ def _tool(name, group, description, parameters, required=()):
 _AGENT_TOOL_DEFS = [
     _tool(
         'search_records', TOOL_GROUP_READ,
-        '跨空间混合搜索原始记录：博客文章/笔记、知识库文档、日常速记事件流（journal）、灵感卡片、网页批注（annotation）。用于找原文细节、某主题我写过什么、查批注、按标签找记录；与 recall_memory（查已提炼的长期记忆）区分。返回带日期、ID 和 URL 的片段，片段不够时可再调 get_full_document。',
+        '跨空间混合搜索原始记录：文章（blog）、日常随记（note）、知识库文档（knowledge，含浏览器扩展采集的外部资料）。用于找原文细节、某主题我写过什么、按标签找记录；与 recall_memory（查已提炼的长期记忆）区分。返回带日期、ID 和 URL 的片段，片段不够时可再调 get_full_document。',
         {
             'query': {'type': 'string', 'description': '搜索关键词或自然语言问题（提取核心词，不要整段复制无关词）'},
             'scope': {
-                'type': 'string', 'enum': ['all', 'blog', 'knowledge', 'journal', 'card', 'annotation'],
-                'description': '搜索范围，默认 all（含批注）',
+                'type': 'string', 'enum': ['all', 'blog', 'note', 'knowledge'],
+                'description': '搜索范围，默认 all（文章 + 日常随记 + 知识库）',
             },
             'tag': {'type': 'string', 'description': '可选标签过滤（如“工作”“读书”），只返回打了该标签的笔记/文章'},
             'start_date': {'type': 'string', 'description': '可选起始日期（本地 YYYY-MM-DD），按事件发生日期过滤'},
@@ -70,7 +70,7 @@ _AGENT_TOOL_DEFS = [
     ),
     _tool(
         'get_timeline', TOOL_GROUP_READ,
-        '按本地日期范围拉取时间线（日常随记 + 博客/笔记 + 该时段提醒）。当对方问“某天/某周发生了什么/我那段时间在忙什么”时优先用这个，比向量检索更适合精确时间范围问题。',
+        '按本地日期范围拉取时间线（日常随记 + 文章/知识库记录 + 该时段提醒）。当对方问“某天/某周发生了什么/我那段时间在忙什么”时优先用这个，比向量检索更适合精确时间范围问题。',
         {
             'start_date': {'type': 'string', 'description': '开始日期 YYYY-MM-DD（本地）'},
             'end_date': {'type': 'string', 'description': '结束日期 YYYY-MM-DD（本地，含当天），单日可省略'},
@@ -82,7 +82,7 @@ _AGENT_TOOL_DEFS = [
         'get_full_document', TOOL_GROUP_READ,
         '按类型和 ID 读取单条完整内容（默认最多 6000 字，可用 offset 翻页；文章类结果还附标签与双向链接笔记）。只在 search_records 或时间线给出的片段不足以回答时调用。',
         {
-            'source_type': {'type': 'string', 'enum': ['blog', 'note', 'knowledge', 'journal', 'card', 'annotation']},
+            'source_type': {'type': 'string', 'enum': ['blog', 'note', 'knowledge']},
             'id': {'type': 'integer'},
             'offset': {'type': 'integer', 'description': '起始字符位置，默认 0'},
         },
@@ -92,7 +92,7 @@ _AGENT_TOOL_DEFS = [
         'look_at_images', TOOL_GROUP_READ,
         '真正查看某篇记录里的图片像素内容（而不只是标题/alt）：传入 source_type（blog/note/knowledge）和记录 id（来自 search_records/get_full_document/get_timeline）。当对方问某篇里的照片、截图、白板、图表内容或让你看图分析时调用。图片会在下一轮自动进入你的视野。',
         {
-            'source_type': {'type': 'string', 'enum': ['blog', 'note', 'knowledge'], 'description': '记录类型，普通文章传 blog，笔记传 note，知识库传 knowledge'},
+            'source_type': {'type': 'string', 'enum': ['blog', 'note', 'knowledge'], 'description': '记录类型，普通文章传 blog，日常随记传 note，知识库传 knowledge'},
             'id': {'type': 'integer', 'description': '记录 ID'},
             'limit': {'type': 'integer', 'description': '最多看几张，默认 4（最多 4 张）'},
         },
@@ -135,7 +135,7 @@ _AGENT_TOOL_DEFS = [
     ),
     _tool(
         'create_journal', TOOL_GROUP_WRITE,
-        '把对方口述的日常事件、心情或观察记成一条私密随记（统一存进 posts 笔记体系、默认私密、不进公开博客；用户首页可见带私密标）。适合记录今天发生的事、此刻状态或复盘片段。返回 ok=true 后才可以确认已记下。',
+        '把对方口述的日常事件、心情或观察记成一条私密日常随记（存进 posts(type=\'note\')、默认私密、不进 RSS；本人登录首页可见带随记私密标）。适合记录今天发生的事、此刻状态或复盘片段。返回 ok=true 后才可以确认已记下。',
         {
             'content': {'type': 'string', 'description': '整理后的自洽记录正文，保留关键细节与时间线索'},
             'kind': {'type': 'string', 'enum': ['moment', 'daily', 'review', 'decision'], 'description': '默认 moment'},
@@ -147,10 +147,10 @@ _AGENT_TOOL_DEFS = [
     ),
     _tool(
         'update_document', TOOL_GROUP_WRITE,
-        '修改对方已有的私密随记或未发布草稿正文（追加或整篇替换；已正式发布的公开文章/知识库文档不能直接改，可建议另存草稿）。系统会自动保存修改前版本快照。返回 ok=true 后才能说改好了。',
+        '修改对方已有的日常随记或未发布草稿正文（追加或整篇替换；已正式发布的公开文章/知识库文档不能直接改，可建议另存草稿）。系统会自动保存修改前版本快照。返回 ok=true 后才能说改好了。',
         {
-            'id': {'type': 'integer', 'description': '文档或随记 ID（先用 search_records 查到准确 ID）'},
-            'post_type': {'type': 'string', 'enum': ['blog', 'knowledge'], 'description': '默认 blog（笔记也传 blog）'},
+            'id': {'type': 'integer', 'description': '知识库文档或随记 ID（先用 search_records 查到准确 ID）'},
+            'post_type': {'type': 'string', 'enum': ['blog', 'knowledge'], 'description': '默认 blog（日常随记也传 blog）'},
             'mode': {'type': 'string', 'enum': ['append', 'replace'], 'description': 'append=在末尾追加（默认），replace=整篇替换'},
             'content': {'type': 'string', 'description': '要追加或替换的新正文'},
             'title': {'type': 'string', 'description': '可选：同时修改标题'},
@@ -246,7 +246,7 @@ _WRITE_ACTION_LABELS = {
     'save': '已保存长期记忆',
     'update': '已更新长期记忆',
     'forget': '已忘掉记忆',
-    'journal': '已写入日常记录',
+    'journal': '已记下日常随记',
     'goal_progress': '已记录目标进展',
     'propose_goal': '已提出目标提案（待确认）',
     'reminder': '已设置定时提醒',
@@ -261,7 +261,7 @@ TOOL_STATUS_LABELS = {
     'save_memory': '正在记住这条…',
     'update_memory': '正在更新这条记忆…',
     'forget_memory': '正在忘掉这条…',
-    'search_records': '正在搜索你的文章、随记、知识库和批注…',
+    'search_records': '正在搜索你的文章、随记和知识库…',
     'get_timeline': '正在翻那段时间的时间线…',
     'get_full_document': '正在读这条记录的完整内容…',
     'list_tags': '正在看你的标签…',
@@ -382,6 +382,8 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
         if not query and not tag:
             return {'ok': False, 'error': 'query 不能为空（只按标签筛选时 query 可填标签名）'}
         scope_arg = str(args.get('scope') or 'all').strip()
+        legacy_scope_map = {'journal': 'note', 'card': 'knowledge', 'annotation': 'knowledge'}
+        scope_arg = legacy_scope_map.get(scope_arg, scope_arg)
         scopes = list(ALL_SCOPES) if scope_arg in ('', 'all') else [scope_arg]
         scopes = [s for s in scopes if s in ALL_SCOPES]
         limit = min(max(int(args.get('limit') or 6), 1), 12)
@@ -452,7 +454,7 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
                 user_id, content, entry_date=str(entry_date)[:10] if entry_date else None,
                 kind=str(args.get('kind') or 'moment'), mood=str(args.get('mood') or ''),
                 tags=args.get('tags') if isinstance(args.get('tags'), list) else None,
-                access_level='private', source='agent_chat',
+                access_level='private', source='agent_chat', title_rule='sentence',
             )
         except ValueError as exc:
             return {'ok': False, 'error': str(exc)}

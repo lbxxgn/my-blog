@@ -43,10 +43,12 @@ class TestCategoryRoutes:
     def test_create_category_without_name_does_not_write(self, client, test_admin_user, temp_db):
         _login(client, test_admin_user)
 
+        from backend.models import get_all_categories
+        before = len(get_all_categories())
         response = client.post('/admin/categories/new', data={'name': '  '})
 
         assert response.status_code == 302
-        assert get_category_by_id(1) is None
+        assert len(get_all_categories()) == before
 
     def test_create_duplicate_category_via_xhr_returns_400(self, client, test_admin_user, temp_db):
         create_category('Duplicate')

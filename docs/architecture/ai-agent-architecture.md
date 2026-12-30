@@ -157,7 +157,7 @@
 
 - **候选召回三路融合**：
   1. **FTS5 BM25**：`agent_search_fts` 虚拟表（迁移 `036` 自动按能力选 `trigram`/`unicode61`/跳过），查询词做滑窗 3 字词或拉丁词 `OR` 查询，按 `bm25()` 排名取前 80 候选；
-  2. **词法 `LIKE` 召回**：`_query_terms` 抽中文滑窗 bigram（过滤常见停用词如「我们/什么/这个」）与拉丁词，在 `posts`（标题/正文）、`journal_entries`、`cards`、`card_annotations` 中按 `user_id`/`author_id` 预筛（公开匿名场景 `user_id=None` 时不做 owner 限制，回表再按公开可见性过滤）；
+  2. **词法 `LIKE` 召回**：`_query_terms` 抽中文滑窗 bigram（过滤常见停用词如「我们/什么/这个」）与拉丁词，在 `posts`（标题/正文，统一承载文章 `type=post`、日常随记 `type=note` 与知识库文档 `post_type=knowledge`）中按 `post_type` 空间与 `author_id` 预筛（公开匿名场景 `user_id=None` 时不做 owner 限制，回表再按公开可见性过滤）；
   3. **向量召回 `_vector_search_refs`**：仅在用户配置了 Embedding 且有 Key 时调 `embed_text` + `search_similar`，不配置时直接返回空列表（零网络调用）。
 - **融合排序**：词法覆盖度（前 10 词命中比例）+ FTS 名次加成 + 标签匹配加成算 `kw_ranked`，与向量名次一起做 **RRF**（`1/(60+rank+1)`）合并。
 - **权限回表（`_hydrate_refs`）**：FTS/LIKE 只负责找候选 ID，**权限永远在回表 SQL + `post_listing_visibility` + `_doc_allowed` 重查一遍**，支持 `companion_scope`（伴侣自动画像范围）或 `include_private_notes`（本人范围+排除表）、`published_only`、`exclude_notes`、`own_only`、`tag` 过滤。密码/受限文章 `access_limited=True`，`snippet` 为空，摘要绝不外泄。

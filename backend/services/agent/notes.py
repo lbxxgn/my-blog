@@ -1,35 +1,29 @@
-"""统一随记/笔记读写：新数据一律存 posts(type='note')，读取合并早期 journal_entries 老数据（不丢历史）。"""
+"""日常随记统一读写：所有随记（含快速记事、语音、外部 API）一律存 posts(type='note')，默认私密。
 
-import html
+早期 journal_entries 表已由迁移 040 全量迁入 posts，本模块不再做任何跨表合并。
+"""
 import json
-import logging
 from datetime import datetime, timedelta
 
-from backend.models import create_post, set_post_tags
-from backend.models.agent_platform import list_journal_entries, update_journal_entry
+from backend.models import create_post, set_post_tags, get_content_kind, get_lifecycle_status
 from backend.models.db import get_db_context
+from backend.services.note_title import (
+    NOTE_KINDS,
+    build_note_html,
+    build_quick_note_title,
+)
 from backend.utils.text import auto_title, strip_html_tags
 from backend.utils.timezone import DEFAULT_FMT, local_now, local_to_utc, utc_to_local
 
-logger = logging.getLogger(__name__)
-
-NOTE_KINDS = ('moment', 'daily', 'review', 'decision')
-
-
-def build_note_html(text):
-    lines = str(text or '').replace('\r', '').split('\n')
-    parts = []
-    for line in lines:
-        s = line.rstrip()
-        if s.strip():
-            parts.append(f'<p>{html.escape(s)}</p>')
-        else:
-            parts.append('<p><br></p>')
-    while parts and parts[0] == '<p><br></p>':
-        parts.pop(0)
-    while parts and parts[-1] == '<p><br></p>':
-        parts.pop()
-    return ''.join(parts) or '<p><br></p>'
+__all__ = [
+    'NOTE_KINDS',
+    'build_note_html',
+    'set_post_metadata',
+    'create_quick_note',
+    'list_unified_notes',
+    'get_unified_note_item',
+    'update_quick_note',
+]
 
 
 def set_post_metadata(post_id, updates):
@@ -44,7 +38,7 @@ def set_post_metadata(post_id, updates):
             except (TypeError, ValueError):
                 pass
         for k, v in (updates or {}).items():
-            if v in (None, '', []):
+            if v is None or v == '' or v == []:
                 continue
             current[str(k)[:30]] = v
         conn.execute('UPDATE posts SET metadata = ? WHERE id = ?',
@@ -54,21 +48,32 @@ def set_post_metadata(post_id, updates):
 
 def create_quick_note(user_id, content, kind='moment', mood='', energy=None, tags=None,
                       entry_date=None, access_level='private', raw_text=None,
-                      audio_path=None, source='note', is_html=False):
-    """创建一条统一笔记（posts.type='note'，默认私密），返回 (post_id, True)。"""
+                      audio_path=None, source='note', is_html=False,
+                      title=None, title_rule='paragraph', local_date=None, is_published=True,
+                      category_id=None):
+    """创建一条日常随记（posts.type='note'，默认私密）。
+
+    - 快速记事弹窗默认 title_rule='paragraph'（PC/移动端统一首段 24 字规则）；
+    - 语音 / 外部 API / 伴侣工具显式传 title_rule='sentence'（首句 24 字，不拼移动随记前缀）。
+    返回 (post_id, True)。
+    """
     raw_content = str(content or '').strip()
     if not raw_content and not audio_path:
         raise ValueError('笔记内容不能为空')
     kind = kind if kind in NOTE_KINDS else 'moment'
     access_level = access_level if access_level in ('public', 'login', 'private') else 'private'
     html_content = raw_content if is_html else build_note_html(raw_content)
-    plain_for_title = strip_html_tags(html_content) or '语音随记'
-    title = auto_title(plain_for_title, max_length=24, fallback='随记')
+
+    image_count = html_content.lower().count('<img')
+    title_text, title_locked = build_quick_note_title(
+        title, html_content, image_count=image_count,
+        local_date=local_date, title_rule=title_rule,
+    )
 
     post_id = create_post(
-        title=title, content=html_content, is_published=True, category_id=None,
-        author_id=user_id, access_level=access_level, type='note',
-        post_type='blog', content_format='html', dedupe=False,
+        title=title_text, content=html_content, is_published=bool(is_published),
+        category_id=category_id, author_id=user_id, access_level=access_level,
+        type='note', post_type='blog', content_format='html', dedupe=False,
     )
     tag_list = []
     for t in (tags or []):
@@ -82,9 +87,12 @@ def create_quick_note(user_id, content, kind='moment', mood='', energy=None, tag
         'kind': kind,
         'mood': str(mood or '').strip()[:30],
         'source': str(source or 'note')[:20],
-        'raw_text': (raw_text or '').strip()[:50000] if raw_text else '',
-        'audio_path': str(audio_path or '')[:200],
+        'title_locked': bool(title_locked),
     }
+    if raw_text:
+        meta['raw_text'] = str(raw_text).strip()[:50000]
+    if audio_path:
+        meta['audio_path'] = str(audio_path or '')[:200]
     if energy is not None:
         try:
             meta['energy'] = min(5, max(1, int(energy)))
@@ -100,6 +108,7 @@ def create_quick_note(user_id, content, kind='moment', mood='', energy=None, tag
             utc_str = local_to_utc(local_dt).strftime(DEFAULT_FMT)
             with get_db_context() as conn:
                 conn.execute('UPDATE posts SET created_at = ? WHERE id = ?', (utc_str, post_id))
+                conn.commit()
         except ValueError:
             pass
 
@@ -145,17 +154,25 @@ def _post_to_item(row, tags=None):
         'id': d['id'],
         'origin': 'post',
         'entry_key': f'post:{d["id"]}',
+        'title': d.get('title') or '',
         'kind': meta.get('kind') or 'moment',
         'mood': meta.get('mood') or '',
         'energy': meta.get('energy'),
         'tags': tags,
         'clean_text': clean,
+        'content': d.get('content') or '',
         'raw_text': meta.get('raw_text') or '',
         'source': meta.get('source') or 'note',
         'date': date_str,
         'entry_date': date_str,
         'recorded_local': local_dt,
         'is_private': (d.get('access_level') == 'private'),
+        'access_level': d.get('access_level') or 'private',
+        'is_published': bool(d.get('is_published')),
+        'status': get_lifecycle_status(d),
+        'content_kind': get_content_kind(d),
+        'category_id': d.get('category_id'),
+        'updated_at': d.get('updated_at') or '',
         'url': f'/post/{d["id"]}',
         'edit_url': f'/admin/edit/{d["id"]}',
         'has_audio': bool(audio_name),
@@ -163,25 +180,20 @@ def _post_to_item(row, tags=None):
     }
 
 
-def _legacy_item(e):
-    item = dict(e)
-    item.update({
-        'origin': 'journal',
-        'entry_key': f'journal:{e["id"]}',
-        'date': e.get('entry_date') or '',
-        'entry_date': e.get('entry_date') or '',
-        'is_private': True,
-        'url': f'/agent?date={e.get("entry_date") or ""}',
-        'edit_url': '',
-    })
-    return item
+def list_unified_notes(user_id, start_date=None, end_date=None, limit=100, desc=True, status='published'):
+    """按本地日期查询用户日常随记（只查 posts(type='note')）。
 
-
-def list_unified_notes(user_id, start_date=None, end_date=None, limit=100, desc=True):
-    """合并 posts 里的笔记（type='note'）与早期 journal_entries，统一按本地日期时间排序。"""
+    status: 'published'（已记下，默认）/ 'draft'（草稿箱）/ 'all'（全部）。
+    """
     start_utc = local_to_utc(datetime.strptime(start_date, '%Y-%m-%d')).strftime(DEFAULT_FMT) if start_date else None
     end_utc = local_to_utc(datetime.strptime(end_date, '%Y-%m-%d').replace(hour=0, minute=0) + timedelta(days=1)).strftime(DEFAULT_FMT) if end_date else None
     conditions = ['author_id = ?', "post_type = 'blog'", "type = 'note'", 'deleted_at IS NULL']
+    order_col = 'created_at'
+    if status == 'published':
+        conditions.append('is_published = 1')
+    elif status == 'draft':
+        conditions.extend(['is_published = 0', 'publish_at IS NULL'])
+        order_col = 'COALESCE(updated_at, created_at)'
     params = [user_id]
     if start_utc:
         conditions.append('created_at >= ?')
@@ -193,63 +205,81 @@ def list_unified_notes(user_id, start_date=None, end_date=None, limit=100, desc=
     limit = min(max(int(limit or 100), 1), 500)
     with get_db_context() as conn:
         rows = conn.execute(
-            f"SELECT * FROM posts WHERE {' AND '.join(conditions)} ORDER BY created_at {order}, id {order} LIMIT ?",
-            [*params, limit * 2],
+            f"SELECT * FROM posts WHERE {' AND '.join(conditions)} ORDER BY {order_col} {order}, id {order} LIMIT ?",
+            [*params, limit],
         ).fetchall()
     tag_map = _tags_for_posts([r['id'] for r in rows])
-    merged = [_post_to_item(r, tags=tag_map.get(r['id'], [])) for r in rows]
-
-    for e in list_journal_entries(user_id, start_date=start_date, end_date=end_date, limit=limit):
-        merged.append(_legacy_item(e))
-
-    def sort_key(item):
-        dt_part = item.get('recorded_local') or item.get('date') or ''
-        return (item.get('date') or '', dt_part)
-
-    merged.sort(key=sort_key, reverse=bool(desc))
-    return merged[:limit]
+    items = [_post_to_item(r, tags=tag_map.get(r['id'], [])) for r in rows]
+    if status != 'draft':
+        items.sort(key=lambda item: (item.get('date') or '', item.get('recorded_local') or ''), reverse=bool(desc))
+    return items
 
 
 def get_unified_note_item(user_id, item_id, origin='post'):
-    if origin == 'journal':
-        from backend.models.agent_platform import get_journal_entry
-        row = get_journal_entry(user_id, item_id)
-        return _legacy_item(row) if row else None
     with get_db_context() as conn:
         row = conn.execute(
-            "SELECT * FROM posts WHERE id = ? AND author_id = ? AND type = 'note' AND deleted_at IS NULL",
+            "SELECT * FROM posts WHERE id = ? AND author_id = ? AND type = 'note' AND post_type = 'blog' AND deleted_at IS NULL",
             (item_id, user_id),
         ).fetchone()
     return _post_to_item(row) if row else None
 
 
-def update_quick_note(user_id, item_id, origin='post', content=None, mood=None, tags=None):
-    if origin == 'journal':
-        updated = update_journal_entry(
-            user_id, item_id,
-            clean_text=content if content is not None else None,
-            mood=mood, tags=tags,
-        )
-        return _legacy_item(updated) if updated else None
-
-    existing = get_unified_note_item(user_id, item_id, origin='post')
+def update_quick_note(user_id, item_id, origin='post', content=None, mood=None, tags=None,
+                      title=None, access_level=None, is_published=None, clear_publish_at=False):
+    existing = get_unified_note_item(user_id, item_id)
     if not existing:
         return None
-    new_clean = (str(content).strip() if content is not None else existing['clean_text'])
-    if not new_clean:
-        raise ValueError('笔记内容不能为空')
-    html_content = build_note_html(new_clean)
-    title = auto_title(new_clean, max_length=24, fallback='随记')
+
+    new_content_html = None
+    if content is not None:
+        new_clean = str(content).strip()
+        if not new_clean:
+            raise ValueError('笔记内容不能为空')
+        new_content_html = build_note_html(new_clean)
+
     with get_db_context() as conn:
-        conn.execute(
-            'UPDATE posts SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND author_id = ?',
-            (title, html_content, item_id, user_id),
-        )
-    meta_updates = {}
+        meta_row = conn.execute('SELECT metadata FROM posts WHERE id = ?', (item_id,)).fetchone()
+    meta = {}
+    if meta_row and meta_row['metadata']:
+        try:
+            meta = json.loads(meta_row['metadata'])
+        except (TypeError, ValueError):
+            meta = {}
+
+    title_locked = bool(meta.get('title_locked'))
+    if title is not None and str(title).strip():
+        title_val = str(title).strip()[:200]
+        title_locked = True
+    elif new_content_html is not None and not title_locked:
+        title_val = auto_title(strip_html_tags(new_content_html), max_length=24, fallback='随记')
+    else:
+        title_val = existing['title']
+
+    sets = ['title = ?', 'updated_at = CURRENT_TIMESTAMP']
+    params = [title_val]
+    if new_content_html is not None:
+        sets.append('content = ?')
+        params.append(new_content_html)
+    if access_level in ('public', 'login', 'private'):
+        sets.append('access_level = ?')
+        params.append(access_level)
+    if is_published is not None:
+        sets.append('is_published = ?')
+        params.append(1 if is_published else 0)
+        if is_published or clear_publish_at:
+            sets.append('publish_at = NULL')
+
+    meta['title_locked'] = title_locked
     if mood is not None:
-        meta_updates['mood'] = str(mood).strip()[:30]
-    if meta_updates:
-        set_post_metadata(item_id, meta_updates)
+        meta['mood'] = str(mood).strip()[:30]
+    sets.append('metadata = ?')
+    params.append(json.dumps(meta, ensure_ascii=False))
+    params.extend([item_id, user_id])
+
+    with get_db_context() as conn:
+        conn.execute(f"UPDATE posts SET {', '.join(sets)} WHERE id = ? AND author_id = ?", params)
+        conn.commit()
+
     if tags is not None:
         clean_tags = []
         for t in tags:
@@ -257,4 +287,4 @@ def update_quick_note(user_id, item_id, origin='post', content=None, mood=None, 
             if s and s not in clean_tags:
                 clean_tags.append(s)
         set_post_tags(item_id, clean_tags[:10])
-    return get_unified_note_item(user_id, item_id, origin='post')
+    return get_unified_note_item(user_id, item_id)

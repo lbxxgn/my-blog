@@ -58,7 +58,7 @@
                     <select id="typeFilter" name="type" class="form-select" data-auto-submit>
                         <option value="" {% if not current_type %}selected{% endif %}>全部</option>
                         <option value="post" {% if current_type == 'post' %}selected{% endif %}>文章</option>
-                        <option value="note" {% if current_type == 'note' %}selected{% endif %}>笔记</option>
+                        <option value="note" {% if current_type == 'note' %}selected{% endif %}>日常随记</option>
                     </select>
                 </div>
                 <div class="filter-group">
@@ -125,10 +125,10 @@
                         <td><input type="checkbox" class="post-checkbox" value="{{ post.id }}" aria-label="选择《{{ post.title }}》" data-change-action="toggle-post-selection"></td>
                         <td><a href="{{ url_for('blog.view_post', post_id=post.id) }}">{{ post.title }}</a></td>
                         <td>
-                            {% set type_label = '笔记' if post.type == 'note' else '文章' %}
+                            {% set type_label = '日常随记' if post.type == 'note' else '文章' %}
                             {% set category_label = post.category_name or '未分类' %}
                             {% if post.is_published %}
-                                <span class="status published" data-type="{{ type_label }}" data-category="{{ category_label }}">已发布</span>
+                                <span class="status published" data-type="{{ type_label }}" data-category="{{ category_label }}">{{ '已记下' if post.type == 'note' else '已发布' }}</span>
                             {% elif post.publish_at %}
                                 <span class="status draft" data-type="{{ type_label }}" data-category="{{ category_label }}">已定时 {{ (post.publish_at|localtime)[:16] }}</span>
                             {% else %}
@@ -143,7 +143,7 @@
                             {% if post.type == 'note' %}
                             <form method="POST" action="{{ url_for('admin.convert_note_to_post', post_id=post.id) }}" class="delete-form">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                                <button type="submit" class="btn btn-sm">转文章</button>
+                                <button type="submit" class="btn btn-sm" title="转为文章草稿并继续编辑">转为文章草稿</button>
                             </form>
                             {% endif %}
                             <form method="POST" action="{{ url_for('admin.delete_post_route', post_id=post.id) }}" class="delete-form"

@@ -91,16 +91,16 @@ my-blog/
 │   ├── app.py                      # create_app() 工厂、模块级 app 与内嵌 worker 启动判断
 │   ├── config.py / logger.py / auth_decorators.py
 │   ├── bootstrap/                  # 启动装配：admin_user / assets / blueprints / cli / config / errors / filters / health / icons / security
-│   ├── migrations/                 # 版本化迁移 000_baseline～039_agent_vision_copilot、运行器 __init__.py 与 __main__.py
+│   ├── migrations/                 # 版本化迁移 000_baseline～040_unify_content_model、运行器 __init__.py 与 __main__.py
 │   ├── models/                     # 数据模型层（__init__.py 聚合各模块 __all__）
-│   │   ├── db.py / posts.py / users.py / cards.py / knowledge.py / draft.py / embeddings.py 等
+│   │   ├── db.py / posts.py / users.py / knowledge.py / draft.py（自动保存快照）/ embeddings.py 等
 │   │   └── companion/              # 伴侣设置/对话/画像/决策/回顾与 living.py（相处规则等）
 │   ├── routes/                     # HTTP 蓝图层（包 __init__.py 只注册蓝图与子模块，不定义业务函数）
 │   │   ├── admin/                  # admin_bp（/admin）与 mobile_bp（/mobile/upload）
 │   │   ├── blog/                   # blog_bp：feed.py / post_detail.py / search.py / mobile.py
 │   │   ├── ai/                     # ai_bp（/admin/ai）：config / generation / organize / mentor / catalog
 │   │   ├── companion/              # companion_bp：blueprint / pages / chat / understanding / living / decisions
-│   │   ├── knowledge_base/         # knowledge_base_bp（/knowledge_base）：plugin.py / cards.py / pages.py / _shared.py
+│   │   ├── knowledge_base/         # knowledge_base_bp（/knowledge_base）：plugin.py（扩展采集）/ pages.py / _shared.py
 │   │   ├── knowledge.py            # /knowledge 知识库空间
 │   │   ├── agent.py                # /agent 与 /api/agent/*
 │   │   └── api.py / auth.py / drafts.py / review.py / legacy.py
@@ -340,28 +340,14 @@ CREATE TABLE optimized_images (
 );
 ```
 
-#### 卡片标注表 (card_annotations)
-```sql
-CREATE TABLE card_annotations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id),
-    card_id INTEGER REFERENCES cards(id),
-    source_url TEXT NOT NULL,
-    annotation_text TEXT,
-    xpath TEXT,
-    color TEXT DEFAULT 'yellow',
-    note TEXT,
-    annotation_type TEXT DEFAULT 'highlight',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-```
+#### 自动保存暂存表 (drafts)
+用于编辑器未提交修改的自动保存暂存（内部防丢稿机制，不是业务草稿实体；业务草稿是 `posts.is_published = 0`）。仅按 `post_id` 绑定已落库内容，任何业务列表都不查询本表。
 
 #### 向量表 (embeddings)
 ```sql
 CREATE TABLE embeddings (
     id INTEGER PRIMARY KEY,
-    source_type TEXT NOT NULL,   -- post / doc / card
+    source_type TEXT NOT NULL,   -- post / doc
     source_id INTEGER NOT NULL,
     model TEXT,
     vector BLOB,
@@ -537,7 +523,7 @@ app.register_blueprint(companion_bp)
 # 个人智能体平台与统一日常随记（注册前缀 ''，内部路由含 /agent 与 /api/agent/*）
 app.register_blueprint(agent_bp)
 
-# 旧客户端路径兼容蓝图（/new、/api/plugin/*、/api/cards/*）
+# 旧客户端路径兼容蓝图（/new、/api/plugin/*）
 app.register_blueprint(legacy_bp)
 
 # 移动端蓝图
@@ -553,13 +539,13 @@ app.register_blueprint(mobile_bp, url_prefix='/mobile')
 | `admin_bp` | `/admin` | 管理后台 | `/admin`, `/admin/new`, `/admin/edit/<id>`, `/admin/users/*`, `/admin/import/*`, `/admin/export/*` |
 | `api_bp` | `/api` | REST API | `/api/posts`, `/api/share/qrcode`, `/api/image/original-url` |
 | `ai_bp` | `/admin/ai` | AI 功能 | `/admin/ai/generate-tags`, `/admin/ai/generate-summary`, `/admin/ai/recommend-posts`, `/admin/ai/continue-writing`, `/admin/ai/organize-content`, `/admin/ai/configure`, `/admin/ai/catalog`, `/admin/ai/catalog/providers`, `/admin/ai/catalog/models`, `/admin/ai/test`, `/admin/ai/history` |
-| `knowledge_base_bp` | `/knowledge_base` | 浏览器扩展插件 API 与卡片 API（现行线上前缀，不可改名；另含少量旧页面重定向） | `/knowledge_base/api/plugin/validate`, `/knowledge_base/api/plugin/submit`, `/knowledge_base/api/cards/*` |
+| `knowledge_base_bp` | `/knowledge_base` | 浏览器扩展采集 API（现行线上前缀）与少量历史重定向 | `/knowledge_base/api/plugin/validate`, `/knowledge_base/api/plugin/submit`, `/knowledge_base/api/plugin/recent` |
 | `knowledge_bp` | `/knowledge` | 知识空间（新） | `/knowledge/`, `/knowledge/category/<id>`, `/knowledge/doc/<id>`, `/knowledge/doc/new`, `/knowledge/doc/<id>/edit`, `/knowledge/reorder`, `/knowledge/doc/upload-image`, `/knowledge/doc/<id>/autosave` |
 | `drafts_bp` | 无 | 草稿同步 | `/api/drafts/*` |
 | `review_bp` | 无 | 回顾与统计 | `/review`, `/api/review/today`, `/api/review/activity`, `/api/review/weekly` |
 | `companion_bp` | 无 | 伴侣全屏页、后台配置与私密 API | `/companion`, `/admin/companion`, `/api/companion/settings`, `/api/companion/agent-memories*`, `/api/companion/conversation`, `/api/companion/general-conversation`, `/api/companion/profile*`, `/api/companion/decisions*`, `/api/companion/understanding/*`, `/api/companion/exclusions`, `/api/companion/assertions*`, `/api/companion/hypotheses*`, `/api/companion/reviews/<period>` |
 | `agent_bp` | 无（自带完整路径） | 日常随记、语音转写、目标/提醒、周期任务、确认发布、模型偏好、简报、周期审计与编辑器副驾驶 | `/agent`, `/api/agent/overview`, `/api/agent/journal*`, `/api/agent/transcribe`, `/api/agent/voice`, `/api/agent/goals*`, `/api/agent/reminders*`, `/api/agent/tasks*`, `/api/agent/preferences`, `/api/agent/briefings/run`, `/api/agent/confirmations/<token>/execute`, `/api/agent/copilot` |
-| `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/*`, `/api/cards/*`（内部转发到 knowledge_base 视图） |
+| `legacy_bp` | 无 | 旧客户端路径兼容 | `/new`, `/api/plugin/validate`, `/api/plugin/submit`, `/api/plugin/recent`（内部转发到 knowledge_base 视图） |
 | `mobile_bp` | `/mobile` | 移动端上传（API Key 认证；实现位于 `admin/media.py`） | `/mobile/upload` |
 
 > `/mobile/my-posts` 属于 `blog_bp`（见 `routes/blog/mobile.py`），使用登录会话而非 `mobile_bp` 的 API Key 认证。

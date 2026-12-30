@@ -30,7 +30,7 @@
             <a class="companion-back-link" href="{{ url_for('blog.index') }}" aria-label="回到首页" title="回到首页">←</a>
             <div>
                 <strong>{{ companion_name }}</strong>
-                <span>只读你的日常文章和笔记</span>
+                <span>按你设定的阅读范围读取文章、日常随记和知识库</span>
             </div>
         </div>
 
@@ -45,7 +45,7 @@
                     aria-selected="false" tabindex="-1" data-studio-tab="profile">自我画像</button>
         </nav>
 
-        <a class="companion-settings-link" href="{{ url_for('agent.agent_page') }}">日常速记</a>
+        <a class="companion-settings-link" href="{{ url_for('agent.agent_page') }}">日常随记</a>
         <a class="companion-settings-link" href="{{ url_for('companion.companion_admin_page') }}">{{ companion_name }}设置</a>
     </div>
 
@@ -238,7 +238,7 @@
             </form>
 
             <div class="companion-decision-list" id="companion-decision-list">
-                <p class="companion-empty">正在读取你的决策卡片…</p>
+                <p class="companion-empty">正在加载待确认的建议…</p>
             </div>
         </section>
 

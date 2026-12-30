@@ -302,12 +302,12 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
             <span>
               检测到其他设备
               {conflict.device_info ? `（${conflict.device_info}）` : ''}
-              的草稿，本次自动保存可能已覆盖它。
+              的未保存修改，当前内容可能与之不同（尚未写入正文）。
               {conflict.title ? <div><strong>{conflict.title}</strong></div> : null}
               {conflict.content ? <div style={{ fontSize: '0.8rem', opacity: 0.8 }}>{conflict.content.slice(0, 160)}</div> : null}
             </span>
             <button type="button" className="btn btn-primary" onClick={handleRestoreConflict}>
-              恢复对方内容
+              载入对方内容
             </button>
             <button type="button" className="btn" onClick={dismissConflict}>
               保留我的
@@ -318,12 +318,12 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
           <div className="kb-draft-banner">
             <span>
               检测到{draft.saved_at ? ` ${new Date(draft.saved_at).toLocaleString()} ` : ''}的
-              {draft.source === 'local' ? '本地' : ''}草稿
+              {draft.source === 'local' ? '本机' : '另一设备/标签页'}未保存修改
               {draft.title ? <div><strong>{draft.title}</strong></div> : null}
               {draft.content ? <div style={{ fontSize: '0.8rem', opacity: 0.8 }}>{draft.content.slice(0, 160)}</div> : null}
             </span>
             <button type="button" className="btn btn-primary" onClick={handleRestoreDraft}>
-              恢复草稿
+              恢复到编辑框
             </button>
             <button type="button" className="btn" onClick={dismissDraft}>
               忽略
@@ -426,7 +426,7 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
           <div className={`kb-save-status kb-status-${saveStatus}`} role="status" aria-live="polite">
             <span className="kb-status-dot" />
             <span>{statusMessage}</span>
-            {draftInfo && <span className="kb-draft-hint">草稿：{draftInfo}</span>}
+            {draftInfo && <span className="kb-draft-hint">{draftInfo}</span>}
           </div>
           <div className="kb-editor-actions">
             {!init.isNew && init.previewUrl && (

@@ -1,6 +1,6 @@
 # Knowledge Base Browser Extension
 
-Chrome Extension (Manifest V3) for quick content capture and web page annotation, syncing to the Simple Blog knowledge base backend.
+Chrome Extension (Manifest V3) for quick web selection capture (directly into the Simple Blog knowledge base) and quick daily notes.
 
 > **代码同步说明**：本目录是扩展共享代码（`popup/`、`content/`、`background/`）的权威源，
 > `extensions/safari/` 中的同名文件由项目根目录下的 `./scripts/sync-extensions.sh` 从本目录复制，请勿直接修改 safari 侧共享文件。
@@ -153,7 +153,7 @@ headers: {
 
 Create a new knowledge card from captured content.
 
-**Endpoint:** `POST /knowledge_base/api/plugin/submit`
+**Endpoint:** `POST /knowledge_base/api/plugin/submit`（兼容顶层路径 `/api/plugin/submit`）
 
 **Request:**
 ```json
@@ -161,34 +161,29 @@ Create a new knowledge card from captured content.
   "title": "Page Title",
   "content": "Selected text content",
   "source_url": "https://example.com/page",
-  "url": "https://example.com/page",
   "tags": ["tag1", "tag2"],
-  "annotation_type": "capture",
-  "create_as_post": false
+  "remark": "可选备注",
+  "dedupe_mode": "merge"
 }
 ```
 
-Default behavior (`create_as_post` omitted or `false`) saves a **card** (shown in Recent Captures).
-If you explicitly pass `"create_as_post": true`, it saves an **unpublished private post draft** instead of publishing it directly.
+采集内容**直接进入知识库**默认分类「资料卡片（外部收藏素材）」（也可传 `category_id` 指定其他知识库分类），不会公开发表到博客。
+同一 `source_url` 多次采集默认**合并追加到同一篇知识库文档**（传 `"dedupe_mode": "new"` 可每次新建）。旧参数 `create_as_post` 已废弃，忽略并统一存入知识库。
 
-**Response (Success - Card):**
+**Response (Success):**
 ```json
 {
   "success": true,
-  "card_id": 123,
-  "type": "card",
-  "message": "已保存到知识库卡片"
-}
-```
-
-**Response (Success - Post):**
-```json
-{
-  "success": true,
-  "post_id": 456,
-  "type": "post",
-  "is_published": false,
-  "message": "已保存为文章草稿（未发布，请在后台确认后发布）"
+  "id": 123,
+  "doc_id": 123,
+  "type": "knowledge",
+  "content_kind": "knowledge",
+  "url": "/knowledge/doc/123",
+  "category_id": 45,
+  "category_name": "资料卡片（外部收藏素材）",
+  "created": true,
+  "merged": false,
+  "message": "已保存到知识库「资料卡片（外部收藏素材）」"
 }
 ```
 
@@ -204,87 +199,38 @@ If you explicitly pass `"create_as_post": true`, it saves an **unpublished priva
 - `200` - Success
 - `400` - Bad Request (missing required fields)
 - `401` - Unauthorized (invalid or missing API key)
+- `413` - Payload Too Large
 
-#### 2. Sync Annotations
+#### 2. Get Recent Captures
 
-Save page annotations (highlights) to backend.
+Retrieve recently captured knowledge base documents (stored in the knowledge base, not a separate cards table).
 
-**Endpoint:** `POST /knowledge_base/api/plugin/sync-annotations`
+**Endpoint:** `GET /knowledge_base/api/plugin/recent?limit={10}`（兼容 `/api/plugin/recent`）
 
-**Request:**
-```json
-{
-  "url": "https://example.com/page",
-  "annotations": [
-    {
-      "text": "Selected text",
-      "xpath": "/html/body/p[1]",
-      "color": "yellow",
-      "note": "My note",
-      "annotation_type": "highlight"
-    }
-  ]
-}
-```
-
-**Response:**
+**Response:** `items` 与兼容键 `cards` 为同一份数组，条目 `url` 为对应知识库文档路径（Popup 点击可直接打开）。
 ```json
 {
   "success": true,
-  "annotation_ids": [1, 2, 3],
-  "count": 3
-}
-```
-
-#### 3. Get Annotations
-
-Retrieve all annotations for a specific URL.
-
-**Endpoint:** `GET /knowledge_base/api/plugin/annotations?url={url}`
-
-**Response:**
-```json
-{
-  "success": true,
-  "annotations": [
+  "items": [
     {
-      "id": 1,
-      "annotation_text": "Selected text",
-      "xpath": "/html/body/p[1]",
-      "color": "yellow",
-      "note": "My note",
-      "annotation_type": "highlight",
-      "created_at": "2026-03-19T10:00:00"
+      "id": 123,
+      "doc_id": 123,
+      "title": "标题",
+      "content": "干净的正文内容",
+      "tags": ["tag1"],
+      "source_url": "https://example.com/page",
+      "category_id": 45,
+      "url": "/knowledge/doc/123",
+      "created_at": "2026-12-30 07:00:00"
     }
   ],
+  "cards": [],
   "count": 1
 }
 ```
+（上例 `"cards"` 简写示意，实际返回与 `"items"` 内容一致。）
 
-#### 4. Get Recent Captures
-
-Retrieve recently captured cards.
-
-**Endpoint:** `GET /knowledge_base/api/plugin/recent?limit={10}`
-
-**Response:**
-```json
-{
-  "success": true,
-  "cards": [
-    {
-      "id": 1,
-      "title": "标题",
-      "content": "内容",
-      "tags": ["tag1"],
-      "status": "idea",
-      "source": "plugin",
-      "created_at": "2026-03-19T10:00:00"
-    }
-  ],
-  "count": 10
-}
-```
+> 已下线接口：`/api/cards/*`、`/api/card/*`、`/api/plugin/sync-annotations`、`/api/plugin/annotations` 均已随统一内容模型移除（返回 `404`）。
 
 ---
 
@@ -348,10 +294,7 @@ Manual selection test fixture lives outside the extension runtime directory at `
 2. Navigate to any webpage
 3. Select text and verify toolbar appears
 4. Click save button
-5. Check backend database for new card:
-   ```bash
-   sqlite3 db/simple_blog.db "SELECT * FROM cards ORDER BY id DESC LIMIT 5"
-   ```
+5. Open Knowledge Base -> 分类「资料卡片（外部收藏素材）」确认已出现该采集文档（或查询 `posts WHERE post_type='knowledge'`）
 
 ### Automated Testing
 
@@ -441,7 +384,7 @@ pytest tests/security/test_web_security.py -v
 - Tag and note support
 - Floating toolbar UI
 - API key authentication
-- Three plugin API endpoints (submit, sync-annotations, get-annotations)
+- Plugin API endpoints (validate, submit, recent)
 
 **Fixed:**
 - ES6 module compatibility (bundled content script)

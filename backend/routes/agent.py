@@ -132,8 +132,11 @@ def api_agent_journal_list():
     end_date = request.args.get('end_date', '').strip() or (date_arg or None)
     limit = min(max(request.args.get('limit', 100, type=int) or 100, 1), 500)
     desc = request.args.get('desc', '1') in ('1', 'true', 'True')
+    status = request.args.get('status', 'published').strip()
+    if status not in ('published', 'draft', 'all'):
+        status = 'published'
     try:
-        entries = list_unified_notes(user_id, start_date=start_date, end_date=end_date, limit=limit, desc=desc)
+        entries = list_unified_notes(user_id, start_date=start_date, end_date=end_date, limit=limit, desc=desc, status=status)
     except ValueError:
         return jsonify({'success': False, 'error': '日期格式不正确（YYYY-MM-DD）'}), 400
     return jsonify({
@@ -164,6 +167,8 @@ def api_agent_journal_create():
             entry_date=data.get('entry_date') or None,
             access_level=str(data.get('access_level') or 'private'),
             source=str(data.get('source') or 'note')[:20],
+            title=data.get('title') or None,
+            title_rule='sentence',
         )
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
@@ -176,16 +181,15 @@ def api_agent_journal_create():
 def api_agent_journal_update(entry_id):
     user_id = session['user_id']
     data = request.get_json(silent=True) or {}
-    origin = str(data.get('origin') or '').strip()
-    if not origin:
-        from backend.models.agent_platform import get_journal_entry
-        origin = 'journal' if get_journal_entry(user_id, entry_id) else 'post'
     try:
         entry = update_quick_note(
-            user_id, entry_id, origin=origin,
+            user_id, entry_id,
             content=data.get('clean_text') if 'clean_text' in data else data.get('content'),
             mood=data.get('mood') if 'mood' in data else None,
             tags=data.get('tags') if isinstance(data.get('tags'), list) else None,
+            title=data.get('title') if 'title' in data else None,
+            access_level=data.get('access_level') if 'access_level' in data else None,
+            is_published=data.get('is_published') if 'is_published' in data else None,
         )
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
@@ -278,7 +282,7 @@ def api_agent_voice_upload():
                 user_id, structured['clean_text'], entry_date=entry_date, kind=kind,
                 raw_text=raw_text, mood=structured['mood'], energy=structured['energy'],
                 tags=structured['tags'], audio_path=filename, source='voice',
-                access_level='private',
+                access_level='private', title_rule='sentence',
             )
         except ValueError as exc:
             save_path.unlink(missing_ok=True)

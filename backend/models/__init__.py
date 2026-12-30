@@ -9,8 +9,7 @@
 - knowledge.py     知识库分类树与文档
 - tags.py          标签
 - comments.py      评论与图片优化记录
-- cards.py         卡片与标注
-- draft.py         多设备草稿同步与冲突恢复
+- draft.py         编辑器自动保存暂存快照（内部保护机制，不是业务草稿）
 - companion/       伴侣设置、画像、对话、决策卡、月度回顾与相处规则（含 living.py）
 - companion_understanding/ 证据观察、反证假设、用户断言、来源排除与回填状态
 - companion_memory/ 伴侣 Agentic 跨会话记忆、混合召回、审计日志与气泡反馈
@@ -30,7 +29,6 @@ from . import (
     tags,
     categories,
     users,
-    cards,
     posts,
     comments,
     companion,
@@ -51,7 +49,6 @@ _MODULES = (
     tags,
     categories,
     users,
-    cards,
     posts,
     comments,
     companion,

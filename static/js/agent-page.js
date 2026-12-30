@@ -101,6 +101,25 @@
             loadJournal();
             loadOverview();
         });
+        global.addEventListener('quicknote:draft-saved', function () {
+            loadJournal();
+        });
+        var noteStatus = 'published';
+        root.querySelectorAll('[data-note-status]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                noteStatus = btn.getAttribute('data-note-status') || 'published';
+                root.querySelectorAll('[data-note-status]').forEach(function (b) {
+                    var on = b === btn;
+                    b.classList.toggle('primary', on);
+                    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                });
+                var dateBar = root.querySelector('.agent-date-bar');
+                if (dateBar) dateBar.style.opacity = noteStatus === 'draft' ? '0.55' : '';
+                var di = document.getElementById('journal-date');
+                if (di) di.disabled = noteStatus === 'draft';
+                loadJournal();
+            });
+        });
 
         // ---------- 统一随记时间线（最新在前） ----------
         function renderJournal(entries) {
@@ -108,7 +127,7 @@
             if (!list) return;
             list.textContent = '';
             if (!entries || !entries.length) {
-                list.appendChild(el('p', 'agent-muted', '这一天还没有随记。点上方「+ 记一笔 / 语音」，或直接用手机底部「+」记一条。'));
+                list.appendChild(el('p', 'agent-muted', noteStatus === 'draft' ? '草稿箱里还没有未写完的随记。在弹窗里点「存草稿」就会出现在这里。' : '这一天还没有随记。点上方「+ 记一条随记」，或用手机底部「+」记一条。'));
                 return;
             }
             entries.forEach(function (entry) {
@@ -117,6 +136,7 @@
                 var meta = el('div', 'agent-item-meta');
                 meta.appendChild(el('span', '', (entry.recorded_local || '').slice(11) || ''));
                 meta.appendChild(el('span', 'agent-badge' + (entry.is_private ? ' private' : ''), entry.is_private ? '私密' : '公开'));
+                if (!entry.is_published) meta.appendChild(el('span', 'agent-badge', '草稿'));
                 if (entry.kind && entry.kind !== 'moment') meta.appendChild(el('span', '', { daily: '日结', review: '复盘', decision: '决定' }[entry.kind] || entry.kind));
                 if (entry.source === 'voice') meta.appendChild(el('span', '', '语音'));
                 if (entry.mood) meta.appendChild(el('span', '', entry.mood));
@@ -173,6 +193,19 @@
                     item.appendChild(cancelBtn);
                 });
                 ops.appendChild(editBtn);
+                if (!entry.is_published) {
+                    var finishBtn = el('button', 'agent-btn small primary', '记下');
+                    finishBtn.style.marginLeft = '6px';
+                    finishBtn.addEventListener('click', async function () {
+                        try {
+                            await api('/api/agent/journal/' + entry.id, 'PATCH', { is_published: true });
+                            toast('已记下这条随记');
+                            if (noteStatus === 'draft') { noteStatus = 'published'; }
+                            loadJournal();
+                        } catch (e) { toast(e.message, 'error'); }
+                    });
+                    ops.appendChild(finishBtn);
+                }
                 if (entry.origin === 'post' && entry.url) {
                     var detailLink = el('a', 'agent-btn small', '详情');
                     detailLink.href = entry.url;
@@ -190,12 +223,19 @@
         async function loadJournal() {
             var date = currentDateInput();
             try {
-                var data = await api(urls.journalUrl + '?date=' + encodeURIComponent(date) + '&desc=1');
+                var q = noteStatus === 'draft'
+                    ? '?status=draft&limit=100&desc=1'
+                    : '?date=' + encodeURIComponent(date) + '&desc=1&status=' + encodeURIComponent(noteStatus);
+                var data = await api(urls.journalUrl + q);
                 if (data.today) serverToday = data.today;
                 renderJournal(data.entries || []);
                 var label = document.getElementById('journal-count-label');
-                var d = date === serverToday ? ('今天（' + date.slice(5).replace('-', '月') + '日）') : date;
-                if (label) label.textContent = d + ' · 共 ' + (data.entries || []).length + ' 条';
+                if (noteStatus === 'draft') {
+                    if (label) label.textContent = '草稿箱 · 共 ' + (data.entries || []).length + ' 条草稿（点开「编辑」可修改并保存，点「记下」完成）';
+                } else {
+                    var d = date === serverToday ? ('今天（' + date.slice(5).replace('-', '月') + '日）') : date;
+                    if (label) label.textContent = d + ' · 共 ' + (data.entries || []).length + ' 条';
+                }
             } catch (e) {
                 toast(e.message, 'error');
             }

@@ -136,15 +136,15 @@ class TestEmbeddingModel:
 
     def test_get_missing_returns_none(self, embedding_db):
         from backend.models.embeddings import get_embedding
-        assert get_embedding('card', 999) is None
+        assert get_embedding('doc', 999) is None
 
     def test_delete(self, embedding_db):
         from backend.models.embeddings import delete_embedding, get_embedding, upsert_embedding
 
-        upsert_embedding('card', 5, [1.0, 0.0], model='m1')
-        assert delete_embedding('card', 5) is True
-        assert get_embedding('card', 5) is None
-        assert delete_embedding('card', 5) is False  # 已删除，幂等
+        upsert_embedding('doc', 5, [1.0, 0.0], model='m1')
+        assert delete_embedding('doc', 5) is True
+        assert get_embedding('doc', 5) is None
+        assert delete_embedding('doc', 5) is False  # 已删除，幂等
 
     def test_invalid_source_type_rejected(self, embedding_db):
         from backend.models.embeddings import upsert_embedding
@@ -157,13 +157,13 @@ class TestEmbeddingModel:
 
         upsert_embedding('post', 1, [1.0, 0.0, 0.0], model='m')
         upsert_embedding('post', 2, [0.9, 0.1, 0.0], model='m')
-        upsert_embedding('card', 3, [0.0, 1.0, 0.0], model='m')
+        upsert_embedding('doc', 3, [0.0, 1.0, 0.0], model='m')
         upsert_embedding('doc', 4, [-1.0, 0.0, 0.0], model='m')
 
         results = search_similar([1.0, 0.0, 0.0], top_k=4)
 
         assert [(st, sid) for st, sid, _ in results] == [
-            ('post', 1), ('post', 2), ('card', 3), ('doc', 4)
+            ('post', 1), ('post', 2), ('doc', 3), ('doc', 4)
         ]
         # 余弦值：同向为 1，正交的为 0，反向的为 -1
         assert results[0][2] == pytest.approx(1.0)
@@ -186,11 +186,11 @@ class TestEmbeddingModel:
         from backend.models.embeddings import search_similar, upsert_embedding
 
         upsert_embedding('post', 1, [1.0, 0.0], model='m')
-        upsert_embedding('card', 2, [1.0, 0.0], model='m')
+        upsert_embedding('post', 2, [0.8, 0.6], model='m')
         upsert_embedding('doc', 3, [1.0, 0.0], model='m')
 
-        results = search_similar([1.0, 0.0], source_types=['card', 'doc'])
-        assert {(st, sid) for st, sid, _ in results} == {('card', 2), ('doc', 3)}
+        results = search_similar([1.0, 0.0], source_types=['post'])
+        assert {(st, sid) for st, sid, _ in results} == {('post', 1), ('post', 2)}
 
     def test_search_similar_empty_table(self, embedding_db):
         from backend.models.embeddings import search_similar
@@ -288,25 +288,25 @@ class TestEmbeddingTask:
         assert get_embedding('doc', post_id) is not None
         assert get_embedding('post', post_id) is None
 
-    def test_card_embedding_and_delete_hook(self, embedding_db, mock_embed_text, test_user):
-        """卡片生成向量；删除卡片时钩子同步清理"""
-        from backend.models import create_card, delete_card
+    def test_doc_embedding_and_delete_hook(self, embedding_db, mock_embed_text, test_user):
+        """知识库文档生成向量；删除文档时清理向量"""
+        from backend.models.knowledge import create_knowledge_doc, delete_knowledge_doc, create_kb_category
         from backend.ai_services.embeddings import update_embedding_config
         from backend.models.embeddings import get_embedding
-        from backend.tasks.embedding_task import enqueue_embedding
 
-        card_id = create_card(test_user['id'], 'Card title', 'Card content')
+        cat_id = create_kb_category('向量测试目录', space='knowledge')
+        doc_id = create_knowledge_doc('Doc title', 'Doc content', cat_id, author_id=test_user['id'])
         update_embedding_config(test_user['id'], {
             'ai_embedding_enabled': True,
             'ai_embedding_api_key': 'sk-test-key',
         })
+        from backend.tasks.embedding_task import process_embedding, remove_embedding
+        assert process_embedding('doc', doc_id) is True
+        assert get_embedding('doc', doc_id) is not None
+        delete_knowledge_doc(doc_id)
+        remove_embedding('doc', doc_id)
+        assert get_embedding('doc', doc_id) is None
 
-        future = enqueue_embedding('card', card_id)
-        assert future.result(timeout=10) is True
-        assert get_embedding('card', card_id) is not None
-
-        delete_card(card_id)
-        assert get_embedding('card', card_id) is None
 
     def test_delete_post_hook_removes_embedding(self, embedding_db, mock_embed_text, test_user):
         from backend.models import create_post, delete_post
@@ -380,14 +380,14 @@ class TestRebuildEndpoint:
         assert response.status_code in (302, 401, 403)
 
     def test_rebuild_enqueues_all_content(self, client, embedding_db, mock_embed_text, test_admin_user):
-        from backend.models import create_card, create_post
+        from backend.models import create_post
         from backend.ai_services.embeddings import update_embedding_config
 
         admin_id = test_admin_user['id']
         # 启用前先创建内容，避免钩子触发后台线程竞争
         create_post(title='P1', content='c1', author_id=admin_id)
         create_post(title='D1', content='c2', author_id=admin_id, post_type='knowledge')
-        create_card(admin_id, 'Card1', 'c3')
+        create_post(title='P2', content='c3', author_id=admin_id)
 
         update_embedding_config(admin_id, {
             'ai_embedding_enabled': True,

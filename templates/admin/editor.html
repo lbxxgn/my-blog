@@ -16,11 +16,11 @@
 <div class="container admin-editor">
     <h2>{% if post %}编辑文章{% else %}新建文章{% endif %}</h2>
 
-    <!-- 草稿恢复提示 -->
+    <!-- 未提交修改恢复提示 -->
     <div id="draftRecovery" class="draft-recovery u-hidden" >
         <div class="draft-recovery-content">
             <span class="recovery-icon">💾</span>
-            <span class="recovery-text">发现较新的草稿，需要时可以恢复。</span>
+            <span class="recovery-text">发现未提交的自动保存修改，需要时可以恢复到编辑框。</span>
             <div class="recovery-actions">
                 <button type="button" class="btn btn-sm btn-primary" data-editor-action="recover">恢复</button>
                 <button type="button" class="btn btn-sm btn-secondary" data-editor-action="discard">忽略</button>

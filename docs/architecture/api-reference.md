@@ -799,24 +799,9 @@ GET /api/review/weekly/status
 
 ---
 
-## ⚡ 卡片 API
+## ⚡ 卡片 API（已下线）
 
-### 创建卡片（Session 版）
-
-```http
-POST /knowledge_base/api/cards
-```
-
-**需要认证**: 是（登录）；**CSRF**: 需要（`X-CSRFToken` 头）
-
-**请求体：**
-```json
-{"title": "可选标题", "content": "正文（必需）", "source_url": "可选来源链接"}
-```
-
-**响应：** `201 {"id": 5}`（卡片 `source='share'`，`status='idea'`）
-
-**错误响应：** 未登录 401；缺 content 400
+> 自迁移 `040` 统一内容模型起，`/knowledge_base/api/cards`、`/api/cards`、`/api/card/*` 及卡片合并/转文章接口已全部移除（返回 `404`）。浏览器扩展采集内容统一进入知识库，见下方「知识库 API（扩展采集）」。
 
 ---
 
@@ -866,10 +851,10 @@ GET /admin/users
 
 ---
 
-## 📚 知识库API（旧版插件/卡片 API）
+## 📚 知识库 API（扩展采集）
 
 > 注意：以下端点的规范路径在 `/knowledge_base` 前缀下，其中浏览器扩展端点已豁免 CSRF 保护（使用 API Key 认证）。
-> 兼容旧客户端，`app.py` 另外注册了**根路径别名**（`/api/plugin/*`、`/api/cards/*` 等），当前浏览器扩展/Safari 扩展即调用根路径。两种路径均可使用。
+> 兼容旧客户端，另外提供**根路径别名** `/api/plugin/validate`、`/api/plugin/submit`、`/api/plugin/recent`，当前浏览器扩展/Safari 扩展即调用根路径。原 `/api/cards/*`、`/api/plugin/sync-annotations`、`/api/plugin/annotations` 已下线（404）。
 
 ### 浏览器扩展 API
 
@@ -891,96 +876,52 @@ POST /knowledge_base/api/plugin/validate
 
 密钥无效或缺失时返回 `401`：`{"success": false, "error": "Invalid or missing API key"}`
 
-#### 提交卡片/文章
+#### 提交网页采集到知识库
 
 ```http
 POST /knowledge_base/api/plugin/submit
 ```
 
-**认证**: API Key 或 Session
+**认证**: API Key（`X-API-Key` 请求头）或 Session
 
 **请求参数：**
 ```json
 {
   "title": "页面标题",
-  "content": "内容或选中文本",
-  "source_url": "https://example.com",
-  "url": "https://example.com",
+  "content": "选中文本或正文（支持纯文本 / Markdown / HTML，入库统一为 Markdown）",
+  "source_url": "https://example.com/page",
   "tags": ["tag1", "tag2"],
+  "remark": "可选备注",
+  "category_id": null,
+  "dedupe_mode": "merge",
   "annotation_type": "capture"
 }
 ```
 
-- `create_as_post` 默认为 `false`：保存为知识库卡片（进入 `cards` 表，可在「最近捕获」中立即看到，不会公开发表）。
-- 显式传 `"create_as_post": true` 时保存为**未发布、私密的「转载」文章草稿**（默认绝不自动公开），需作者在后台确认后手动发布。
-
-**响应示例（默认卡片模式）：**
-```json
-{
-  "success": true,
-  "card_id": 123,
-  "type": "card",
-  "message": "已保存到知识库卡片"
-}
-```
-
-#### 同步标注
-
-```http
-POST /knowledge_base/api/plugin/sync-annotations
-```
-
-**认证**: API Key 或 Session
-
-**请求参数：**
-```json
-{
-  "url": "https://example.com",
-  "annotations": [
-    {
-      "url": "https://example.com",
-      "selection": "选中的文本",
-      "text": "高亮文本",
-      "xpath": "/html/body/p[1]",
-      "color": "yellow",
-      "note": "笔记",
-      "annotation_type": "highlight"
-    }
-  ]
-}
-```
-
-**颜色选项:** yellow, blue, green, pink, orange, purple
-**类型选项:** highlight, note, bookmark
-
-#### 获取页面标注
-
-```http
-GET /knowledge_base/api/plugin/annotations?url={url}
-```
-
-**认证**: API Key 或 Session
+- 默认直接进入知识库分类「资料卡片（外部收藏素材）」（`space='knowledge'`，固定 slug `external-collections` 定位；也可传 `category_id` 指定其他知识库空间分类）。
+- 来源网址写入独立的 `posts.source_url` 列（自动去掉 `#锚点`），`tags` 写入正式标签关联；不会进入公开博客。
+- **同 URL 合并**：默认 `dedupe_mode="merge"`，同一网页再次采集会追加到已有的同 `source_url` 知识库文档（优先目标目录，已被用户移动到其他知识库目录的文档也继续在原处追加，且绝不覆盖已有标题与正文；完全相同的选段幂等不重复追加）。传 `"dedupe_mode": "new"` 可每次新建一篇。
+- 旧参数 `create_as_post` 已废弃：即便传 `true` 也统一落入知识库，并在响应 `deprecated` 字段中说明。
 
 **响应示例：**
 ```json
 {
   "success": true,
-  "annotations": [
-    {
-      "id": 1,
-      "annotation_text": "选中的文本",
-      "xpath": "/html/body/p[1]",
-      "color": "yellow",
-      "note": "笔记",
-      "annotation_type": "highlight",
-      "created_at": "2026-03-19T10:00:00"
-    }
-  ],
-  "count": 1
+  "id": 123,
+  "doc_id": 123,
+  "type": "knowledge",
+  "content_kind": "knowledge",
+  "url": "/knowledge/doc/123",
+  "category_id": 45,
+  "category_name": "资料卡片（外部收藏素材）",
+  "created": true,
+  "merged": false,
+  "is_published": true,
+  "message": "已保存到知识库「资料卡片（外部收藏素材）」"
 }
 ```
 
-#### 获取最近捕获
+#### 获取最近采集
 
 ```http
 GET /knowledge_base/api/plugin/recent?limit={10}
@@ -988,24 +929,28 @@ GET /knowledge_base/api/plugin/recent?limit={10}
 
 **认证**: API Key 或 Session
 
-**响应示例：**
+**响应示例：** `items` 为最新知识库采集文档列表（同时提供 `cards` 别名兼容未刷新的旧版扩展弹窗）。
 ```json
 {
   "success": true,
-  "cards": [
+  "items": [
     {
-      "id": 1,
+      "id": 123,
+      "doc_id": 123,
       "title": "标题",
-      "content": "内容",
+      "content": "干净正文 Markdown",
       "tags": ["tag1"],
-      "status": "idea",
-      "source": "plugin",
-      "created_at": "2026-03-19T10:00:00"
+      "source_url": "https://example.com/page",
+      "category_id": 45,
+      "url": "/knowledge/doc/123",
+      "created_at": "2026-12-30 07:00:00"
     }
   ],
-  "count": 10
+  "cards": [],
+  "count": 1
 }
 ```
+（注：上例 `"cards": []` 为紧凑示意，实际返回与 `items` 内容相同。）
 
 #### 已弃用的页面路由
 
@@ -1013,113 +958,7 @@ GET /knowledge_base/api/plugin/recent?limit={10}
 
 - `GET /knowledge_base/timeline` → 重定向到 `/knowledge/`
 - `GET /knowledge_base/incubator` → 重定向到 `/knowledge/`
-- `GET/POST /knowledge_base/quick-note` → GET 重定向到 `/knowledge/`，POST 仍可创建笔记（但不推荐）
-
-### 卡片管理 API
-
-#### 获取卡片列表
-
-```http
-GET /knowledge_base/api/cards?status={idea}&limit={20}
-```
-
-**需要认证**: 是
-
-**查询参数：**
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| status | string | 筛选状态：idea/incubating/draft |
-| limit | int | 返回数量 |
-
-#### 获取卡片详情
-
-```http
-GET /knowledge_base/api/cards/{card_id}
-```
-
-#### 更新卡片
-
-```http
-PUT /knowledge_base/api/cards/{card_id}
-```
-
-**请求参数：**
-```json
-{
-  "title": "新标题",
-  "content": "新内容",
-  "status": "incubating"
-}
-```
-
-#### 删除卡片
-
-```http
-DELETE /knowledge_base/api/cards/{card_id}
-```
-
-#### 卡片状态转换
-
-```http
-PUT /knowledge_base/api/cards/{card_id}/status
-```
-
-**请求参数：**
-```json
-{
-  "status": "incubating"
-}
-```
-
-#### 合并卡片
-
-```http
-POST /knowledge_base/api/cards/merge
-```
-
-**请求参数：**
-```json
-{
-  "card_ids": [1, 2, 3],
-  "action": "create_post",
-  "post_id": null
-}
-```
-
-#### AI生成卡片标签
-
-```http
-POST /knowledge_base/api/cards/generate-tags
-```
-
-**请求参数：**
-```json
-{
-  "card_id": 123
-}
-```
-
-#### AI合并卡片
-
-```http
-POST /knowledge_base/api/cards/ai-merge
-```
-
-**请求参数：**
-```json
-{
-  "card_ids": [1, 2, 3],
-  "merge_style": "comprehensive"
-}
-```
-
-#### 转换为文章
-
-```http
-POST /knowledge_base/api/card/{card_id}/convert-to-post
-```
-
----
+- `GET/POST /knowledge_base/quick-note` → GET 重定向到日常随记页 `/agent`；POST 兼容创建一条日常随记（`posts(type='note')`，默认私密），JSON 返回 `post_id` 与 `/post/<id>` 链接
 
 ## 📖 知识空间 API
 
