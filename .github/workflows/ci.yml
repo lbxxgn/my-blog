@@ -132,6 +132,12 @@ jobs:
       - name: Audit Python dependencies
         run: |
           python -m pip install --upgrade pip pip-audit
-          # 临时例外：项目未使用 ImageMath；PyPI 尚未发布修复版 13.1.0，发布后升级并移除此项。
+          # 临时例外 1：项目未使用 ImageMath；PyPI 尚未发布修复版 13.1.0，发布后升级并移除此项。
           # https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9
-          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+          # 临时例外 2：该公告仅影响 bleach.linkify(..., parse_email=True)，项目只做 bleach.clean 清洗、
+          # 从不调用 linkify（tests/tooling/test_dependency_audit_exemptions.py 守护）；PyPI 最新 6.4.0
+          # 仍在受影响范围内、尚无修复版，官方发布后升级 bleach 并移除此项。
+          # https://github.com/mozilla/bleach/security/advisories/GHSA-g75f-g53v-794x
+          pip-audit -r requirements.txt \
+            --ignore-vuln CVE-2026-137940 \
+            --ignore-vuln GHSA-g75f-g53v-794x
