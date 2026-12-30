@@ -53,7 +53,7 @@ from flask_wtf.csrf import CSRFProtect
 # =============================================================================
 # 装配层导入
 # =============================================================================
-from backend.bootstrap.admin_user import create_admin_user
+from backend.bootstrap.admin_user import create_admin_user, ensure_admin_user_initialized
 from backend.bootstrap.assets import (
     init_asset_manager,
     register_asset_maintenance,
@@ -136,6 +136,7 @@ def create_app(config_overrides=None):
     apply_defaults(app, config_overrides)
     init_extensions(app, csrf, limiter, cache)
     run_startup_migrations(app)
+    ensure_admin_user_initialized(app)
 
     register_context_processors(app, vite_asset)
     if app.config.get('SETUP_LOGGING', True):
