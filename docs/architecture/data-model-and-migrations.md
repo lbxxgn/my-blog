@@ -92,12 +92,16 @@
 - `tags`（`name UNIQUE`）+ `post_tags`（`post_id, tag_id` 联合主键）：博客、知识库与随记共用标签；分类按空间各自使用 `categories`（`parent_id`、`space`、`sort_order`）。
 - `note_links`：`source_post_id, target_post_id`（`UNIQUE(source_post_id, target_post_id)`，双向各查一次），用于 `get_full_document` 返回 `linked_notes`。
 - `post_revisions`：文章修订历史快照（含 `tags_json`），`create_post_revision` 每次保存/AI 修改前自动写并只保留最近 100 条。
-- `drafts`：多设备草稿同步表（迁移 `014` 修正唯一索引支持多设备草稿）。
+- `drafts`：编辑器自动保存暂存快照表（内部防丢稿机制，表保留；仅存绑定已有 `post_id` 的未提交快照，不出现在任何草稿/内容列表中。业务「草稿」只是 `posts.is_published = 0` 的状态）。
 
-### 2. 卡片与批注
+### 2. 内容类型与已废弃表清理（迁移 040）
 
-- `cards`：采集与想法卡片（`user_id, title, content, status, source, tags...`）。
-- `card_annotations`：网页高亮批注（`id, user_id, card_id, source_url NOT NULL, annotation_text, xpath, color, note, annotation_type, created_at, updated_at`）。索引 `idx_annotations_user_url(user_id, source_url)`。`card_annotations.user_id` 直接作为权限归属，智能体检索和工具严格按 `user_id` 过滤。
+统一内容模型收敛为三种类型，全部存于 `posts` 表（`post_type` + `type` 组合锁定）：
+- 正常文章：`post_type='blog' AND type='post'`（对外 `content_kind='article'`）。
+- 日常随记：`post_type='blog' AND type='note'`，默认 `access_level='private'`（`content_kind='note'`）。早期 `journal_entries` 历史速记已由迁移 `040` 无损迁入 `posts(type='note')` 并删除旧表。
+- 知识库文档（含浏览器扩展采集）：`post_type='knowledge' AND type='post'`（`content_kind='knowledge'`），来源网址存独立列 `posts.source_url`，标签走 `post_tags`。扩展采集默认进入知识库分类「资料卡片（外部收藏素材）」（固定 `slug='external-collections'` 定位，同 URL 合并追加）。
+
+迁移 `040` 已物理删除 `cards` 与 `card_annotations` 表（卡片数据不保留，迁移前自动生成 SQLite 整库备份与卡片 JSON 冷备到数据库同级 `backups/` 目录），并清理死列 `posts.source_card_ids`、`posts.parent_note_id`。
 
 ### 3. 伴侣与长期理解（`companion_*`）
 
@@ -180,11 +184,8 @@ WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'running');
 
 | 来源表 | rowid 公式 | 反解类型（`_rowid_to_ref`） |
 |---|---|---|
-| `posts`（文章/随记/知识库） | `id`（0 起） | `('post', id)` |
-| `journal_entries` | `100_000_000 + id` | `('journal', id)` |
-| `cards` | `200_000_000 + id` | `('card', id)` |
-| `card_annotations` | `300_000_000 + id` | `('annotation', id)` |
+| `posts`（文章/日常随记/知识库文档） | `id`（0 起） | `('post', id)` |
 
 - **触发器命名**：`trg_agent_fts_<table>_<insert|update|delete>`。
-- **一致性管理**：`036` 的 `TRIGGERS` 列表和 `_drop_existing` 已经统一包含 `card_annotations` 三个触发器（`038` 为已应用过 `036` 的老库补建/重建同样名字的批注触发器），因此任何时候重跑 `036.migrate()` 都会先清干净全部 12 个触发器再按当前分词器能力重建或清空，**不会出现 FTS 表已删但触发器还在导致写入报错的情况**（有专门测试 `tests/services/test_search_fts_fallback.py` 覆盖三种分词器状态与重跑场景）。
+- **触发器与偏移清理**：迁移 `040` 删除了 `journal_entries`、`cards`、`card_annotations` 对应的全部触发器并清除 `rowid >= 100_000_000` 的历史索引行，此后 `agent_search_fts` 只索引 `posts` 表。若手工重跑 `036.migrate()`，其按 `table_exists` 判断的逻辑也只会为仍存在的 `posts` 表建 3 个触发器。
 - **检索时的分词器缓存**：`search.py` 的 `_FTS_MODE_CACHE` 缓存 `trigram`/`unicode61`/`none` 30 秒；若 `agent_search_fts` 表不存在则返回 `none` 直接跳过 FTS 查询。

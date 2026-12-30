@@ -24,7 +24,7 @@ __all__ = [
     'search_similar',
 ]
 
-SOURCE_TYPES = ('post', 'card', 'doc', 'journal')
+SOURCE_TYPES = ('post', 'doc')
 
 # 进程内向量缓存：避免每次查询都从 SQLite 读取并反序列化全部 BLOB。
 # 仍为线性扫描，但把 DB IO/反序列化从每次查询降为仅在数据变化时一次。

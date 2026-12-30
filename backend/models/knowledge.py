@@ -1,7 +1,7 @@
 """
 Knowledge Base Model Functions
 
-知识库：树形分类与文档管理，以及博客/卡片到知识库的沉淀。
+知识库：树形分类与文档管理，以及博客到知识库的沉淀、扩展采集默认目录。
 """
 
 import sqlite3
@@ -10,8 +10,11 @@ from datetime import datetime, timezone
 from .db import get_db_context, _safe_delete_post_fts
 from .posts import create_post, get_post_by_id
 from .tags import set_post_tags, get_post_tags
-from .cards import get_card_by_id, delete_card
 from .revisions import create_post_revision
+
+EXTENSION_CATEGORY_SLUG = 'external-collections'
+EXTENSION_CATEGORY_NAME = '资料卡片（外部收藏素材）'
+EXTENSION_CATEGORY_SETTING_KEY = 'kb_extension_category_id'
 
 __all__ = [
     'get_kb_categories',
@@ -40,7 +43,10 @@ __all__ = [
     'precipitate_post_to_knowledge',
     'get_knowledge_doc_by_source_post_id',
     'get_blog_post_by_source_doc_id',
-    'archive_card_to_knowledge',
+    'get_or_create_extension_category',
+    'EXTENSION_CATEGORY_SLUG',
+    'EXTENSION_CATEGORY_NAME',
+    'EXTENSION_CATEGORY_SETTING_KEY',
 ]
 
 
@@ -208,7 +214,7 @@ def get_doc_count_by_category(category_id):
 # -----------------------------------------------------------------------------
 
 def create_knowledge_doc(title, content, category_id, tag_names=None, sort_order=0,
-                         source_post_id=None, is_published=True, author_id=None):
+                         source_post_id=None, is_published=True, author_id=None, source_url=None):
     """创建知识库文档（Markdown 内容，post_type='knowledge'）"""
     post_id = create_post(
         title=title,
@@ -217,7 +223,8 @@ def create_knowledge_doc(title, content, category_id, tag_names=None, sort_order
         category_id=category_id,
         author_id=author_id,
         type='post',
-        post_type='knowledge'
+        post_type='knowledge',
+        source_url=source_url,
     )
     if post_id and tag_names:
         set_post_tags(post_id, tag_names)
@@ -372,7 +379,9 @@ def search_knowledge_docs(query, viewer_id=None, viewer_role=None, page=1, per_p
     where = ["posts.post_type = 'knowledge'", 'posts.deleted_at IS NULL',
              "(posts.title LIKE ? ESCAPE '\\' OR posts.content LIKE ? ESCAPE '\\')"]
     like = f'%{escape_like(query)}%'
-    params = [like, like] + visibility_params
+    # 参数顺序必须与 where 子句占位符顺序严格一致（先 where 列表参数，最后追加 visibility_params）；
+    # 旧实现把 visibility_params 提前拼接，导致同时传 category_id 与非管理员 viewer_id 时参数交叉错绑。
+    params = [like, like]
     if category_id:
         where.append('posts.category_id = ?')
         params.append(category_id)
@@ -381,16 +390,17 @@ def search_knowledge_docs(query, viewer_id=None, viewer_role=None, page=1, per_p
     elif status == 'draft':
         where.append('posts.is_published = 0')
     where_clause = ' AND '.join(where) + visibility_sql
+    final_params = params + visibility_params
     offset = max(0, (page - 1) * per_page)
     with get_db_context() as conn:
-        total = conn.execute(f'SELECT COUNT(*) AS cnt FROM posts WHERE {where_clause}', params).fetchone()['cnt']
+        total = conn.execute(f'SELECT COUNT(*) AS cnt FROM posts WHERE {where_clause}', final_params).fetchone()['cnt']
         rows = conn.execute(f'''
             SELECT posts.*, categories.name AS category_name
             FROM posts LEFT JOIN categories ON posts.category_id = categories.id
             WHERE {where_clause}
             ORDER BY COALESCE(posts.updated_at, posts.created_at) DESC
             LIMIT ? OFFSET ?
-        ''', params + [per_page, offset]).fetchall()
+        ''', final_params + [per_page, offset]).fetchall()
     return {
         'posts': [dict(row) for row in rows],
         'total': total,
@@ -562,24 +572,73 @@ def precipitate_post_to_knowledge(post_id, category_id, tag_names=None):
     return new_doc_id
 
 
-def archive_card_to_knowledge(card_id, category_id, tag_names=None):
-    """将卡片归档到知识库目录（转为知识库文档）"""
-    card = get_card_by_id(card_id)
-    if not card:
-        return None
-    content = html_to_markdown(card.get('content', ''))
-    if tag_names is None:
-        tag_names = card.get('tags') if isinstance(card.get('tags'), list) else []
-    doc_id = create_knowledge_doc(
-        title=card.get('title') or '未命名',
-        content=content,
-        category_id=category_id,
-        tag_names=tag_names,
-        author_id=card.get('user_id')
-    )
-    if doc_id:
-        delete_card(card_id)
-    return doc_id
+def get_or_create_extension_category():
+    """获取或创建浏览器扩展采集的默认知识库分类。
+
+    以固定 slug（external-collections）定位，用户在界面重命名分类不影响归档；
+    严格限定 space='knowledge'，避免与博客同名分类串台（categories.name 全局唯一）。
+    """
+    from .site_settings import get_site_setting, set_site_setting
+
+    cached_id = None
+    try:
+        raw = get_site_setting(EXTENSION_CATEGORY_SETTING_KEY)
+        cached_id = int(raw) if raw else None
+    except (TypeError, ValueError):
+        cached_id = None
+
+    with get_db_context() as conn:
+        if cached_id:
+            row = conn.execute(
+                "SELECT * FROM categories WHERE id = ? AND space = 'knowledge'",
+                (cached_id,),
+            ).fetchone()
+            if row:
+                return dict(row)
+
+        row = conn.execute(
+            "SELECT * FROM categories WHERE slug = ? AND space = 'knowledge' ORDER BY id LIMIT 1",
+            (EXTENSION_CATEGORY_SLUG,),
+        ).fetchone()
+        if row:
+            category_id = row['id']
+        else:
+            row = conn.execute(
+                "SELECT * FROM categories WHERE name = ? AND space = 'knowledge' ORDER BY id LIMIT 1",
+                (EXTENSION_CATEGORY_NAME,),
+            ).fetchone()
+            if row:
+                category_id = row['id']
+                try:
+                    conn.execute(
+                        "UPDATE categories SET slug = ? WHERE id = ? AND (slug IS NULL OR slug = '')",
+                        (EXTENSION_CATEGORY_SLUG, category_id),
+                    )
+                    conn.commit()
+                except sqlite3.IntegrityError:
+                    pass
+            else:
+                name = EXTENSION_CATEGORY_NAME
+                suffix = 2
+                while conn.execute('SELECT 1 FROM categories WHERE name = ?', (name,)).fetchone():
+                    name = f'{EXTENSION_CATEGORY_NAME} {suffix}'
+                    suffix += 1
+                cursor = conn.execute('''
+                    INSERT INTO categories (name, parent_id, space, slug, description, sort_order)
+                    VALUES (?, NULL, 'knowledge', ?, ?, -100)
+                ''', (name, EXTENSION_CATEGORY_SLUG, '浏览器扩展采集的外部网页与选段素材'))
+                category_id = cursor.lastrowid
+                conn.commit()
+
+        row = conn.execute('SELECT * FROM categories WHERE id = ?', (category_id,)).fetchone()
+
+    if not row:
+        raise RuntimeError('无法获取或创建扩展采集默认分类')
+    try:
+        set_site_setting(EXTENSION_CATEGORY_SETTING_KEY, str(category_id))
+    except Exception:
+        pass
+    return dict(row)
 
 
 # ==================== Embedding 钩子（best-effort，绝不阻断写路径） ====================

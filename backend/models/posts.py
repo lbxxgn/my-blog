@@ -30,7 +30,46 @@ __all__ = [
     'get_adjacent_posts',
     'post_listing_visibility',
     'sanitize_posts_for_viewer',
+    'get_content_kind',
+    'get_lifecycle_status',
+    'validate_post_category_space',
 ]
+
+_VALID_BLOG_TYPES = ('post', 'note')
+
+
+def get_content_kind(row):
+    """对外统一内容类型：'article'（文章）/ 'note'（日常随记）/ 'knowledge'（知识库文档）。"""
+    if not row:
+        return 'article'
+    post_type = row.get('post_type') if hasattr(row, 'get') else None
+    type_ = row.get('type') if hasattr(row, 'get') else None
+    if post_type == 'knowledge':
+        return 'knowledge'
+    return 'note' if type_ == 'note' else 'article'
+
+
+def get_lifecycle_status(row):
+    """生命周期状态（草稿只是一种状态）：draft / scheduled / published。"""
+    if not row:
+        return 'draft'
+    getter = row.get if hasattr(row, 'get') else lambda k, d=None: None
+    if getter('is_published'):
+        return 'published'
+    return 'scheduled' if getter('publish_at') else 'draft'
+
+
+def validate_post_category_space(cursor, category_id, post_type):
+    """知识库文档只能挂 space='knowledge' 的分类，防止挂到博客分类下在知识库树中消失。"""
+    if category_id is None or post_type != 'knowledge':
+        return
+    cursor.execute('SELECT space FROM categories WHERE id = ?', (category_id,))
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError(f'分类不存在: {category_id}')
+    space = row['space'] or 'blog'
+    if space != 'knowledge':
+        raise ValueError('知识库文档的分类必须属于知识库空间（space=knowledge）')
 
 
 _PASSWORD_HASH_PREFIXES = ('scrypt:', 'pbkdf2:')
@@ -55,7 +94,7 @@ def verify_access_password(stored, provided):
     return hmac.compare_digest(stored, str(provided))
 
 
-def create_post(title, content, is_published=False, category_id=None, author_id=None, access_level='public', access_password=None, type='post', post_type='blog', content_format='html', dedupe=True):
+def create_post(title, content, is_published=False, category_id=None, author_id=None, access_level='public', access_password=None, type='post', post_type='blog', content_format='html', dedupe=True, source_url=None):
     """
     创建新文章
 
@@ -79,8 +118,20 @@ def create_post(title, content, is_published=False, category_id=None, author_id=
         - 触发器已禁用，手动维护索引
         - 包含60秒内重复内容防重保护
     """
+    post_type = post_type or 'blog'
+    if post_type not in ('blog', 'knowledge'):
+        raise ValueError(f'非法 post_type: {post_type!r}')
+    if post_type == 'knowledge':
+        type = 'post'
+    elif (type or 'post') not in _VALID_BLOG_TYPES:
+        raise ValueError(f'非法博客内容 type: {type!r}')
+    else:
+        type = type or 'post'
+
     with get_db_context() as conn:
         cursor = conn.cursor()
+
+        validate_post_category_space(cursor, category_id, post_type)
 
         # 防重保护：同一作者60秒内发布相同标题+内容的文章，返回已有文章ID
         if dedupe and author_id is not None:
@@ -96,8 +147,8 @@ def create_post(title, content, is_published=False, category_id=None, author_id=
                 return existing['id']
 
         cursor.execute(
-            'INSERT INTO posts (title, content, is_published, category_id, author_id, access_level, access_password, type, post_type, content_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (title, content, is_published, category_id, author_id, access_level, hash_access_password(access_password), type, post_type, content_format or 'html')
+            'INSERT INTO posts (title, content, is_published, category_id, author_id, access_level, access_password, type, post_type, content_format, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (title, content, is_published, category_id, author_id, access_level, hash_access_password(access_password), type, post_type, content_format or 'html', (source_url or '').strip() or None)
         )
         post_id = cursor.lastrowid
 
@@ -109,7 +160,7 @@ def create_post(title, content, is_published=False, category_id=None, author_id=
         _enqueue_companion_analysis(post_id, author_id)
         return post_id
 
-def update_post(post_id, title, content, is_published, category_id=None, access_level=None, access_password=None, type=None, content_format=None):
+def update_post(post_id, title, content, is_published, category_id=None, access_level=None, access_password=None, type=None, content_format=None, source_url=None):
     """
     Update an existing post
 
@@ -160,6 +211,12 @@ def update_post(post_id, title, content, is_published, category_id=None, access_
             cursor.execute(
                 'UPDATE posts SET content_format = ? WHERE id = ?',
                 (content_format, post_id)
+            )
+
+        if source_url is not None:
+            cursor.execute(
+                'UPDATE posts SET source_url = ? WHERE id = ?',
+                (str(source_url).strip() or None, post_id)
             )
 
         # Manually update FTS (triggers are disabled)
@@ -291,6 +348,8 @@ def get_all_posts(include_drafts=False, page=1, per_page=20, category_id=None, t
         cursor.execute(query, params + [per_page, offset])
 
         posts = [dict(row) for row in cursor.fetchall()]
+        for _p in posts:
+            _p['content_kind'] = get_content_kind(_p)
 
         return {
             'posts': posts,
@@ -441,6 +500,8 @@ def get_all_posts_cursor(cursor_time=None, per_page=20, include_drafts=False, ca
         cursor.execute(query, params)
         rows = cursor.fetchall()
         posts = [dict(row) for row in rows[:per_page]]  # Only return requested amount
+        for _p in posts:
+            _p['content_kind'] = get_content_kind(_p)
         has_more = len(rows) > per_page
 
         # 复合游标：时间 + id，保证同秒多篇文章翻页不漏
@@ -476,7 +537,11 @@ def get_post_by_id(post_id, include_deleted=False):
             WHERE posts.id = ?''' + deleted_clause + '''
         ''', (post_id,))
         post = cursor.fetchone()
-        return dict(post) if post else None
+        if not post:
+            return None
+        data = dict(post)
+        data['content_kind'] = get_content_kind(data)
+        return data
 
 def get_adjacent_posts(post_id):
     """
@@ -488,7 +553,7 @@ def get_adjacent_posts(post_id):
     """
     with get_db_context() as conn:
         cursor = conn.cursor()
-        base_where = "is_published = 1 AND post_type = 'blog' AND access_level = 'public' AND deleted_at IS NULL"
+        base_where = "is_published = 1 AND post_type = 'blog' AND type = 'post' AND access_level = 'public' AND deleted_at IS NULL"
         cursor.execute(f'''
             SELECT id, title FROM posts
             WHERE id < ? AND {base_where}
