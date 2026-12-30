@@ -158,6 +158,39 @@ class TestAdminFiltersAndTaxonomy:
         assert 'name="status"' in page
         assert 'name="q"' in page
 
+    def test_dashboard_filter_survives_bare_return_and_clears_on_reset(self, client, temp_db, test_admin_user):
+        from backend.models import create_post
+        create_post('Filter keep target', 'body', True, None, test_admin_user['id'])
+        _login(client, test_admin_user)
+
+        assert client.get('/admin?q=Filter+keep&status=published').status_code == 200
+
+        # 从详情页返回/点侧栏「文章」到裸 /admin 时，自动还原上一次筛选
+        resp = client.get('/admin')
+        assert resp.status_code == 302
+        assert 'q=Filter+keep' in resp.headers['Location']
+        assert 'status=published' in resp.headers['Location']
+
+        # 显式重置后不再还原
+        reset_resp = client.get('/admin?reset=1')
+        assert reset_resp.status_code == 302
+        assert reset_resp.headers['Location'].rstrip('/').endswith('/admin')
+        assert client.get('/admin').status_code == 200
+
+    def test_dashboard_detail_and_editor_have_back_to_filtered_list(self, client, temp_db, test_admin_user):
+        from backend.models import create_post
+        post_id = create_post('Back link target', 'body', True, None, test_admin_user['id'])
+        _login(client, test_admin_user)
+
+        client.get('/admin?q=Back+link')
+        detail = client.get(f'/post/{post_id}').get_data(as_text=True)
+        assert '返回管理' in detail
+        assert '/admin?q=Back+link' in detail
+
+        editor = client.get(f'/admin/edit/{post_id}').get_data(as_text=True)
+        assert '返回文章管理' in editor
+        assert '/admin?q=Back+link' in editor
+
     def test_category_rename_and_merge(self, client, temp_db, test_admin_user):
         from backend.models import create_category, create_post, get_category_by_id
         source = create_category('OldCat')

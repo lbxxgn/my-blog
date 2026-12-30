@@ -1,3 +1,36 @@
+// 记住/恢复文章管理列表的滚动位置：从详情页返回或刷新后回到原来的阅读位置
+(function () {
+    const key = 'adminListScroll:' + window.location.pathname + window.location.search;
+
+    window.addEventListener('pagehide', function () {
+        try {
+            sessionStorage.setItem(key, JSON.stringify({ y: window.scrollY, t: Date.now() }));
+        } catch (error) { /* 隐私模式下不可写，忽略 */ }
+    });
+
+    function restoreScroll() {
+        let saved = null;
+        try {
+            saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+        } catch (error) {
+            saved = null;
+        }
+        if (!saved || typeof saved.y !== 'number' || Date.now() - saved.t > 5 * 60 * 1000) return;
+        sessionStorage.removeItem(key);
+        if (saved.y > 0) {
+            window.requestAnimationFrame(function () {
+                window.scrollTo(0, saved.y);
+            });
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', restoreScroll);
+    } else {
+        restoreScroll();
+    }
+})();
+
 // 管理后台仪表盘页面脚本（由模板内联 JS 外置而来）
 let selectedPosts = new Set();
 let selectionScope = 'page'; // page=当前页手工选择；filter=当前筛选结果全选
@@ -267,7 +300,9 @@ function updateBatchActions() {
     const checkedVisible = visibleCheckboxes.filter(checkbox => checkbox.checked).length;
 
     if (batchActionsBar) {
-        batchActionsBar.style.display = selectedPosts.size > 0 ? 'flex' : 'none';
+        // 用悬浮工具条代替在表格上方插入/移除节点，勾选时下方列表不再整体下移
+        batchActionsBar.classList.toggle('is-visible', selectedPosts.size > 0);
+        batchActionsBar.setAttribute('aria-hidden', selectedPosts.size > 0 ? 'false' : 'true');
     }
     if (selectedCount) {
         selectedCount.textContent = selectedPosts.size;

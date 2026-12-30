@@ -207,6 +207,10 @@ body.liquid-glass.dark-theme::before {
     transition: transform 0.4s var(--transition-smooth), background-color 0.3s ease, box-shadow 0.3s ease;
 }
 
+.liquid-glass > header.header-hidden {
+    transform: translateY(calc(-100% - 24px));
+}
+
 .liquid-glass > header::before {
     content: "";
     position: absolute;

@@ -114,6 +114,21 @@
 /* ===== Management hierarchy ===== */
 .admin-dashboard .dashboard-header {
     margin-bottom: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.dashboard-header-actions {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    flex-shrink: 0;
+}
+
+.dashboard-header h2 {
+    margin: 0;
 }
 
 .dashboard-subtitle {
@@ -126,18 +141,155 @@
     flex-shrink: 0;
 }
 
-.filter-advanced summary::-webkit-details-marker {
-    display: none;
-}
-
-/* ===== Filter Bar ===== */
+/* 筛选栏固定高度与宽度，展开「更多筛选」时不再把下方表格推得跳动 */
 .filter-bar {
     margin-bottom: 1rem;
     padding: 1rem;
     background: var(--code-bg);
     border-radius: 10px;
+    box-sizing: border-box;
 }
 
+.filter-bar .form-select {
+    width: 100%;
+    min-height: 38px;
+    box-sizing: border-box;
+}
+
+.filter-advanced summary {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: .8125rem;
+    list-style: none;
+    user-select: none;
+}
+
+.filter-advanced summary:hover {
+    color: var(--heading-color);
+}
+
+/* 表格列宽固定，避免异步数据/状态文案变化造成横向抖动 */
+.posts-table {
+    table-layout: fixed;
+}
+
+.posts-table th:nth-child(1),
+.posts-table td:nth-child(1) {
+    width: 44px;
+    text-align: center;
+}
+
+.posts-table th:nth-child(2),
+.posts-table td:nth-child(2) {
+    width: auto;
+    overflow-wrap: anywhere;
+}
+
+.posts-table th:nth-child(3),
+.posts-table td:nth-child(3) {
+    width: 112px;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.posts-table th:nth-child(4),
+.posts-table td:nth-child(4) {
+    width: 84px;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.posts-table th:nth-child(5),
+.posts-table td:nth-child(5),
+.posts-table th:nth-child(6),
+.posts-table td:nth-child(6) {
+    width: 148px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.posts-table th:last-child,
+.posts-table th,
+.posts-table td:last-child {
+    white-space: nowrap;
+}
+
+.posts-table th:nth-child(7),
+.posts-table td:nth-child(7) {
+    width: 210px;
+}
+
+.posts-table td.actions {
+    display: table-cell;
+    white-space: normal;
+}
+
+.posts-table .status {
+    white-space: nowrap;
+}
+
+.posts-table .row-actions {
+    display: flex;
+    gap: .35rem;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.posts-table .row-actions .btn-sm {
+    padding: .3rem .65rem;
+    font-size: .8125rem;
+}
+
+.posts-table td:nth-child(2) a {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.posts-table tbody tr {
+    transition: background-color .15s ease;
+}
+
+.posts-table tbody tr:hover {
+    background-color: rgba(42, 157, 143, .045);
+}
+
+/* 后台列表里的按钮不做位移/涟漪扩散动画，减少视觉晃动与重绘 */
+.admin-dashboard .btn::before {
+    display: none;
+}
+
+.admin-dashboard .btn,
+.admin-dashboard .btn:hover,
+.admin-dashboard .btn:active,
+.admin-dashboard .btn-primary:hover {
+    transform: none;
+    transition: background-color .2s ease, color .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+.admin-dashboard .btn-danger {
+    background: rgba(239, 68, 68, .1);
+    color: #dc2626;
+    border: 1px solid rgba(239, 68, 68, .28);
+    box-shadow: none;
+}
+
+.admin-dashboard .btn-danger:hover {
+    background: rgba(239, 68, 68, .18);
+    color: #b91c1c;
+    box-shadow: none;
+}
+
+.filter-advanced summary::-webkit-details-marker {
+    display: none;
+}
+
+/* ===== Filter Bar ===== */
 .filter-main {
     display: grid;
     grid-template-columns: minmax(220px, 1.6fr) repeat(2, minmax(140px, .7fr)) auto;
@@ -158,25 +310,10 @@
     align-items: center;
 }
 
-.filter-bar .form-select {
-    width: 100%;
-    min-height: 38px;
-}
-
 .filter-advanced {
     margin-top: .75rem;
     padding-top: .65rem;
     border-top: 1px solid var(--border-color);
-}
-
-.filter-advanced summary {
-    display: inline-flex;
-    align-items: center;
-    gap: .45rem;
-    cursor: pointer;
-    color: var(--text-secondary);
-    font-size: .8125rem;
-    list-style: none;
 }
 
 .filter-advanced summary::before {
@@ -221,21 +358,35 @@
 }
 
 /* ===== Batch Actions Bar ===== */
+/* 底部悬浮操作条：不占据文档流，勾选/取消时不会把表格整体推上推下 */
 .batch-actions-bar {
     display: flex;
-    /* 长列表向下勾选时仍然可见 */
-    position: sticky;
-    top: .5rem;
-    z-index: 20;
-    margin-bottom: 1rem;
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    z-index: 1200;
+    width: max-content;
+    max-width: min(calc(100vw - 32px), 1100px);
     padding: .625rem 1rem;
-    background: var(--code-bg);
+    background: var(--bg-color, #fff);
     border: 1px solid var(--border-color);
-    border-radius: 10px;
+    border-radius: 12px;
     align-items: center;
     gap: .4rem;
     flex-wrap: wrap;
-    box-shadow: 0 6px 18px rgba(15, 23, 42, .08);
+    box-shadow: 0 12px 32px rgba(15, 23, 42, .18);
+    transform: translate(-50%, calc(100% + 32px));
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform .2s ease, opacity .2s ease, visibility .2s;
+}
+
+.batch-actions-bar.is-visible {
+    transform: translate(-50%, 0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
 }
 
 .batch-actions-bar .selected-info {
@@ -268,41 +419,6 @@
 .admin-dashboard .posts-table th,
 .admin-dashboard .posts-table td {
     padding: .75rem .5rem;
-}
-
-.posts-table th:first-child,
-.posts-table td:first-child {
-    width: 40px;
-    text-align: center;
-}
-
-.posts-table th:nth-child(3),
-.posts-table td:nth-child(3) {
-    width: 90px;
-    text-align: center;
-    white-space: nowrap;
-}
-
-.posts-table th:nth-child(4),
-.posts-table td:nth-child(4) {
-    width: 170px;
-    white-space: nowrap;
-}
-
-.posts-table th:last-child,
-.posts-table td:last-child,
-.posts-table th {
-    white-space: nowrap;
-}
-
-.posts-table .actions {
-    display: flex;
-    gap: .5rem;
-    align-items: center;
-}
-
-.posts-table .actions .btn-sm {
-    white-space: nowrap;
 }
 
 .text-muted {
@@ -471,6 +587,17 @@
 }
 
 /* ===== Dark theme adjustments ===== */
+.dark-theme .admin-dashboard .btn-danger {
+    color: #fca5a5;
+    background: rgba(239, 68, 68, .16);
+    border-color: rgba(239, 68, 68, .4);
+}
+
+.dark-theme .admin-dashboard .btn-danger:hover {
+    color: #fecaca;
+    background: rgba(239, 68, 68, .26);
+}
+
 .dark-theme .warning-box {
     background: rgba(239, 68, 68, 0.1);
     border-color: rgba(239, 68, 68, 0.3);
@@ -516,6 +643,10 @@
         flex-direction: column;
         gap: .35rem;
         padding: .75rem;
+        width: calc(100vw - 24px);
+        bottom: 12px;
+        max-height: 60vh;
+        overflow-y: auto;
     }
 
     .batch-actions-bar .btn-xs {

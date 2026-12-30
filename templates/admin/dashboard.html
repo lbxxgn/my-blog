@@ -14,9 +14,11 @@
     <div class="dashboard-header">
         <div>
             <h2>文章管理</h2>
-            <p class="dashboard-subtitle">查找、整理和发布你的内容</p>
+            <p class="dashboard-subtitle">查找、整理和发布你的内容{% if current_query or current_status or current_access or current_type or current_author_id or current_category_id %} · 已启用筛选{% endif %}</p>
         </div>
-        <a href="{{ url_for('admin.new_post') }}" class="btn btn-primary dashboard-create">新建文章</a>
+        <div class="dashboard-header-actions">
+            <a href="{{ url_for('admin.new_post') }}" class="btn btn-primary dashboard-create">新建文章</a>
+        </div>
     </div>
 
     <form method="GET" action="{{ url_for('admin.admin_dashboard') }}" class="filter-bar">
@@ -46,11 +48,11 @@
             </div>
             <div class="filter-group filter-actions">
                 <button type="submit" class="btn btn-sm btn-primary">筛选</button>
-                <a href="{{ url_for('admin.admin_dashboard') }}" class="btn btn-sm">重置</a>
+                <a href="{{ url_for('admin.admin_dashboard', reset=1) }}" class="btn btn-sm">重置</a>
             </div>
         </div>
 
-        <details class="filter-advanced" {% if current_access or current_type or current_author_id %}open{% endif %}>
+        <details class="filter-advanced" {% if current_access or current_type or current_author_id or pagination.per_page != 20 %}open{% endif %}>
             <summary>更多筛选{% if current_access or current_type or current_author_id %}<span class="filter-active-hint">已启用</span>{% endif %}</summary>
             <div class="filter-advanced-grid">
                 <div class="filter-group">
@@ -96,7 +98,7 @@
     </form>
 
     {% if posts %}
-        <div id="batchActionsBar" class="batch-actions-bar u-hidden" >
+        <div id="batchActionsBar" class="batch-actions-bar" aria-live="polite">
             <span class="selected-info">已选择 <strong id="selectedCount">0</strong> 篇<span id="selectedScope" class="selected-scope"></span></span>
             <button type="button" class="btn btn-xs btn-primary" data-action="batch-publish">批量发布</button>
             <button type="button" class="btn btn-xs" data-action="batch-unpublish">取消发布</button>
@@ -123,23 +125,24 @@
                 {% for post in posts %}
                     <tr data-post-id="{{ post.id }}">
                         <td><input type="checkbox" class="post-checkbox" value="{{ post.id }}" aria-label="选择《{{ post.title }}》" data-change-action="toggle-post-selection"></td>
-                        <td><a href="{{ url_for('blog.view_post', post_id=post.id) }}">{{ post.title }}</a></td>
+                        <td><a href="{{ url_for('blog.view_post', post_id=post.id, back=admin_back_url) }}" title="{{ post.title }}">{{ post.title }}</a></td>
                         <td>
                             {% set type_label = '日常随记' if post.type == 'note' else '文章' %}
                             {% set category_label = post.category_name or '未分类' %}
                             {% if post.is_published %}
                                 <span class="status published" data-type="{{ type_label }}" data-category="{{ category_label }}">{{ '已记下' if post.type == 'note' else '已发布' }}</span>
                             {% elif post.publish_at %}
-                                <span class="status draft" data-type="{{ type_label }}" data-category="{{ category_label }}">已定时 {{ (post.publish_at|localtime)[:16] }}</span>
+                                <span class="status draft" data-type="{{ type_label }}" data-category="{{ category_label }}" title="定时发布：{{ (post.publish_at|localtime)[:16] }}">已定时</span>
                             {% else %}
                                 <span class="status draft" data-type="{{ type_label }}" data-category="{{ category_label }}">草稿</span>
                             {% endif %}
                         </td>
                         <td><span class="badge">{{ {'public':'公开','login':'登录','password':'密码','private':'私密'}.get(post.access_level, post.access_level or '公开') }}</span></td>
-                        <td>{{ post.created_at|localtime }}</td>
-                        <td>{{ (post.updated_at|localtime)[:16] if post.updated_at else '-' }}</td>
+                        <td title="{{ post.created_at|localtime }}">{{ (post.created_at|localtime)[:16] if post.created_at else '-' }}</td>
+                        <td title="{{ post.updated_at|localtime if post.updated_at else '' }}">{{ (post.updated_at|localtime)[:16] if post.updated_at else '-' }}</td>
                         <td class="actions">
-                            <a href="{{ url_for('admin.edit_post', post_id=post.id) }}" class="btn btn-sm">编辑</a>
+                            <div class="row-actions">
+                            <a href="{{ url_for('admin.edit_post', post_id=post.id, back=admin_back_url) }}" class="btn btn-sm">编辑</a>
                             {% if post.type == 'note' %}
                             <form method="POST" action="{{ url_for('admin.convert_note_to_post', post_id=post.id) }}" class="delete-form">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
@@ -156,6 +159,7 @@
                             {% if not post.is_published %}
                             <button type="button" class="btn btn-sm btn-primary" data-action="publish-single" data-post-id="{{ post.id }}">发布</button>
                             {% endif %}
+                            </div>
                         </td>
                     </tr>
                 {% endfor %}
@@ -201,9 +205,9 @@
     {% else %}
         <div class="empty-state">
             {% if current_query or current_status or current_access or current_type or current_author_id or current_category_id %}
-            <p>没有符合筛选条件的文章。<a href="{{ url_for('admin.admin_dashboard') }}">清除筛选</a></p>
+            <p>没有符合筛选条件的文章。<a href="{{ url_for('admin.admin_dashboard', reset=1) }}">清除筛选</a></p>
             {% else %}
-            <p>还没有任何文章。<a href="{{ url_for('admin.new_post') }}">创建第一篇</a></p>
+            <p>还没有任何文章。<a href="{{ url_for('admin.new_post', back=admin_back_url) }}">创建第一篇</a></p>
             {% endif %}
         </div>
     {% endif %}
