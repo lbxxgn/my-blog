@@ -7,7 +7,7 @@ import { TocPanel } from './components/TocPanel';
 import { MetaPanel } from './components/MetaPanel';
 import { RelatedPanel } from './components/RelatedPanel';
 import { useAutoSave } from './hooks/useAutoSave';
-import { fetchAiStatus, saveDoc } from './lib/api';
+import { fetchAiStatus, getDeviceToken, SaveConflictError, saveDoc, LatestDocVersion } from './lib/api';
 import { EditorInitData } from './types';
 
 interface KbEditorAppProps {
@@ -44,6 +44,10 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const navigatingRef = useRef(false);
+  const baseUpdatedAtRef = useRef<string | null>(
+    (init.doc as { updated_at?: string } | null)?.updated_at || null
+  );
+  const [saveConflict, setSaveConflict] = useState<{ latestDoc?: LatestDocVersion } | null>(null);
 
   const { draftInfo, draft, conflict, dismissDraft, dismissConflict, clearLocalDraft, markDirty } = useAutoSave({
     docId,
@@ -82,7 +86,7 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
     setStatusMessage('有未保存修改');
   }, [handleDirty]);
 
-  const handleSave = useCallback(async (stay: boolean) => {
+  const handleSave = useCallback(async (stay: boolean, options?: { force?: boolean }) => {
     const editor = editorRef.current;
     if (!editor || !formRef.current || !contentFieldRef.current) {
       setSaveStatus('error');
@@ -112,7 +116,17 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
     try {
       const markdown = await editor.blocksToMarkdownLossy(editor.document);
       contentFieldRef.current.value = markdown;
-      const data = await saveDoc(saveUrl, init.csrfToken, new FormData(formRef.current));
+      const formData = new FormData(formRef.current);
+      formData.set('device_token', getDeviceToken());
+      if (baseUpdatedAtRef.current) {
+        formData.set('base_updated_at', baseUpdatedAtRef.current);
+      }
+      if (options?.force) {
+        formData.set('force', '1');
+      }
+      const data = await saveDoc(saveUrl, init.csrfToken, formData);
+      if (data.updated_at) baseUpdatedAtRef.current = data.updated_at;
+      setSaveConflict(null);
       setSaveStatus('saved');
       setStatusMessage(`已保存 ${new Date().toLocaleTimeString()}`);
       setDirty(false);
@@ -131,12 +145,49 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
         return;
       }
     } catch (e) {
+      if (e instanceof SaveConflictError) {
+        setSaveStatus('error');
+        setStatusMessage('文档已被其他窗口或设备更新，请先处理冲突');
+        setSaveConflict({ latestDoc: e.latestDoc });
+        return;
+      }
       setSaveStatus('error');
       setStatusMessage('保存失败：' + (e instanceof Error ? e.message : String(e)));
     } finally {
       setIsSaving(false);
     }
   }, [editorInstance, title, categoryId, saveUrl, isNewDoc, init.csrfToken, clearLocalDraft]);
+
+  // 版本冲突：恢复对方已保存内容（更新基准版本号，后续保存基于最新版本）
+  const handleRestoreVersionConflict = useCallback(async () => {
+    const latest = saveConflict?.latestDoc;
+    if (!latest) {
+      setSaveConflict(null);
+      return;
+    }
+    if (latest.title) setTitle(latest.title);
+    const editor = editorRef.current;
+    if (editor) {
+      try {
+        const blocks = await editor.tryParseMarkdownToBlocks(latest.content || '');
+        editor.replaceBlocks(editor.document, blocks);
+      } catch (e) {
+        console.error('恢复最新版本失败:', e);
+      }
+    }
+    baseUpdatedAtRef.current = latest.updated_at || baseUpdatedAtRef.current;
+    setSaveConflict(null);
+    setDirty(true);
+    dirtyRef.current = true;
+    setSaveStatus('idle');
+    setStatusMessage('已载入对方最新保存的内容，确认后可再次保存');
+  }, [saveConflict]);
+
+  // 版本冲突：用户确认保留自己的内容覆盖服务端（带 force=1 显式覆盖）
+  const handleForceSaveConflict = useCallback(async () => {
+    setSaveConflict(null);
+    await handleSave(true, { force: true });
+  }, [handleSave]);
 
   // 发布 / 取消发布：切换状态后保存并留在编辑器
   const handlePublishToggle = useCallback(async () => {
@@ -218,6 +269,34 @@ export function KbEditorApp({ init }: KbEditorAppProps) {
   return (
     <div className="kb-editor-layout">
       <main className="kb-editor-main">
+        {saveConflict && (
+          <div className="kb-draft-banner kb-conflict-banner" data-testid="kb-save-conflict-banner">
+            <span>
+              <strong>检测到版本冲突</strong>：这篇文档刚被其他窗口或设备保存了新版本，直接覆盖会丢失对方的修改。
+              {saveConflict.latestDoc?.content ? (
+                <div style={{ fontSize: '0.8rem', opacity: 0.8 }}>
+                  {saveConflict.latestDoc.content.slice(0, 160)}
+                </div>
+              ) : null}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="restore-version-conflict"
+              onClick={handleRestoreVersionConflict}
+            >
+              恢复对方最新版本
+            </button>
+            <button
+              type="button"
+              className="btn"
+              data-testid="force-save-conflict"
+              onClick={handleForceSaveConflict}
+            >
+              保留我的并覆盖保存
+            </button>
+          </div>
+        )}
         {conflict && (
           <div className="kb-draft-banner kb-conflict-banner">
             <span>

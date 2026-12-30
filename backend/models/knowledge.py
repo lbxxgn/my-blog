@@ -5,6 +5,7 @@ Knowledge Base Model Functions
 """
 
 import sqlite3
+from datetime import datetime, timezone
 
 from .db import get_db_context, _safe_delete_post_fts
 from .posts import create_post, get_post_by_id
@@ -32,6 +33,7 @@ __all__ = [
     'get_all_knowledge_docs',
     'search_knowledge_docs',
     'update_knowledge_doc',
+    'update_knowledge_doc_if_unchanged',
     'reorder_knowledge_doc',
     'delete_knowledge_doc',
     'html_to_markdown',
@@ -419,6 +421,41 @@ def update_knowledge_doc(doc_id, title, content, category_id, is_published, tag_
     if success:
         _enqueue_doc_embedding(doc_id)
     return success
+
+
+def update_knowledge_doc_if_unchanged(doc_id, title, content, category_id, is_published,
+                                       expected_updated_at, tag_names=None, sort_order=None):
+    """原子乐观并发更新（Compare-And-Swap）：仅当当前 updated_at 等于 expected_updated_at 时更新。
+
+    单条带条件的 UPDATE 在 SQLite 写事务中原子执行，即使两个标签页同一秒内提交，
+    也只有一个能从相同基准值更新成功。成功返回新的 updated_at 字符串，冲突/不存在返回 None。
+    """
+    try:
+        create_post_revision(doc_id)
+    except Exception:
+        pass
+
+    new_updated_at = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f')
+    with get_db_context() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE posts SET title = ?, content = ?, category_id = ?, is_published = ?,
+                             content_format = 'markdown',
+                             sort_order = COALESCE(?, sort_order),
+                             updated_at = ?
+            WHERE id = ? AND post_type = 'knowledge' AND deleted_at IS NULL
+              AND updated_at = ?
+        ''', (title, content, category_id, is_published, sort_order,
+                new_updated_at, doc_id, expected_updated_at))
+        changed = cursor.rowcount == 1
+        conn.commit()
+
+    if not changed:
+        return None
+    if tag_names is not None:
+        set_post_tags(doc_id, tag_names)
+    _enqueue_doc_embedding(doc_id)
+    return new_updated_at
 
 
 def reorder_knowledge_doc(doc_id, sort_order, category_id=None):

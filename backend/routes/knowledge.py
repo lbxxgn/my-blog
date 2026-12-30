@@ -30,7 +30,8 @@ from backend.models import (
     get_post_tags, get_category_by_id, create_post, set_post_tags, get_db_context, get_post_by_id,
     get_blog_post_by_source_doc_id,
     create_kb_category, move_kb_category, delete_kb_category, update_kb_category,
-    create_knowledge_doc, update_knowledge_doc, reorder_knowledge_doc, soft_delete_post,
+    create_knowledge_doc, update_knowledge_doc, update_knowledge_doc_if_unchanged,
+    reorder_knowledge_doc, soft_delete_post,
 )
 from backend.config import UPLOAD_FOLDER
 from backend.models.draft import save_draft, get_drafts, delete_drafts_for_post
@@ -351,19 +352,56 @@ def edit_doc(doc_id):
             return render_template('knowledge/editor.html', tree=tree,
                                    tree_flattened=_flatten_tree(tree), doc=get_knowledge_doc(doc_id),
                                    error='标题和目录不能为空')
-        updated = update_knowledge_doc(doc_id, title, content, category_id, is_published,
-                                       tag_names=tag_names, sort_order=sort_order)
+        base_updated_at = (request.form.get('base_updated_at') or '').strip() or None
+        device_token = (request.form.get('device_token') or '').strip()
+        force_overwrite = str(request.form.get('force') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+        new_updated_at = None
+        if base_updated_at and not force_overwrite:
+            # 乐观版本校验（CAS）：文档自客户端打开后若已被其它窗口/设备更新，拒绝静默覆盖并返回 409
+            new_updated_at = update_knowledge_doc_if_unchanged(
+                doc_id, title, content, category_id, is_published,
+                base_updated_at, tag_names=tag_names, sort_order=sort_order,
+            )
+            if new_updated_at is None:
+                latest = get_knowledge_doc(doc_id)
+                if latest is None:
+                    if _wants_json():
+                        return jsonify({'success': False, 'error': '文档不存在'}), 404
+                    abort(404)
+                if _wants_json():
+                    return jsonify({
+                        'success': False,
+                        'conflict': True,
+                        'error': '文档已被其他窗口或设备保存了新版本，请先处理版本冲突',
+                        'latest_doc': {
+                            'title': latest.get('title'),
+                            'content': latest.get('content'),
+                            'updated_at': latest.get('updated_at'),
+                        },
+                    }), 409
+                return render_template('knowledge/editor.html', tree=tree,
+                                       tree_flattened=_flatten_tree(tree), doc=latest,
+                                       error='文档已被其他窗口或设备更新，请刷新后再保存'), 409
+            updated = True
+        else:
+            updated = update_knowledge_doc(doc_id, title, content, category_id, is_published,
+                                           tag_names=tag_names, sort_order=sort_order)
+            if updated:
+                new_updated_at = (get_knowledge_doc(doc_id) or {}).get('updated_at')
+
         if not updated:
             if _wants_json():
                 return jsonify({'success': False, 'error': '文档不存在或保存失败'}), 404
             abort(404)
-        # 正文已落库，清理自动保存草稿，避免下次打开时旧草稿覆盖新内容
-        delete_drafts_for_post(session['user_id'], doc_id)
+        # 正文已落库，清理草稿时只清理本设备/标签页的草稿，绝不无差别删光其他设备的草稿
+        delete_drafts_for_post(session['user_id'], doc_id, device_token=device_token or None)
         if _wants_json():
             return jsonify({
                 'success': True,
                 'doc_id': doc_id,
                 'is_published': is_published,
+                'updated_at': new_updated_at,
                 'redirect': url_for('knowledge.view_doc', doc_id=doc_id),
             })
         return redirect(url_for('knowledge.view_doc', doc_id=doc_id))
