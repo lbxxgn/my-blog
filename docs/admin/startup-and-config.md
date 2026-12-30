@@ -219,11 +219,12 @@ python3 -m backend.migrations status  # 查看已应用版本
 pip install gunicorn
 
 # 启动应用（首次空库启动会自动执行迁移，并在配置了 ADMIN_PASSWORD 时自动创建管理员）
-gunicorn -w 1 -b 127.0.0.1:5001 backend.app:app
+gunicorn -w 1 --worker-class gthread --threads 32 -b 127.0.0.1:5001 backend.app:app
 ```
 
 参数说明：
 - `-w 1`: 1 个工作进程（SQLite 单写，建议单 worker；需要并发请迁移 PostgreSQL）
+- `--worker-class gthread --threads 32`: 单进程内 32 个线程并发处理请求；应用内对 AI 流式连接默认限制全进程 16 路、单用户 4 路（可用 `MAX_CONCURRENT_AI_STREAMS` / `MAX_CONCURRENT_AI_STREAMS_PER_USER` 调整），为普通页面与 `/healthz` 预留线程余量
 - `-b 127.0.0.1:5001`: 仅监听本机，远程通过 Nginx 转发；需直连时再改 `0.0.0.0`
 - `backend.app:app`: 应用模块路径
 
@@ -346,6 +347,7 @@ EnvironmentFile=-/path/to/my-blog/.env
 
 ExecStart=/path/to/my-blog/.venv/bin/gunicorn \
     -w 1 \
+    --worker-class gthread --threads 32 \
     -b 127.0.0.1:5001 \
     --error-logfile - \
     backend.app:app

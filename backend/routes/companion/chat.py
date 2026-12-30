@@ -32,6 +32,7 @@ from backend.services.companion.conversation import chat_about_post
 from backend.services.companion.conversation import general_conversation_payload
 from backend.services.companion.conversation import chat_general
 from backend.services.companion.llm import CompanionAINotConfigured
+from backend.services.ai_stream_limit import ai_stream_limiter
 
 from .blueprint import (
     companion_bp,
@@ -412,6 +413,12 @@ def api_companion_chat_stream():
     if not get_companion_settings(user_id)['enabled']:
         return jsonify({'success': False, 'error': '请先在伴侣设置中开启功能'}), 400
 
+    if not ai_stream_limiter.try_acquire(user_id):
+        return jsonify({
+            'success': False,
+            'error': '当前进行中的 AI 对话较多，请等正在生成的回复完成后再试'
+        }), 429, {'Retry-After': '5'}
+
     app = current_app._get_current_object()
     events = queue.Queue()
 
@@ -435,29 +442,44 @@ def api_companion_chat_stream():
                 logger.warning('SSE 对话流执行失败: %s', exc)
                 events.put({'type': 'error', 'error': '伴侣暂时无法回应，请稍后重试'})
 
-    thread = threading.Thread(target=worker, name=f'companion-sse-{user_id}', daemon=True)
-    thread.start()
+    released = False
+
+    def release_once():
+        nonlocal released
+        if not released:
+            released = True
+            ai_stream_limiter.release(user_id)
+
+    try:
+        thread = threading.Thread(target=worker, name=f'companion-sse-{user_id}', daemon=True)
+        thread.start()
+    except Exception:
+        release_once()
+        raise
 
     def stream():
-        yield ': connected\n\n'
-        while True:
-            try:
-                item = events.get(timeout=25)
-            except queue.Empty:
-                yield ': keepalive\n\n'
-                if not thread.is_alive():
+        try:
+            yield ': connected\n\n'
+            while True:
+                try:
+                    item = events.get(timeout=25)
+                except queue.Empty:
+                    yield ': keepalive\n\n'
+                    if not thread.is_alive():
+                        break
+                    continue
+                etype = item.get('type')
+                if etype == 'done':
+                    yield 'data: ' + json.dumps({'type': 'done', 'result': item['data']}, ensure_ascii=False) + '\n\n'
                     break
-                continue
-            etype = item.get('type')
-            if etype == 'done':
-                yield 'data: ' + json.dumps({'type': 'done', 'result': item['data']}, ensure_ascii=False) + '\n\n'
-                break
-            if etype == 'error':
-                yield 'data: ' + json.dumps({'type': 'error', 'error': item.get('error')}, ensure_ascii=False) + '\n\n'
-                break
-            yield 'data: ' + json.dumps(item, ensure_ascii=False) + '\n\n'
+                if etype == 'error':
+                    yield 'data: ' + json.dumps({'type': 'error', 'error': item.get('error')}, ensure_ascii=False) + '\n\n'
+                    break
+                yield 'data: ' + json.dumps(item, ensure_ascii=False) + '\n\n'
+        finally:
+            release_once()
 
-    return Response(
+    resp = Response(
         stream_with_context(stream()),
         mimetype='text/event-stream',
         headers={
@@ -465,3 +487,6 @@ def api_companion_chat_stream():
             'X-Accel-Buffering': 'no',
         },
     )
+    # 覆盖正常消费完、客户端提前断开以及 Flask 未迭代直接关闭响应等路径
+    resp.call_on_close(release_once)
+    return resp

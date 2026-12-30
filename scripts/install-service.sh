@@ -113,8 +113,9 @@ Environment="PORT=$SERVICE_PORT"
 EnvironmentFile=-$DEPLOY_PATH/.env
 
 # 启动命令（生产环境使用 gunicorn，默认仅绑定回环，交由 Nginx 反代对外）
-# SQLite 单写 + memory 限流固定单进程；进程内用多线程并发处理 AI 长请求与普通页面访问
-ExecStart=$GUNICORN_CMD --workers 1 --worker-class gthread --threads 8 --bind $SERVICE_BIND:$SERVICE_PORT --timeout 300 --graceful-timeout 60 backend.app:app
+# SQLite 单写 + memory 限流固定单进程；进程内默认 32 个 gthread（可在安装时用 GUNICORN_THREADS 覆盖）
+# 配合 AI 流式并发上限为普通页面请求预留线程余量，避免慢 AI 对话拖垮全站
+ExecStart=$GUNICORN_CMD --workers 1 --worker-class gthread --threads ${GUNICORN_THREADS:-32} --bind $SERVICE_BIND:$SERVICE_PORT --timeout 300 --graceful-timeout 60 backend.app:app
 
 # 重启策略
 Restart=always

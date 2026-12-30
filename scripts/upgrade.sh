@@ -477,7 +477,7 @@ start_application() {
         return 1
     fi
 
-    nohup "$gunicorn_bin" --chdir "$PROJECT_ROOT" --workers 1 --worker-class gthread --threads 8 \
+    nohup "$gunicorn_bin" --chdir "$PROJECT_ROOT" --workers 1 --worker-class gthread --threads "${GUNICORN_THREADS:-32}" \
         --bind "127.0.0.1:${APP_PORT}" --timeout 300 --graceful-timeout 60 \
         backend.app:app >> "$app_log" 2>&1 &
     APP_PID=$!
