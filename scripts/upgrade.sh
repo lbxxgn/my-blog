@@ -429,7 +429,10 @@ stop_application() {
 start_application() {
     log "启动应用..."
 
-    source .venv/bin/activate
+    local venv_dir="${VENV_DIR:-$PROJECT_ROOT/.venv}"
+    if [ -f "$venv_dir/bin/activate" ]; then
+        source "$venv_dir/bin/activate"
+    fi
     export DATABASE_URL="${DATABASE_URL:-sqlite:///db/simple_blog.db}"
 
     local service_name="${SERVICE_NAME:-simple-blog}"
@@ -460,13 +463,21 @@ start_application() {
     local app_log="$PROJECT_ROOT/logs/app.log"
     mkdir -p "$PROJECT_ROOT/logs"
 
-    local gunicorn_bin="$PROJECT_ROOT/.venv/bin/gunicorn"
-    if [ ! -x "$gunicorn_bin" ]; then
-        log_error "未找到 gunicorn（$gunicorn_bin），无法启动生产进程，请先安装依赖或配置 systemd 服务"
+    local gunicorn_bin="${GUNICORN_BIN:-}"
+    if [ -z "$gunicorn_bin" ]; then
+        if [ -x "$venv_dir/bin/gunicorn" ]; then
+            gunicorn_bin="$venv_dir/bin/gunicorn"
+        else
+            # 支持未使用项目内 .venv、依赖装在系统 Python 或外部虚拟环境的部署
+            gunicorn_bin="$(command -v gunicorn || true)"
+        fi
+    fi
+    if [ -z "$gunicorn_bin" ] || [ ! -x "$gunicorn_bin" ]; then
+        log_error "未找到可执行的 gunicorn，无法启动生产进程，请先安装依赖（pip install -r requirements.txt）或配置 systemd 服务"
         return 1
     fi
 
-    nohup "$gunicorn_bin" --workers 1 --worker-class gthread --threads 8 \
+    nohup "$gunicorn_bin" --chdir "$PROJECT_ROOT" --workers 1 --worker-class gthread --threads 8 \
         --bind "127.0.0.1:${APP_PORT}" --timeout 300 --graceful-timeout 60 \
         backend.app:app >> "$app_log" 2>&1 &
     APP_PID=$!

@@ -80,6 +80,7 @@ exec {real_sleep} 2
         'curl': CURL_STUB,
         'journalctl': '#!/usr/bin/env bash\nexit 0\n',
         'sleep': f'#!/usr/bin/env bash\nexec {real_sleep} 0.25\n',
+        'gunicorn': '#!/usr/bin/env bash\nexit 0\n',
     }
     for name, content in scripts.items():
         p = bin_dir / name
@@ -96,6 +97,11 @@ exec {real_sleep} 2
     env['FAKE_DIR'] = str(fake_dir)
     env['BACKUP_DIR'] = str(tmp_path / 'backup')
     env['LOG_FILE'] = str(fake_dir / 'upgrade.log')
+    work_dir = tmp_path / 'work_cwd'
+    work_dir.mkdir()
+    env['WORK_CWD'] = str(work_dir)
+    # 默认指向无 .venv 的目录，确保测试不依赖仓库根是否恰好存在 .venv（CI 干净检出无 .venv）
+    env['VENV_DIR'] = str(tmp_path / 'no_such_venv')
     return env, fake_dir
 
 
@@ -112,7 +118,7 @@ mkdir -p "$BACKUP_DIR"
 '''
     return subprocess.run(
         ['bash', '-c', cmd],
-        cwd=PROJECT_ROOT,
+        cwd=env.get('WORK_CWD', str(PROJECT_ROOT)),
         env=env,
         capture_output=True,
         text=True,
@@ -248,8 +254,62 @@ def test_no_unit_falls_back_to_gunicorn_nohup_branch(upgrade_env):
     nohup_calls = (fake / 'nohup.log').read_text(encoding='utf-8')
     assert 'gunicorn' in nohup_calls and 'backend.app:app' in nohup_calls, nohup_calls
     assert 'backend/app.py' not in nohup_calls
+    assert '.venv/bin/activate' not in proc.stderr, f'不应尝试 source 不存在的 .venv: {proc.stderr}'
     calls = (fake / 'systemctl.log').read_text()
     assert 'restart simple-blog' not in calls
+
+
+def test_start_application_prefers_venv_gunicorn_and_chdir(upgrade_env, tmp_path):
+    """存在 .venv/bin/gunicorn 时优先使用虚拟环境内二进制，并用 --chdir 指定项目根。"""
+    env, fake = upgrade_env
+    (fake / 'unit_exists').write_text('0')
+    fake_venv = tmp_path / 'custom_venv'
+    (fake_venv / 'bin').mkdir(parents=True)
+    venv_gunicorn = fake_venv / 'bin' / 'gunicorn'
+    venv_gunicorn.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+    venv_gunicorn.chmod(0o755)
+
+    body = f'export VENV_DIR={shlex.quote(str(fake_venv))}\nstart_application; echo "RC=$?"'
+    proc = run_functions(env, body)
+
+    assert 'RC=0' in proc.stdout, proc.stdout + proc.stderr
+    nohup_calls = (fake / 'nohup.log').read_text(encoding='utf-8')
+    assert str(venv_gunicorn) in nohup_calls
+    assert f'--chdir {PROJECT_ROOT}' in nohup_calls
+
+
+def test_start_application_fails_cleanly_when_no_gunicorn_anywhere(upgrade_env):
+    """虚拟环境与 PATH 都找不到 gunicorn 时返回非零而不是启动失败命令。"""
+    env, fake = upgrade_env
+    (fake / 'unit_exists').write_text('0')
+    core_bin = Path(env['BACKUP_DIR']).parent / 'core_bin'
+    core_bin.mkdir(parents=True, exist_ok=True)
+    for d in os.defpath.split(os.pathsep):
+        d_path = Path(d)
+        if not d_path.is_dir():
+            continue
+        for entry in d_path.iterdir():
+            if entry.name == 'gunicorn':
+                continue
+            link = core_bin / entry.name
+            if not link.exists():
+                try:
+                    link.symlink_to(entry)
+                except OSError:
+                    pass
+    # 链接测试桩，但不链接 gunicorn
+    for stub in ('systemctl', 'lsof', 'nohup', 'curl', 'sleep', 'journalctl'):
+        src = Path(env['PATH'].split(os.pathsep)[0]) / stub
+        link = core_bin / stub
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(src)
+    assert shutil.which('gunicorn', path=str(core_bin)) is None
+    env['PATH'] = str(core_bin)
+
+    proc = run_functions(env, 'start_application; echo "RC=$?"')
+    assert 'RC=1' in proc.stdout, proc.stdout + proc.stderr
+    assert not (fake / 'nohup.log').exists()
 
 
 
