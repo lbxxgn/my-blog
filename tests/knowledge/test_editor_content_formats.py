@@ -108,10 +108,12 @@ class TestUnifiedDraftContract:
 
     def test_draft_roundtrip_markdown(self, test_admin_user, temp_db):
         from backend.models.draft import create_draft, get_draft
+        from backend.models import create_post
 
+        host_id = create_post('宿主文档', 'body', False, None, test_admin_user['id'], post_type='knowledge')
         draft_id = create_draft(
             title='d', content='# md', user_id=test_admin_user['id'],
-            content_format='markdown'
+            content_format='markdown', post_id=host_id,
         )
         draft = get_draft(draft_id, user_id=test_admin_user['id'])
         assert draft['content_format'] == 'markdown'
@@ -175,8 +177,10 @@ class TestUnifiedDraftContract:
 
     def test_draft_api_accepts_content_format(self, client, test_admin_user, temp_db):
         _login(client, test_admin_user)
+        from backend.models import create_post
+        host_id = create_post('宿主文档2', 'body', False, None, test_admin_user['id'], post_type='knowledge')
         resp = client.post('/api/drafts', json={
-            'title': 'D', 'content': '# md', 'content_format': 'markdown'
+            'title': 'D', 'content': '# md', 'content_format': 'markdown', 'post_id': host_id,
         })
         data = resp.get_json()
         assert resp.status_code == 200

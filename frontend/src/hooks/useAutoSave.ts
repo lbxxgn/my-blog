@@ -80,7 +80,7 @@ export function useAutoSave({
               .then((data) => {
                 if (data.status === 'conflict_detected' && data.other_drafts?.length) {
                   setConflict(data.other_drafts[0]);
-                  setDraftInfo('检测到其他设备的编辑');
+                  setDraftInfo('检测到其他设备的未保存修改');
                 } else {
                   setDraftInfo(`已自动保存 ${new Date(data.saved_at || Date.now()).toLocaleTimeString()}`);
                 }
@@ -89,7 +89,7 @@ export function useAutoSave({
                 console.error('Auto save failed:', err);
                 // 服务端不可用时，落本地备份，刷新后可恢复
                 writeBackup({ title, content });
-                setDraftInfo('自动保存失败，已备份到本地');
+                setDraftInfo('自动保存失败，已备份到本机');
               });
           }
           if (isNew) {
@@ -165,7 +165,7 @@ export function useAutoSave({
     };
   }, []);
 
-  /** 关闭草稿横幅；本地草稿同时清掉，服务端草稿保留（下次保存会覆盖） */
+  /** 关闭未提交修改恢复横幅（只忽略提示，不写库） */
   const dismissDraft = useCallback(() => {
     if (draft?.source === 'local') {
       try {

@@ -1,4 +1,9 @@
-"""草稿数据模型"""
+"""编辑器自动保存暂存快照模型（drafts 表）。
+
+注意：drafts 表只是编辑器内部防丢稿暂存层，不是业务“草稿”。
+用户可见的草稿只是一种状态：posts.is_published = 0 且 publish_at IS NULL。
+本表的行绝不出现在草稿列表、搜索或目录中，只用于编辑器内恢复未提交修改。
+"""
 from .db import get_db_context
 from typing import Optional, List, Dict
 import logging
@@ -115,119 +120,98 @@ def save_draft(user_id: int, post_id: Optional[int], title: str,
                tags: Optional[List[str]] = None, device_info: str = '',
                content_format: str = 'html', access_level: str = 'public',
                device_token: str = '') -> Dict:
-    """
-    保存草稿（带事务管理）。
+    """保存一条自动保存暂存快照（必须绑定已落库的 post_id）。
 
-    博客与知识库共用这一写入路径与返回契约：
+    博客与知识库共用这一写入路径：
     - 博客：/api/drafts（HTML/Markdown）
     - 知识库：/knowledge/doc/<id>/autosave（Markdown）
 
-    Returns: {
-        'success': bool,
-        'draft_id': int,
-        'updated_at': str,
-        'status': 'saved' | 'conflict_detected',
-        'other_drafts': List[Dict]
-    }
+    新建尚未落库的内容（post_id=None）不写入服务端快照，由前端本地多槽位缓存负责，
+    避免同一设备多个新建页互相覆盖，也避免在 drafts 表中堆积不可见的“隐形草稿”。
     """
+    if post_id is None:
+        return {
+            'success': False,
+            'code': 'post_id_required',
+            'error': '未落库的新建内容请使用本地暂存或先点击存草稿，服务端快照需要关联已有内容',
+        }
     content_format = content_format if content_format in ('html', 'markdown') else 'html'
     ensure_drafts_table()
 
     with get_db_context() as conn:
         cursor = conn.cursor()
-
         try:
             conn.execute('BEGIN TRANSACTION')
+            post_row = cursor.execute(
+                'SELECT id FROM posts WHERE id = ? AND deleted_at IS NULL', (post_id,)
+            ).fetchone()
+            if not post_row:
+                conn.rollback()
+                return {'success': False, 'code': 'post_not_found', 'error': '关联的内容不存在'}
+
             tags_json = json.dumps(tags) if tags else None
             device_token = device_token or device_info or ''
 
-            # 检测冲突
-            if post_id is None:
-                conflicts = []
-            else:
-                # 取回被覆盖草稿的完整内容，便于客户端提示/恢复（否则本次写入会在下一步覆盖它）
-                cursor.execute('''
-                    SELECT id, title, content, content_format, category_id, tags, access_level,
-                           updated_at, device_info, device_token
-                    FROM drafts
-                    WHERE user_id = ? AND post_id = ?
-                      AND device_token != ?
-                      AND updated_at > datetime('now', '-5 minutes')
-                    ORDER BY updated_at DESC
-                ''', (user_id, post_id, device_token))
-                conflicts = [_row_to_draft(row) for row in cursor.fetchall()]
+            # 顺带清理本人 30 天前的旧快照与孤儿快照（drafts 仅作短期暂存）
+            cursor.execute(
+                "DELETE FROM drafts WHERE user_id = ? AND updated_at < datetime('now', '-30 days')",
+                (user_id,),
+            )
+            cursor.execute(
+                'DELETE FROM drafts WHERE user_id = ? AND post_id IS NOT NULL AND post_id NOT IN (SELECT id FROM posts)',
+                (user_id,),
+            )
 
-            draft_id = None
-            if post_id is None:
-                # 同一设备的新建草稿复用同一行，避免每次自动保存都累积一条不可见草稿
-                cursor.execute('''
-                    SELECT id FROM drafts
-                    WHERE user_id = ? AND post_id IS NULL AND device_token = ?
-                    ORDER BY updated_at DESC LIMIT 1
-                ''', (user_id, device_token))
-                existing_new = cursor.fetchone()
-                if existing_new:
-                    draft_id = existing_new['id']
-                    cursor.execute('''
-                        UPDATE drafts SET title = ?, content = ?, content_format = ?, category_id = ?,
-                            tags = ?, access_level = ?, device_token = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ? AND user_id = ?
-                    ''', (title, content, content_format, category_id, tags_json, access_level, device_token, draft_id, user_id))
-                else:
-                    cursor.execute('''
-                        INSERT INTO drafts (user_id, post_id, title, content, content_format, category_id, tags, device_info, device_token, access_level)
-                        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ''', (user_id, title, content, content_format, category_id, tags_json, device_info, device_token, access_level))
-                    draft_id = cursor.lastrowid
+            # 取回其他设备/标签页最近 5 分钟写入的未同步快照，供编辑器提示恢复（不写库）
+            cursor.execute("""
+                SELECT id, title, content, content_format, category_id, tags, access_level,
+                       updated_at, device_info, device_token
+                FROM drafts
+                WHERE user_id = ? AND post_id = ?
+                  AND device_token != ?
+                  AND updated_at > datetime('now', '-5 minutes')
+                ORDER BY updated_at DESC
+            """, (user_id, post_id, device_token))
+            conflicts = [_row_to_draft(row) for row in cursor.fetchall()]
+
+            cursor.execute(
+                'SELECT id FROM drafts WHERE user_id = ? AND post_id = ? AND device_token = ?',
+                (user_id, post_id, device_token),
+            )
+            existing = cursor.fetchone()
+            if existing:
+                draft_id = existing['id']
+                cursor.execute("""
+                    UPDATE drafts SET
+                        title = ?, content = ?, content_format = ?, category_id = ?, tags = ?,
+                        device_info = ?, device_token = ?, access_level = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND user_id = ?
+                """, (title, content, content_format, category_id, tags_json,
+                      device_info, device_token, access_level, draft_id, user_id))
             else:
-                # 先检查是否存在，避免 ON CONFLICT 与部分索引冲突
-                cursor.execute('''
-                    SELECT id FROM drafts WHERE user_id = ? AND post_id = ? AND device_token = ?
-                ''', (user_id, post_id, device_token))
-                existing = cursor.fetchone()
-                if existing:
-                    draft_id = existing['id']
-                    cursor.execute('''
-                        UPDATE drafts SET
-                            title = ?, content = ?, content_format = ?, category_id = ?, tags = ?,
-                            device_info = ?, device_token = ?, access_level = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE user_id = ? AND post_id = ? AND device_token = ?
-                    ''', (title, content, content_format, category_id, tags_json, device_info, device_token, access_level, user_id, post_id, device_token))
-                else:
-                    cursor.execute('''
-                        INSERT INTO drafts (user_id, post_id, title, content, content_format, category_id, tags, device_info, device_token, access_level)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ''', (user_id, post_id, title, content, content_format, category_id, tags_json, device_info, device_token, access_level))
-                    draft_id = cursor.lastrowid
-            cursor.execute('''
-                SELECT updated_at FROM drafts WHERE id = ?
-            ''', (draft_id,))
-            result = cursor.fetchone()
+                cursor.execute("""
+                    INSERT INTO drafts (user_id, post_id, title, content, content_format, category_id, tags, device_info, device_token, access_level)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (user_id, post_id, title, content, content_format, category_id, tags_json, device_info, device_token, access_level))
+                draft_id = cursor.lastrowid
+
+            result = cursor.execute('SELECT updated_at FROM drafts WHERE id = ?', (draft_id,)).fetchone()
             updated_at = _format_iso_time(result['updated_at']) if result else None
-
-            # 同样格式化冲突草稿的时间
             for c in conflicts:
                 c['updated_at'] = _format_iso_time(c.get('updated_at'))
 
             conn.commit()
-
             return {
                 'success': True,
                 'draft_id': draft_id,
                 'updated_at': updated_at,
                 'status': 'conflict_detected' if conflicts else 'saved',
-                'other_drafts': conflicts
+                'other_drafts': conflicts,
             }
-
         except Exception as e:
             conn.rollback()
-            logger.error(f'保存草稿失败: {e}')
-            return {
-                'success': False,
-                'error': str(e)
-            }
-        finally:
-            pass
+            logger.error(f'保存自动保存快照失败: {e}')
+            return {'success': False, 'error': str(e)}
 
 
 def create_draft(title: str, content: str, user_id: int,

@@ -13,45 +13,12 @@ def _login(client, user):
     })
 
 
-class TestApiCreateCard:
-    """POST /knowledge_base/api/cards"""
+class TestRetiredCardsEndpoint:
+    """卡片创建接口已随统一内容模型下线。"""
 
-    def test_requires_login(self, client):
-        """未登录返回 401（JSON 请求）"""
-        response = client.post('/knowledge_base/api/cards',
-                               data=json.dumps({'title': 't', 'content': 'c'}),
-                               content_type='application/json')
-        assert response.status_code == 401
-
-    def test_create_card_success(self, client, test_user):
-        """建卡成功 201，source='share'、status='idea'、归属当前用户"""
-        _login(client, test_user)
-        response = client.post('/knowledge_base/api/cards',
-                               data=json.dumps({
-                                   'title': '分享来的灵感',
-                                   'content': '一些内容',
-                                   'source_url': 'https://example.com'
-                               }),
-                               content_type='application/json')
-        assert response.status_code == 201
-        data = response.get_json()
-        assert data['success'] is True
-        assert 'id' in data
-
-        from backend.models import get_card_by_id
-        card = get_card_by_id(data['id'])
-        assert card['source'] == 'share'
-        assert card['status'] == 'idea'
-        assert card['user_id'] == test_user['id']
-        assert card['title'] == '分享来的灵感'
-
-    def test_missing_content_400(self, client, test_user):
-        """缺 content 返回 400"""
-        _login(client, test_user)
-        response = client.post('/knowledge_base/api/cards',
-                               data=json.dumps({'title': 't'}),
-                               content_type='application/json')
-        assert response.status_code == 400
+    def test_create_card_endpoint_retired_404(self, client):
+        response = client.post('/knowledge_base/api/cards', json={'title': 't', 'content': 'c'})
+        assert response.status_code == 404
 
 
 class TestServiceWorker:

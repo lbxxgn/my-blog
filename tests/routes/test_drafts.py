@@ -7,6 +7,16 @@ import pytest
 import json
 
 
+def _host_post(user_id):
+    """为自动保存快照测试准备一个已落库的宿主内容行。"""
+    from backend.models import create_post, get_all_posts
+    data = get_all_posts(include_drafts=True, per_page=1, post_type='blog', author_id=user_id)
+    if data['posts']:
+        return data['posts'][0]['id']
+    return create_post('快照宿主内容', '<p>宿主正文</p>', False, None, user_id)
+
+
+
 @pytest.mark.usefixtures("client", "test_admin_user")
 class TestDraftsAPI:
     """草稿API测试"""
@@ -33,7 +43,8 @@ class TestDraftsAPI:
 
         draft_data = {
             'title': 'Test Draft',
-            'content': 'Draft content here'
+            'content': 'Draft content here',
+            'post_id': _host_post(test_admin_user['id']),
         }
 
         response = client.post('/api/drafts',
@@ -57,7 +68,8 @@ class TestDraftsAPI:
         draft_id = create_draft(
             title='Test Draft',
             content='Test content',
-            user_id=test_admin_user['id']
+            user_id=test_admin_user['id'],
+            post_id=_host_post(test_admin_user['id']),
         )
 
         response = client.get(f'/api/drafts/{draft_id}')
@@ -77,7 +89,8 @@ class TestDraftsAPI:
         draft_id = create_draft(
             title='Original Title',
             content='Original content',
-            user_id=test_admin_user['id']
+            user_id=test_admin_user['id'],
+            post_id=_host_post(test_admin_user['id']),
         )
 
         update_data = {
@@ -107,7 +120,8 @@ class TestDraftsAPI:
         draft_id = create_draft(
             title='To Delete',
             content='Content',
-            user_id=test_admin_user['id']
+            user_id=test_admin_user['id'],
+            post_id=_host_post(test_admin_user['id']),
         )
 
         response = client.delete(f'/api/drafts/{draft_id}')
@@ -125,7 +139,8 @@ class TestDraftsAPI:
         draft_id = create_draft(
             title='Conflict Test',
             content='Original content',
-            user_id=test_admin_user['id']
+            user_id=test_admin_user['id'],
+            post_id=_host_post(test_admin_user['id']),
         )
 
         # 模拟冲突：客户端版本与服务器版本不一致
@@ -157,7 +172,8 @@ class TestDraftsAPI:
         draft_id = create_draft(
             title='Conflict Draft',
             content='Server content',
-            user_id=test_admin_user['id']
+            user_id=test_admin_user['id'],
+            post_id=_host_post(test_admin_user['id']),
         )
 
         # 解决冲突
@@ -193,7 +209,8 @@ class TestDraftWorkflow:
         draft_id = create_draft(
             title='Draft to Post',
             content='Draft content that will become a post',
-            user_id=test_admin_user['id']
+            user_id=test_admin_user['id'],
+            post_id=_host_post(test_admin_user['id']),
         )
 
         # 2. 发布草稿为文章

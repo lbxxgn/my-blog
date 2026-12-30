@@ -16,18 +16,22 @@ class TestDraftsAndRevisions:
     def test_multi_device_drafts_are_kept_separately(self, temp_db, test_user):
         from backend.models.draft import save_draft, get_drafts
 
-        first = save_draft(test_user['id'], 10, 'A', 'content A', device_token='tab-a')
-        second = save_draft(test_user['id'], 10, 'B', 'content B', device_token='tab-b')
+        from backend.models import create_post
+        host = create_post('宿主草稿', 'body', False, None, test_user['id'])
+        first = save_draft(test_user['id'], host, 'A', 'content A', device_token='tab-a')
+        second = save_draft(test_user['id'], host, 'B', 'content B', device_token='tab-b')
         assert first['draft_id'] != second['draft_id']
-        assert len(get_drafts(test_user['id'], 10)) == 2
+        assert len(get_drafts(test_user['id'], host)) == 2
         assert second['status'] == 'conflict_detected'
 
     def test_same_token_updates_one_draft(self, temp_db, test_user):
         from backend.models.draft import save_draft, get_drafts
 
-        save_draft(test_user['id'], 11, 'A', 'one', device_token='same-tab')
-        save_draft(test_user['id'], 11, 'B', 'two', device_token='same-tab')
-        drafts = get_drafts(test_user['id'], 11)
+        from backend.models import create_post
+        host = create_post('宿主草稿2', 'body', False, None, test_user['id'])
+        save_draft(test_user['id'], host, 'A', 'one', device_token='same-tab')
+        save_draft(test_user['id'], host, 'B', 'two', device_token='same-tab')
+        drafts = get_drafts(test_user['id'], host)
         assert len(drafts) == 1
         assert drafts[0]['title'] == 'B'
 
@@ -198,6 +202,15 @@ class TestKnowledgePermissionsAndSearch:
         assert result['total'] == 3
         assert result['total_pages'] == 3
         assert len(result['posts']) == 1
+
+        # 参数顺序回归守护：category_id 与 viewer_id 不同值时，非管理员/非作者视角只能搜到已发布且属于该目录的文档
+        from backend.models import create_knowledge_doc as _ckd, create_kb_category as _cbc
+        other_cat = _cbc('Other KB Cat', space='knowledge')
+        _ckd('Alpha in other cat', 'needle body', other_cat, author_id=test_user['id'], is_published=True)
+        viewer_result = search_knowledge_docs('Alpha', viewer_id=test_user['id'] + 9999, viewer_role='author',
+                                              page=1, per_page=10, category_id=cat_id)
+        assert viewer_result['total'] == 3
+        assert all(d['category_id'] == cat_id for d in viewer_result['posts'])
 
     def test_category_rename_and_batch_move(self, client, temp_db, test_admin_user):
         from backend.models import create_kb_category, create_knowledge_doc, get_knowledge_doc

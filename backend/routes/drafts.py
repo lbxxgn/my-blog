@@ -1,4 +1,4 @@
-"""草稿同步API路由"""
+"""自动保存暂存快照 API 路由（内部防丢稿机制；业务草稿是 posts.is_published=0）"""
 from flask import Blueprint, request, jsonify, session
 from backend.auth_decorators import login_required
 from backend.logger import api_internal_error
@@ -21,6 +21,13 @@ def api_save_draft():
         data = request.get_json()
         user_id = session['user_id']
 
+        if not data.get('post_id'):
+            return jsonify({
+                'success': False,
+                'code': 'post_id_required',
+                'error': '未保存到内容库的新建内容不做服务端快照，请在本地暂存或先保存为草稿',
+            }), 400
+
         result = save_draft(
             user_id=user_id,
             post_id=data.get('post_id'),
@@ -36,8 +43,7 @@ def api_save_draft():
 
         if result['success']:
             return jsonify(result), 200
-        else:
-            return jsonify(result), 500
+        return jsonify(result), (400 if result.get('code') else 500)
 
     except Exception as e:
         return api_internal_error(e)
