@@ -31,6 +31,10 @@ class TestSecurityHeaders:
         assert response.headers['Referrer-Policy'] == 'strict-origin-when-cross-origin'
 
         assert 'Permissions-Policy' in response.headers
+        # 语音随记依赖同源麦克风；仅允许 self，不放开跨源 iframe 麦克风与摄像头
+        assert 'microphone=(self)' in response.headers['Permissions-Policy']
+        assert 'microphone=()' not in response.headers['Permissions-Policy']
+        assert 'camera=()' in response.headers['Permissions-Policy']
 
     def test_security_headers_on_api_endpoints(self, client):
         """测试API端点的安全响应头"""

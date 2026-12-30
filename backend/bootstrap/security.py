@@ -159,9 +159,10 @@ def register_security_headers(app):
         # 防止浏览器猜测 Referer
         response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
 
-        # Permissions Policy
+        # Permissions Policy：允许同源页面使用麦克风（语音随记/语音转写功能依赖），
+        # 仍禁止跨源 iframe 调用麦克风与摄像头；摄像头/定位/支付本站未使用故保持禁用。
         response.headers.setdefault('Permissions-Policy',
-            "geolocation=(), microphone=(), camera=(), payment=()"
+            "geolocation=(), microphone=(self), camera=(), payment=()"
         )
 
         return response
