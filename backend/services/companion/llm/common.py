@@ -56,7 +56,10 @@ def resolve_provider_for_model(user_id, model_name, provider=None):
     if model_name and getattr(base, 'model', None) != model_name and hasattr(base, 'model'):
         import copy
         base = copy.copy(base)
-        base.model = model_name
+        if hasattr(base, 'set_model'):
+            base.set_model(model_name)
+        else:
+            base.model = model_name
     return base
 
 

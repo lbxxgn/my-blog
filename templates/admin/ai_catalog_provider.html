@@ -82,6 +82,7 @@
                 <p class="section-description">
                     这里只展示「{{ provider.name }}」下的模型。模型 ID 创建后不可修改；
                     被用户引用的模型无法删除，只能停用。价格留空表示沿用驱动默认价，填 0 表示免费。
+                    温度默认「跟随场景」；若模型仅支持固定温度（如部分 Kimi 模型只允许 1），可在编辑模型时设置固定值。
                 </p>
             </div>
             <button type="button" class="btn btn-primary" data-action="open-model-dialog">
@@ -99,6 +100,7 @@
                     <tr>
                         <th>模型</th>
                         <th>价格（输入 / 输出，每 1K tokens）</th>
+                        <th>温度</th>
                         <th>状态 / 引用</th>
                         <th>操作</th>
                     </tr>
@@ -238,6 +240,20 @@
                     <input type="number" id="modelOutputPrice" min="0" step="any"
                            placeholder="留空=默认价">
                     <small id="modelOutputPriceHint"></small>
+                </div>
+                <div class="form-field">
+                    <label for="modelTemperatureMode">温度设置</label>
+                    <select id="modelTemperatureMode">
+                        <option value="scene">跟随场景（各 AI 功能使用不同温度）</option>
+                        <option value="fixed">固定温度（该模型统一使用指定温度）</option>
+                    </select>
+                    <small>大多数模型保持「跟随场景」即可；仅当服务商要求固定温度时改用「固定温度」。</small>
+                </div>
+                <div class="form-field" id="modelTemperatureField" hidden>
+                    <label for="modelTemperature">固定温度值 *</label>
+                    <input type="number" id="modelTemperature" min="0" max="2" step="0.05"
+                           placeholder="例如 1">
+                    <small>例如火山方舟部分 Kimi 模型仅允许 temperature=1，填写 1 后所有场景都会用 1。</small>
                 </div>
                 <div class="form-field">
                     <label for="modelSort">排序</label>

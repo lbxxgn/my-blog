@@ -228,6 +228,79 @@ class TestOpenAICompatibleGeneration:
 
         assert provider._calculate_cost(1000, 1000) == pytest.approx(0.0009)
 
+    def test_temperature_restricted_model_retries_with_one_and_remembers(self):
+        from backend.ai_services import openai_compatible
+
+        openai_compatible._TEMPERATURE_FIXED_MODELS.clear()
+        provider = DashscopeProvider('sk-test-key')
+
+        class TempRestrictedCompletions:
+            def __init__(self):
+                self.calls = []
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                if kwargs.get('temperature') != 1:
+                    raise ValueError(
+                        "Error code: 400 - {'error': {'code': 'InvalidParameter', "
+                        "'message': '`temperature` only 1 is allowed for this model'}}"
+                    )
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content='ok'))],
+                    usage=_usage(),
+                )
+
+        completions = TempRestrictedCompletions()
+        provider.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+        result = provider.generate_text('你好', temperature=0.2)
+        assert result['text'] == 'ok'
+        assert [call['temperature'] for call in completions.calls] == [0.2, 1]
+
+        # 已记住该模型，后续调用直接使用 temperature=1，不再先报错
+        provider.generate_text('再来一次', temperature=0.7)
+        assert completions.calls[-1]['temperature'] == 1
+        assert len(completions.calls) == 3
+        openai_compatible._TEMPERATURE_FIXED_MODELS.clear()
+
+    def test_fixed_temperature_model_overrides_scene_temperature(self):
+        provider = DashscopeProvider('sk-test-key', model='kimi-k3.2-flash', fixed_temperature=1)
+        completions = FakeCompletions(text='ok')
+        provider.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+        provider.generate_text('你好', temperature=0.2)
+        provider.generate_summary('标题', '正文')
+
+        assert [call['temperature'] for call in completions.calls] == [1, 1]
+
+    def test_follow_scene_model_keeps_scene_temperature(self):
+        provider, completions = _provider('ok')
+
+        provider.generate_text('你好', temperature=0.2)
+
+        assert completions.calls[-1]['temperature'] == 0.2
+
+    def test_set_model_refreshes_fixed_temperature_from_catalog(self, monkeypatch):
+        from backend.models import ai_catalog
+
+        monkeypatch.setattr(ai_catalog, 'resolve_model', lambda slug, model: {'temperature': 1})
+        provider, _ = _provider('ok')
+        provider.catalog_provider_slug = 'dashscope'
+
+        provider.set_model('kimi-k3.2-flash')
+
+        assert provider.model == 'kimi-k3.2-flash'
+        assert provider.fixed_temperature == 1
+
+    def test_generate_text_does_not_downgrade_response_format_on_unrelated_400(self):
+        provider, completions = _provider(error=ValueError(
+            "Error code: 400 - {'error': {'code': 'InvalidParameter', 'message': 'bad param'}}"
+        ))
+
+        with pytest.raises(ValueError, match='bad param'):
+            provider.generate_text('你好', response_format={'type': 'json_object'})
+        assert len(completions.calls) == 1
+
 
 class TestClientInitialization:
 
@@ -274,6 +347,23 @@ class TestTagGeneratorFactory:
         assert provider.model == 'moonshot-v1-8k'
         assert provider.BASE_URL == 'https://api.moonshot.cn/v1'
         assert provider.COST_PER_1K_TOKENS['moonshot-v1-8k'] == {'input': 0.01, 'output': 0.02}
+
+    def test_catalog_model_fixed_temperature_is_applied(self, monkeypatch):
+        catalog = {
+            'driver': 'dashscope',
+            'default_model': 'kimi-k3.2-flash',
+            'currency': 'CNY',
+            'currency_symbol': '¥',
+            'model_details': [
+                {'model_id': 'kimi-k3.2-flash', 'temperature': 1},
+            ],
+        }
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: catalog))
+
+        provider = TagGenerator.create_provider('dashscope', 'sk-test')
+
+        assert provider.fixed_temperature == 1
+        assert provider.catalog_provider_slug == 'dashscope'
 
     def test_catalog_provider_without_model_raises(self, monkeypatch):
         monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(

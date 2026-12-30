@@ -513,7 +513,7 @@
     "type": "table",
     "name": "ai_models",
     "table": "ai_models",
-    "sql": "CREATE TABLE ai_models (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        provider_id INTEGER NOT NULL,\n        model_id TEXT NOT NULL,\n        display_name TEXT,\n        description TEXT,\n        input_price REAL,\n        output_price REAL,\n        enabled BOOLEAN DEFAULT 1,\n        is_default BOOLEAN DEFAULT 0,\n        sort_order INTEGER DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        UNIQUE(provider_id, model_id),\n        FOREIGN KEY(provider_id) REFERENCES ai_providers(id) ON DELETE CASCADE\n    )"
+    "sql": "CREATE TABLE ai_models (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        provider_id INTEGER NOT NULL,\n        model_id TEXT NOT NULL,\n        display_name TEXT,\n        description TEXT,\n        input_price REAL,\n        output_price REAL,\n        enabled BOOLEAN DEFAULT 1,\n        is_default BOOLEAN DEFAULT 0,\n        sort_order INTEGER DEFAULT 0,\n        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, temperature REAL,\n        UNIQUE(provider_id, model_id),\n        FOREIGN KEY(provider_id) REFERENCES ai_providers(id) ON DELETE CASCADE\n    )"
   },
   {
     "type": "table",
