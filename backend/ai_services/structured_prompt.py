@@ -100,7 +100,10 @@ def _run_structured_prompt(user_config, system_prompt: str, user_prompt: str,
     if extra_body:
         request_kwargs['extra_body'] = extra_body
 
-    response = provider.client.chat.completions.create(**request_kwargs)
+    if hasattr(provider, '_create_completion'):
+        response = provider._create_completion(request_kwargs)
+    else:
+        response = provider.client.chat.completions.create(**request_kwargs)
 
     content = response.choices[0].message.content.strip()
     usage = response.usage

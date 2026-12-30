@@ -29,7 +29,10 @@ def _apply_chat_model_override(provider, model_name):
     model_name = (model_name or '').strip()
     if model_name and getattr(provider, 'model', None) != model_name and hasattr(provider, 'model'):
         cloned = copy.copy(provider)
-        cloned.model = model_name
+        if hasattr(cloned, 'set_model'):
+            cloned.set_model(model_name)
+        else:
+            cloned.model = model_name
         return cloned
     return provider
 

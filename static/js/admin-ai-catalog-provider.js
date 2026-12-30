@@ -35,6 +35,16 @@
         });
     }
 
+    function isFixedTemperature(value) {
+        return value !== null && value !== undefined && value !== '';
+    }
+
+    function toggleModelTemperatureField() {
+        var mode = document.getElementById('modelTemperatureMode').value;
+        var field = document.getElementById('modelTemperatureField');
+        if (field) field.hidden = mode !== 'fixed';
+    }
+
     function priceText(value) {
         if (value === null || value === undefined || value === '') return '默认';
         return (provider.currency_symbol || '') + value;
@@ -48,7 +58,7 @@
         if (countEl) countEl.textContent = models.length + ' 个模型';
 
         if (!models.length) {
-            tbody.innerHTML = '<tr><td colspan="4" class="empty-row">该供应商暂无模型，请先新增</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="empty-row">该供应商暂无模型，请先新增</td></tr>';
             return;
         }
 
@@ -66,6 +76,11 @@
                             '<span>输入：' + esc(priceText(model.input_price)) + '</span>' +
                             '<span class="muted">输出：' + esc(priceText(model.output_price)) + '</span>' +
                         '</div>' +
+                    '</td>' +
+                    '<td>' +
+                        (isFixedTemperature(model.temperature)
+                            ? '<span class="badge badge-off">固定 ' + esc(model.temperature) + '</span>'
+                            : '<span class="badge">跟随场景</span>') +
                     '</td>' +
                     '<td>' +
                         '<div class="badge-stack">' +
@@ -190,6 +205,9 @@
                 model.input_price === null || model.input_price === undefined ? '' : model.input_price;
             document.getElementById('modelOutputPrice').value =
                 model.output_price === null || model.output_price === undefined ? '' : model.output_price;
+            var fixedTemp = isFixedTemperature(model.temperature);
+            document.getElementById('modelTemperatureMode').value = fixedTemp ? 'fixed' : 'scene';
+            document.getElementById('modelTemperature').value = fixedTemp ? model.temperature : '';
             document.getElementById('modelSort').value = model.sort_order || 0;
             document.getElementById('modelEnabled').checked = !!model.enabled;
             document.getElementById('modelDefault').checked = !!model.is_default;
@@ -202,8 +220,11 @@
             document.getElementById('modelSort').value = '10';
             document.getElementById('modelEnabled').checked = true;
             document.getElementById('modelDefault').checked = false;
+            document.getElementById('modelTemperatureMode').value = 'scene';
+            document.getElementById('modelTemperature').value = '';
         }
 
+        toggleModelTemperatureField();
         updateModelPriceHints();
         document.getElementById('modelDialog').showModal();
     }
@@ -213,11 +234,19 @@
         var button = document.getElementById('modelSubmitBtn');
         var pk = editingModelPk;
 
+        var temperatureMode = document.getElementById('modelTemperatureMode').value;
+        var temperatureValue = document.getElementById('modelTemperature').value.trim();
+        if (temperatureMode === 'fixed' && temperatureValue === '') {
+            showDialogError('modelDialogError', '选择「固定温度」时必须填写 0~2 之间的温度值');
+            return;
+        }
+
         var payload = {
             display_name: document.getElementById('modelDisplayName').value.trim(),
             description: document.getElementById('modelDescription').value.trim(),
             input_price: document.getElementById('modelInputPrice').value,
             output_price: document.getElementById('modelOutputPrice').value,
+            temperature: temperatureMode === 'fixed' ? temperatureValue : null,
             sort_order: document.getElementById('modelSort').value,
             enabled: document.getElementById('modelEnabled').checked,
             is_default: document.getElementById('modelDefault').checked
@@ -265,6 +294,8 @@
         if (providerForm) providerForm.addEventListener('submit', submitProvider);
         var modelForm = document.getElementById('modelForm');
         if (modelForm) modelForm.addEventListener('submit', submitModel);
+        var temperatureModeSelect = document.getElementById('modelTemperatureMode');
+        if (temperatureModeSelect) temperatureModeSelect.addEventListener('change', toggleModelTemperatureField);
         AiCatalog.bindDialogBackdrop();
 
         document.addEventListener('click', function (event) {

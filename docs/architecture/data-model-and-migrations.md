@@ -64,6 +64,8 @@
 | `037_fix_posts_fts_triggers` | 恢复 `posts_fts` 标准外部内容同步触发器并重建全文索引 |
 | `038_agent_autonomy` | 智能体自主性：周期任务、周期重复提醒、发布确认令牌、多会话归档（删旧单自由对话唯一索引）与批注检索索引 |
 | `039_agent_vision_copilot` | 伴侣看图开关 `vision_enabled`（`auto/on/off`）与编辑器副驾驶配套 |
+| `040_unify_content_model` | 统一内容模型：文章/日常随记/知识库三类型，废弃卡片表并迁移旧日常速记 |
+| `041_ai_model_temperature` | AI 模型固定温度 `ai_models.temperature`（`NULL` 跟随场景，数值强制固定；回填火山方舟 `kimi-k3.2-*` 为 1） |
 
 ---
 
@@ -147,7 +149,7 @@ condition DEFAULT '', helpful DEFAULT 0, harmful DEFAULT 0, related_ids DEFAULT 
 ### 6. 队列、认证与 AI 目录表
 
 - `background_tasks`：`id, kind, dedupe_key, payload, status('pending'/'running'/'done'/'failed'), attempts, max_attempts, run_after, locked_at, locked_by, last_error, created_at, updated_at`（033 加 `priority`），详见 [任务队列与调度器](task-queue-and-scheduler.md)。
-- `ai_providers` / `ai_models`：模型目录；`ai_providers.api_key` 存加密后的密钥。`users` 上的 `ai_api_key`/`ai_model` 等为用户当前选择的模型配置。
+- `ai_providers` / `ai_models`：模型目录；`ai_providers.api_key` 存加密后的密钥。`ai_models.temperature`（迁移 `041`）为模型级固定温度：`NULL` 表示各功能按场景使用默认温度（如摘要 0.5、续写 0.8），填写 0~2 的数值则强制该模型所有调用使用此温度（适用于火山方舟部分 Kimi 等仅允许 `temperature=1` 的模型）；运行时若服务商仍返回 temperature 限制错误，也会自动改用 1 重试并记住。`users` 上的 `ai_api_key`/`ai_model` 等为用户当前选择的模型配置。
 - `api_keys`：`id, user_id, api_key TEXT UNIQUE, is_active, created_at`（扩展与 API Key 认证用；注意此列存 Key 原文而非哈希，`validate_api_key` 校验 `is_active` 与用户状态）。
 
 ---

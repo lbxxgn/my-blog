@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 _SHARED_CLIENTS = {}
 _SHARED_CLIENTS_LOCK = threading.Lock()
+# 仅允许 temperature=1 的模型（如火山方舟上的部分 Kimi/思考模型）：首次 400 后记住，避免每次先报错再重试
+_TEMPERATURE_FIXED_MODELS = set()
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -44,8 +46,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def __init__(self, api_key: str, model: str = None, base_url: str = None,
                  pricing: Dict[str, float] = None, currency: str = None,
                  currency_symbol: str = None, valid_models: List[str] = None,
-                 allow_any_model: bool = False):
+                 allow_any_model: bool = False, fixed_temperature: float = None,
+                 catalog_provider_slug: str = None):
         super().__init__(api_key, model or self.DEFAULT_MODEL)
+
+        # 模型级固定温度（来自 ai_models.temperature）：None 表示跟随各功能场景默认温度
+        self.fixed_temperature = fixed_temperature
+        self.catalog_provider_slug = catalog_provider_slug or None
 
         # 目录配置优先于 Provider 类默认值
         if base_url:
@@ -159,6 +166,66 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             raise ValueError(f"不支持的思考强度档位: {thinking_level}")
         return None
 
+    def set_model(self, model_name):
+        """切换模型时同步模型级固定温度设置（供伴侣的 chat/fast/reason 模型覆盖使用）。"""
+        self.model = model_name
+        if not self.catalog_provider_slug or not model_name:
+            return
+        try:
+            from backend.models.ai_catalog import resolve_model
+            spec = resolve_model(self.catalog_provider_slug, model_name)
+            if spec is not None:
+                self.fixed_temperature = spec.get('temperature')
+        except Exception:
+            pass
+
+    def _temperature_fixed_key(self):
+        return (self.BASE_URL or '', self.model or '')
+
+    @staticmethod
+    def _is_temperature_restricted_error(exc) -> bool:
+        """部分模型只允许 temperature=1（例如火山方舟的某些 Kimi/思考模型）。"""
+        message = str(exc).lower()
+        if 'temperature' not in message:
+            return False
+        return ('only 1' in message or 'only 1.0' in message or 'must be 1' in message
+                or 'temperature' in message and ('not support' in message or 'unsupported' in message))
+
+    @staticmethod
+    def _is_response_format_unsupported_error(exc) -> bool:
+        """仅当错误明确指向 response_format/json 模式时才降级，避免把其他 400 误判。"""
+        message = str(exc).lower()
+        return ('response_format' in message or 'response format' in message
+                or 'json_object' in message or 'json mode' in message or 'json_mode' in message)
+
+    def _create_completion(self, kwargs):
+        """统一发起 chat.completions.create，并处理模型级固定温度与 temperature=1 限制。"""
+        key = self._temperature_fixed_key()
+        has_temperature = 'temperature' in kwargs and kwargs.get('temperature') is not None
+        temperature = kwargs.get('temperature')
+
+        # 模型目录里配置了固定温度（如仅支持 1 的 Kimi 模型）：覆盖各功能场景传入的温度
+        if self.fixed_temperature is not None and has_temperature:
+            kwargs = {**kwargs, 'temperature': self.fixed_temperature}
+            temperature = self.fixed_temperature
+
+        if has_temperature and temperature != 1 and key in _TEMPERATURE_FIXED_MODELS:
+            kwargs = {**kwargs, 'temperature': 1}
+            temperature = 1
+
+        try:
+            return self.client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            if (has_temperature and temperature != 1
+                    and self._is_temperature_restricted_error(exc)):
+                with _SHARED_CLIENTS_LOCK:
+                    _TEMPERATURE_FIXED_MODELS.add(key)
+                self.fixed_temperature = 1
+                logger.info('%s 模型 %s 仅支持 temperature=1，自动调整后重试',
+                            self.PROVIDER_NAME, self.model)
+                return self.client.chat.completions.create(**{**kwargs, 'temperature': 1})
+            raise
+
     def _chat(self, system_prompt: str, user_prompt: str,
               temperature: float, max_tokens: int,
               thinking_level: str = 'default',
@@ -178,7 +245,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         extra_body = self._thinking_extra_body(thinking_level)
         if extra_body:
             kwargs['extra_body'] = extra_body
-        response = self.client.chat.completions.create(**kwargs)
+        response = self._create_completion(kwargs)
         return (response.choices[0].message.content or '').strip(), response.usage
 
     def chat_messages(self, messages: List[Dict[str, str]],
@@ -211,7 +278,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs['tool_choice'] = 'auto'
 
         try:
-            response = self.client.chat.completions.create(**kwargs)
+            response = self._create_completion(kwargs)
             msg = response.choices[0].message
             text = (msg.content or '').strip()
             usage = response.usage
@@ -271,7 +338,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs['tools'] = tools
             kwargs['tool_choice'] = 'auto'
         usage = None
-        for chunk in self.client.chat.completions.create(**kwargs):
+        for chunk in self._create_completion(kwargs):
             chunk_usage = getattr(chunk, 'usage', None)
             if chunk_usage is not None:
                 usage = chunk_usage
@@ -326,9 +393,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                     prompt, temperature=temperature, max_tokens=max_tokens,
                     thinking_level=thinking_level, response_format=response_format)
             except Exception as first_exc:
-                if response_format and (
-                        getattr(first_exc, 'status_code', None) == 400
-                        or 'response_format' in str(first_exc).lower()):
+                if response_format and self._is_response_format_unsupported_error(first_exc):
                     logger.info('%s 接口不支持 response_format，降级普通文本重试: %s',
                                 self.PROVIDER_NAME, first_exc)
                     text, usage = self._chat(

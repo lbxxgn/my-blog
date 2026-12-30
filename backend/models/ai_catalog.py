@@ -130,6 +130,19 @@ def _normalize_price(value, field: str) -> Optional[float]:
     return round(price, 8)
 
 
+def _normalize_temperature(value) -> Optional[float]:
+    """模型固定温度：留空表示跟随各功能场景默认温度；填写 0~2 表示强制使用该值。"""
+    if value is None or value == '':
+        return None
+    try:
+        temperature = float(value)
+    except (TypeError, ValueError):
+        raise CatalogError('固定温度必须是数字')
+    if math.isnan(temperature) or math.isinf(temperature) or temperature < 0 or temperature > 2:
+        raise CatalogError('固定温度必须在 0 到 2 之间')
+    return round(temperature, 3)
+
+
 def _validate_base_url(value, required: bool):
     url = '' if value is None else str(value).strip()
     if not url:
@@ -179,6 +192,7 @@ def ensure_ai_catalog_tables(seed: bool = True) -> None:
                     description TEXT,
                     input_price REAL,
                     output_price REAL,
+                    temperature REAL,
                     enabled BOOLEAN DEFAULT 1,
                     is_default BOOLEAN DEFAULT 0,
                     sort_order INTEGER DEFAULT 0,
@@ -193,6 +207,7 @@ def ensure_ai_catalog_tables(seed: bool = True) -> None:
                 'ON ai_models(provider_id, sort_order, id)'
             )
             add_columns_if_missing(conn, 'ai_providers', [('api_key', 'TEXT')])
+            add_columns_if_missing(conn, 'ai_models', [('temperature', 'REAL')])
             conn.commit()
 
             if seed:
@@ -237,8 +252,8 @@ def _seed_default_catalog(conn) -> None:
             conn.execute('''
                 INSERT OR IGNORE INTO ai_models
                     (provider_id, model_id, display_name, description,
-                     input_price, output_price, enabled, is_default, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     input_price, output_price, temperature, enabled, is_default, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 provider_pk,
                 model['model_id'],
@@ -246,6 +261,7 @@ def _seed_default_catalog(conn) -> None:
                 model.get('description') or '',
                 model.get('input_price'),
                 model.get('output_price'),
+                model.get('temperature'),
                 1 if model.get('enabled', True) else 0,
                 1 if model.get('is_default') else 0,
                 model.get('sort_order') or 0,
@@ -261,6 +277,7 @@ def _row_to_model(row) -> Dict[str, Any]:
         'description': row['description'] or '',
         'input_price': row['input_price'],
         'output_price': row['output_price'],
+        'temperature': row['temperature'] if 'temperature' in row.keys() else None,
         'enabled': bool(row['enabled']),
         'is_default': bool(row['is_default']),
         'sort_order': row['sort_order'] or 0,
@@ -342,6 +359,7 @@ def _catalog_from_defaults() -> List[Dict[str, Any]]:
                 'description': model.get('description') or '',
                 'input_price': model.get('input_price'),
                 'output_price': model.get('output_price'),
+                'temperature': model.get('temperature'),
                 'enabled': bool(model.get('enabled', True)),
                 'is_default': bool(model.get('is_default')),
                 'sort_order': model.get('sort_order') or index,
@@ -743,6 +761,7 @@ def create_model(data: Dict[str, Any]) -> int:
     description = _clean_text(data.get('description'), '模型描述', 500)
     input_price = _normalize_price(data.get('input_price'), '输入价格')
     output_price = _normalize_price(data.get('output_price'), '输出价格')
+    temperature = _normalize_temperature(data.get('temperature'))
     enabled = _as_bool(data.get('enabled'), True)
     is_default = _as_bool(data.get('is_default'))
     sort_order = _as_int(data.get('sort_order'), 0)
@@ -773,11 +792,11 @@ def create_model(data: Dict[str, Any]) -> int:
             cursor = conn.execute('''
                 INSERT INTO ai_models
                     (provider_id, model_id, display_name, description,
-                     input_price, output_price, enabled, is_default, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     input_price, output_price, temperature, enabled, is_default, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 provider_id, model_id, display_name, description,
-                input_price, output_price,
+                input_price, output_price, temperature,
                 1 if enabled else 0,
                 1 if is_default else 0,
                 sort_order,
@@ -832,6 +851,9 @@ def update_model(model_pk: int, data: Dict[str, Any]) -> None:
         if 'output_price' in data:
             updates.append('output_price = ?')
             params.append(_normalize_price(data.get('output_price'), '输出价格'))
+        if 'temperature' in data:
+            updates.append('temperature = ?')
+            params.append(_normalize_temperature(data.get('temperature')))
         if 'enabled' in data:
             updates.append('enabled = ?')
             params.append(1 if desired_enabled else 0)

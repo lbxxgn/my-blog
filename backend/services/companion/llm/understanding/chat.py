@@ -88,7 +88,10 @@ def _prepare_deep_chat_request(user_id, sections, mode='understand', compact=Fal
         if chat_model_override and getattr(provider, 'model', None) != chat_model_override and hasattr(provider, 'model'):
             import copy
             provider = copy.copy(provider)
-            provider.model = chat_model_override
+            if hasattr(provider, 'set_model'):
+                provider.set_model(chat_model_override)
+            else:
+                provider.model = chat_model_override
 
     persona = (sections.get('persona_prompt') or '').strip()
     system_parts = [persona or DEFAULT_COMPANION_PERSONA, _COMPANION_STYLE_GUIDE]

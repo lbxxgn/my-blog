@@ -77,6 +77,7 @@ MIGRATIONS = [
     ('038_agent_autonomy', '智能体自主性：周期任务、周期重复提醒、发布确认令牌、多会话归档与批注检索索引', 'backend.migrations.migrate_agent_autonomy', 'migrate'),
     ('039_agent_vision_copilot', '智能体视觉多模态开关 vision_enabled（auto/on/off）与编辑器副驾驶', 'backend.migrations.migrate_agent_vision_copilot', 'migrate'),
     ('040_unify_content_model', '统一内容模型：文章/日常随记/知识库三类型，废弃卡片表并迁移旧日常速记', 'backend.migrations.migrate_unify_content_model', 'migrate'),
+    ('041_ai_model_temperature', 'AI 模型固定温度：ai_models 增加 temperature（NULL=跟随场景，数值=固定温度）', 'backend.migrations.migrate_ai_model_temperature', 'migrate'),
 ]
 
 

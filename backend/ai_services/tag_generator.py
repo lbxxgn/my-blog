@@ -128,6 +128,8 @@ class TagGenerator:
                     if item.get('model_id')
                 ],
                 allow_any_model=bool(catalog_provider.get('allow_custom_model')),
+                fixed_temperature=(model_spec.get('temperature') if model_spec else None),
+                catalog_provider_slug=provider_name,
             )
 
         # 目录不可用时的兼容回退

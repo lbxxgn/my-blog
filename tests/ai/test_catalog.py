@@ -77,6 +77,7 @@ class TestCatalogStorage:
 
         model_pk = _create_model(provider_id)
         assert get_provider('moonshot')['default_model'] == 'moonshot-v1-8k'
+        assert get_provider('moonshot')['model_details'][0]['temperature'] is None
 
         update_model(model_pk, {'input_price': 0.003, 'display_name': 'Moonshot 8K v2'})
         assert get_provider('moonshot')['model_details'][0]['input_price'] == 0.003
@@ -192,6 +193,33 @@ class TestCatalogStorage:
         provider_id = _create_provider()
         with pytest.raises(CatalogError):
             _create_model(provider_id, input_price=-1)
+
+    def test_temperature_validation_and_roundtrip(self, temp_db):
+        provider_id = _create_provider()
+        model_pk = _create_model(provider_id, temperature=1)
+
+        model = get_provider('moonshot')['model_details'][0]
+        assert model['temperature'] == 1.0
+
+        update_model(model_pk, {'temperature': None})
+        model = get_provider('moonshot')['model_details'][0]
+        assert model['temperature'] is None
+
+        with pytest.raises(CatalogError):
+            update_model(model_pk, {'temperature': 2.5})
+        with pytest.raises(CatalogError):
+            _create_model(provider_id, model_id='bad-temp', temperature=-0.1)
+
+    def test_tag_generator_applies_model_fixed_temperature(self, temp_db):
+        from backend.ai_services import TagGenerator
+
+        provider_id = _create_provider()
+        _create_model(provider_id, model_id='kimi-k3.2-flash', temperature=1)
+
+        provider = TagGenerator.create_provider('moonshot', 'sk-test', model='kimi-k3.2-flash')
+
+        assert provider.fixed_temperature == 1
+        assert provider.catalog_provider_slug == 'moonshot'
 
     def test_tag_generator_uses_catalog_model_and_pricing(self, temp_db):
         from backend.ai_services import TagGenerator
