@@ -16,7 +16,7 @@
 
 | 脚本 | 用途与用法 |
 |---|---|
-| `scripts/upgrade.sh` | 一键升级：备份、安装依赖、构建前端、跑数据库迁移、重启与校验（**不执行 `git pull`**，需先手动拉取代码；存在 systemd 单元时统一走 `systemctl stop/reset-failed/restart`，不与 systemd 抢端口） |
+| `scripts/upgrade.sh` | 一键升级：SQLite 在线一致性备份（含 WAL 数据，备份失败立即中止）、安装依赖、构建前端、跑数据库迁移、重启与健康校验（**不执行 `git pull`**，需先手动拉取代码；端口读取 `PORT`，只清理本项目残留进程，绝不盲杀端口上的无关进程；存在 systemd 单元时统一走 `systemctl`） |
 | `scripts/verify_upgrade.sh` | 升级后校验（健康检查、关键端点与迁移状态检查） |
 | `scripts/rollback.sh` | 版本回滚（回退代码与恢复升级前备份） |
 

@@ -1,18 +1,17 @@
 #!/bin/bash
 ###############################################################################
-# Simple Blog UX增强功能升级脚本
-# 从旧版本升级到包含5个UX增强功能的新版本
+# Simple Blog 通用升级脚本
 #
-# 功能列表：
-# 1. 键盘快捷键支持
-# 2. 面包屑导航
-# 3. 草稿服务器同步
-# 4. 图片自动压缩优化
-# 5. 静态资源自动版本化
+# 在本地代码已更新（如 git pull / 解压新版本）后执行，按顺序完成：
+# 1. 在线一致性备份 SQLite（含 WAL 未 checkpoint 数据）与上传文件
+# 2. 安装依赖、执行版本化数据库迁移、构建前端
+# 3. 通过 systemd（或本应用 gunicorn 进程）重启并做健康检查
+#
+# 注意：本脚本不会执行 git pull；停止进程时只清理本项目的残留进程，
+#       绝不盲目强杀其他占用端口的无关进程。
 #
 # 使用方法:
-#   chmod +x upgrade.sh
-#   ./upgrade.sh
+#   ./scripts/upgrade.sh
 #
 ###############################################################################
 
@@ -40,6 +39,10 @@ if [ -f "$PROJECT_ROOT/.env" ]; then
     . "$PROJECT_ROOT/.env"
     set +a
 fi
+
+# 应用监听端口：统一读取 PORT（或显式 APP_PORT 覆盖），默认 5001
+APP_PORT="${APP_PORT:-${PORT:-5001}}"
+export APP_PORT
 
 # 备份目录
 BACKUP_DIR="$PROJECT_ROOT/backups/upgrade_$(date +%Y%m%d_%H%M%S)"
@@ -132,15 +135,80 @@ check_environment() {
     log "环境检查完成 ✓"
 }
 
-# 备份数据库
+# 备份数据库（使用 SQLite 在线 backup API，保证 WAL 模式下已提交数据完整一致）
 backup_database() {
     log "备份数据库..."
 
-    if [ -f "$PROJECT_ROOT/db/simple_blog.db" ]; then
-        cp "$PROJECT_ROOT/db/simple_blog.db" "$BACKUP_DIR/simple_blog.db"
-        log "数据库已备份到: $BACKUP_DIR/simple_blog.db"
+    local py_bin="${PYTHON_BIN:-}"
+    if [ -z "$py_bin" ]; then
+        if [ -x "$PROJECT_ROOT/.venv/bin/python" ]; then
+            py_bin="$PROJECT_ROOT/.venv/bin/python"
+        else
+            py_bin="$(command -v python3 || true)"
+        fi
+    fi
+    if [ -z "$py_bin" ] || [ ! -x "$py_bin" ]; then
+        log_error "未找到可用的 Python 解释器，无法安全备份数据库"
+        return 1
+    fi
+
+    mkdir -p "$BACKUP_DIR"
+    if SRC_DB_URL="${DATABASE_URL:-sqlite:///db/simple_blog.db}" DST_DB="$BACKUP_DIR/simple_blog.db" PROJ_ROOT="$PROJECT_ROOT" "$py_bin" - <<'PYEOF'
+import os
+import sqlite3
+import sys
+import urllib.parse
+
+url = os.environ['SRC_DB_URL']
+if not url.startswith('sqlite:///'):
+    sys.stderr.write(f'错误: 不支持自动备份非 SQLite 数据库地址: {url}\n')
+    sys.exit(1)
+
+raw_path = url[len('sqlite:///'):].split('?', 1)[0]
+if raw_path.startswith('file:'):
+    parsed = urllib.parse.urlparse(raw_path)
+    raw_path = parsed.path
+if not os.path.isabs(raw_path):
+    raw_path = os.path.join(os.environ['PROJ_ROOT'], raw_path)
+src_path = os.path.abspath(raw_path)
+dst_path = os.environ['DST_DB']
+
+if not os.path.isfile(src_path):
+    sys.stderr.write(f'错误: 数据库文件不存在: {src_path}，已中止备份（不会无备份继续升级）\n')
+    sys.exit(1)
+
+if os.path.exists(dst_path):
+    os.remove(dst_path)
+
+try:
+    # 只读 URI 打开在线库，避免干扰正在运行的服务；backup API 包含 WAL 中已提交数据
+    src = sqlite3.connect(f'file:{urllib.parse.quote(src_path)}?mode=ro', uri=True, timeout=30.0)
+    dst = sqlite3.connect(dst_path, timeout=30.0)
+    try:
+        src.backup(dst)
+        dst.commit()
+        row = dst.execute('PRAGMA quick_check').fetchone()
+        if not row or row[0] != 'ok':
+            raise RuntimeError(f'备份完整性校验失败: {row}')
+        table_count = dst.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+        if not table_count:
+            raise RuntimeError('备份数据库为空（无任何表）')
+    finally:
+        dst.close()
+        src.close()
+except Exception as exc:
+    sys.stderr.write(f'错误: 数据库一致性备份失败: {exc}\n')
+    sys.exit(1)
+
+size_mb = os.path.getsize(dst_path) / (1024 * 1024)
+print(f'OK {size_mb:.2f} MB')
+PYEOF
+    then
+        log "数据库已一致性备份到: $BACKUP_DIR/simple_blog.db"
+        return 0
     else
-        log_warning "数据库文件不存在，跳过备份"
+        log_error "数据库备份失败，已中止升级（未执行任何迁移）"
+        return 1
     fi
 }
 
@@ -262,42 +330,99 @@ has_systemd_unit() {
     command -v systemctl > /dev/null 2>&1 && systemctl cat "${service_name}.service" > /dev/null 2>&1
 }
 
+# 判断某个 PID 是否是本项目的应用服务进程（避免误杀端口上的无关进程）
+is_project_server_pid() {
+    local pid="$1"
+    [ -n "$pid" ] || return 1
+    [ "$pid" = "$$" ] && return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    local stat_str
+    stat_str=$(ps -o stat= -p "$pid" 2>/dev/null || true)
+    case "$stat_str" in Z*) return 1 ;; esac
+    local args
+    args=$(ps -o args= -p "$pid" 2>/dev/null || true)
+    case "$args" in
+        *backend/app.py*|*"backend.app:app"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# 仅返回占用 APP_PORT 且属于本项目的残留进程 PID 列表
+find_project_port_pids() {
+    command -v lsof > /dev/null 2>&1 || return 0
+    local pids pid
+    pids=$(lsof -ti:"${APP_PORT}" 2>/dev/null || true)
+    for pid in $pids; do
+        if is_project_server_pid "$pid"; then
+            echo "$pid"
+        fi
+    done
+}
+
+# 优雅清理本项目残留进程（TERM -> KILL 兜底）；返回清理后是否已无本项目残留
+cleanup_project_pids() {
+    local pids="$1"
+    [ -z "$pids" ] && return 0
+    local pid
+    for pid in $pids; do
+        if is_project_server_pid "$pid"; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+    sleep 2
+    for pid in $pids; do
+        if is_project_server_pid "$pid"; then
+            kill -9 "$pid" 2>/dev/null || true
+        fi
+    done
+}
+
 # 停止现有应用
 stop_application() {
-    log "停止现有应用..."
+    log "停止现有应用（端口 ${APP_PORT}）..."
     local service_name="${SERVICE_NAME:-simple-blog}"
 
     if has_systemd_unit "$service_name"; then
-        # 必须走 systemctl stop，不能直接 kill -9 端口进程（否则 Restart=always 会立即拉起，且 is-active 处于瞬态）
-        systemctl stop "$service_name"
-        local waited=0
-        while [ "$waited" -lt 10 ] && lsof -ti:5001 > /dev/null 2>&1; do
-            sleep 1
-            waited=$((waited + 1))
-        done
-        # systemctl stop 完成后仍占着端口的，是游离残留进程（如旧版本脚本 nohup 拉起的实例），清理掉释放端口
-        if lsof -ti:5001 > /dev/null 2>&1; then
-            log_warning "端口 5001 仍被残留游离进程占用，正在清理..."
-            lsof -ti:5001 | xargs -r kill 2>/dev/null || true
-            sleep 2
-            if lsof -ti:5001 > /dev/null 2>&1; then
-                lsof -ti:5001 | xargs -r kill -9 2>/dev/null || true
-            fi
+        # 必须走 systemctl stop，不能直接 kill -9 服务进程（否则 Restart=always 会立即拉起）
+        if ! systemctl stop "$service_name"; then
+            log_error "systemctl stop $service_name 失败，中止升级"
+            return 1
         fi
+
+        local project_pids
+        project_pids=$(find_project_port_pids)
+        if [ -n "$project_pids" ]; then
+            log_warning "清理本项目残留的游离进程: $(echo $project_pids | tr '\n' ' ')"
+            cleanup_project_pids "$project_pids"
+        fi
+
+        # 若仍有本项目进程占用端口，报错中止；绝不杀非本项目的进程
+        local remaining_project
+        remaining_project=$(find_project_port_pids)
+        if [ -n "$remaining_project" ]; then
+            log_error "本项目残留进程未能停止（PID: $(echo $remaining_project | tr '\n' ' ')），中止升级"
+            return 1
+        fi
+
         log "应用已停止（systemd 托管）✓"
         return 0
     fi
 
-    if lsof -ti:5001 > /dev/null 2>&1; then
-        lsof -ti:5001 | xargs -r kill 2>/dev/null || true
-        sleep 2
-        if lsof -ti:5001 > /dev/null 2>&1; then
-            lsof -ti:5001 | xargs -r kill -9 2>/dev/null || true
+    local non_systemd_pids
+    non_systemd_pids=$(find_project_port_pids)
+    if [ -n "$non_systemd_pids" ]; then
+        cleanup_project_pids "$non_systemd_pids"
+        local left_pids
+        left_pids=$(find_project_port_pids)
+        if [ -n "$left_pids" ]; then
+            log_error "本项目应用进程未能停止，中止升级"
+            return 1
         fi
         log "应用已停止 ✓"
     else
-        log_info "没有运行在端口5001的应用"
+        log_info "端口 ${APP_PORT} 上没有本项目的运行进程"
     fi
+    return 0
 }
 
 # 启动应用
@@ -317,7 +442,7 @@ start_application() {
         local waited=0
         while [ "$waited" -lt 30 ]; do
             if systemctl is-active --quiet "$service_name" && \
-               curl -sf -o /dev/null "http://127.0.0.1:5001/" 2>/dev/null; then
+               curl -sf -o /dev/null "http://127.0.0.1:${APP_PORT}/healthz" 2>/dev/null; then
                 log "systemd 服务已重启 ($service_name) ✓"
                 return 0
             fi
@@ -325,30 +450,40 @@ start_application() {
             waited=$((waited + 1))
         done
 
-        log_error "systemd 服务启动失败: $service_name"
+        log_error "systemd 服务启动失败或未通过健康检查: $service_name（端口 ${APP_PORT}）"
         journalctl -u "$service_name" -n 30 --no-pager >> "$LOG_FILE" 2>&1 || true
         return 1
     fi
 
-    # 仅在没有 systemd 单元的环境才直接拉起进程，避免与 systemd 抢占端口
+    # 仅在没有 systemd 单元的环境才直接拉起生产 gunicorn 进程（日志写入项目目录而非 /tmp）
     export ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
-    if [ -z "$ADMIN_PASSWORD" ]; then
-        log_error "请先设置 ADMIN_PASSWORD 环境变量（至少12位，含大小写字母和数字）"
+    local app_log="$PROJECT_ROOT/logs/app.log"
+    mkdir -p "$PROJECT_ROOT/logs"
+
+    local gunicorn_bin="$PROJECT_ROOT/.venv/bin/gunicorn"
+    if [ ! -x "$gunicorn_bin" ]; then
+        log_error "未找到 gunicorn（$gunicorn_bin），无法启动生产进程，请先安装依赖或配置 systemd 服务"
         return 1
     fi
-    export ADMIN_PASSWORD
 
-    nohup python3 backend/app.py > /tmp/flask.log 2>&1 &
+    nohup "$gunicorn_bin" --workers 1 --worker-class gthread --threads 8 \
+        --bind "127.0.0.1:${APP_PORT}" --timeout 300 --graceful-timeout 60 \
+        backend.app:app >> "$app_log" 2>&1 &
     APP_PID=$!
-    sleep 5
 
-    if ps -p "$APP_PID" > /dev/null 2>&1; then
-        log "应用启动成功 (PID: $APP_PID) ✓"
-        echo "$APP_PID" > "$BACKUP_DIR/app.pid"
-    else
-        log_error "应用启动失败，请检查日志: /tmp/flask.log"
-        return 1
-    fi
+    local waited=0
+    while [ "$waited" -lt 30 ]; do
+        if curl -sf -o /dev/null "http://127.0.0.1:${APP_PORT}/healthz" 2>/dev/null; then
+            log "应用 gunicorn 启动成功 (PID: $APP_PID，端口 ${APP_PORT}) ✓"
+            echo "$APP_PID" > "$BACKUP_DIR/app.pid"
+            return 0
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+
+    log_error "应用启动后健康检查失败，请检查日志: $app_log"
+    return 1
 }
 
 # 验证升级
@@ -359,14 +494,14 @@ verify_upgrade() {
 
     # 1. 检查应用是否运行（systemd 模式下要求本服务 active，避免游离进程占着端口被误判正常）
     if has_systemd_unit; then
-        if systemctl is-active --quiet "${SERVICE_NAME:-simple-blog}" && lsof -ti:5001 > /dev/null 2>&1; then
-            log_info "✓ systemd 服务运行正常，端口5001监听中"
+        if systemctl is-active --quiet "${SERVICE_NAME:-simple-blog}" && lsof -ti:"${APP_PORT}" > /dev/null 2>&1; then
+            log_info "✓ systemd 服务运行正常，端口${APP_PORT}监听中"
         else
-            log_error "systemd 服务未处于 active 或端口5001未监听"
+            log_error "systemd 服务未处于 active 或端口${APP_PORT}未监听"
             errors=$((errors + 1))
         fi
-    elif ! lsof -ti:5001 > /dev/null 2>&1; then
-        log_error "应用未在端口5001运行"
+    elif ! lsof -ti:"${APP_PORT}" > /dev/null 2>&1; then
+        log_error "应用未在端口${APP_PORT}运行"
         errors=$((errors + 1))
     else
         log_info "✓ 应用运行正常"
@@ -415,7 +550,7 @@ print(count)
     fi
 
     # 4. 检查静态资源可访问性
-    css_response=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:5001/static/css/style.css" 2>/dev/null || echo "000")
+    css_response=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${APP_PORT}/static/css/style.css" 2>/dev/null || echo "000")
     if [ "$css_response" = "200" ]; then
         log_info "✓ 静态资源可访问"
     else
@@ -454,52 +589,32 @@ print(count)
 
 # 显示升级后信息
 show_post_upgrade_info() {
+    local service_name="${SERVICE_NAME:-simple-blog}"
+    local log_hint="tail -f $PROJECT_ROOT/logs/app.log"
+    if has_systemd_unit "$service_name"; then
+        log_hint="systemctl status $service_name / 查看 journalctl（或项目 logs/ 目录）"
+    fi
     cat << EOF
 
 ================================================================================
-                    升级完成！新功能使用指南
+                    Simple Blog 升级完成
 ================================================================================
 
-✨ 新增功能：
+📍 访问地址（端口 ${APP_PORT}）：
+   - 首页:     http://127.0.0.1:${APP_PORT}/
+   - 登录页:   http://127.0.0.1:${APP_PORT}/login
+   - 管理后台: http://127.0.0.1:${APP_PORT}/admin
 
-1. ⌨️  键盘快捷键
-   - Ctrl+N: 新建文章
-   - Ctrl+B: 编辑器内加粗
-   - ESC: 关闭编辑器（带确认）
-   - 访问页面查看快捷键提示
-
-2. 🍞 面包屑导航
-   - 文章页面显示: 首页 > 分类 > 文章标题
-   - 访问任意文章查看效果
-
-3. 💾 草稿自动同步
-   - 编辑时每30秒自动保存到服务器
-   - 多设备编辑会自动检测冲突
-   - 登录后编辑文章自动启用
-
-4. 🖼️  图片自动优化
-   - 上传图片自动生成thumbnail/medium/large尺寸
-   - 优化后的图片保存在 static/uploads/optimized/
-   - 自动转换为WebP格式
-
-5. 🔍 静态资源版本控制
-   - CSS/JS文件自动添加版本号 (?v=hash)
-   - 文件修改后自动更新版本号
-   - 解决浏览器缓存问题
-
-📍 访问地址：
-   - 首页: http://127.0.0.1:5001
-   - 登录: http://127.0.0.1:5001/login
-   - 管理后台: http://127.0.0.1:5001/admin
-
-📝 备份位置：
+📝 本次升级备份目录：
    - $BACKUP_DIR
+   - 数据库快照: $BACKUP_DIR/simple_blog.db（SQLite 在线一致性备份）
 
-📋 应用日志：
-   - tail -f /tmp/flask.log
+📋 日志查看：
+   - $log_hint
 
-🔄 回滚方法：
-   - 如有问题，可使用备份恢复数据库和静态文件
+🔄 回滚提示：
+   - 若升级后出现异常，请优先在后台「备份与恢复」中恢复备份，或手动停服后用
+     $BACKUP_DIR/simple_blog.db 替换对应数据库文件后重启服务。
 
 ================================================================================
 
@@ -517,7 +632,7 @@ main() {
   | \ \ || |   |  _  | | |  /\__/ | |___  | | |  _  | |___
   | \_/ \_|   \_| |_/ \_/  \____/ \____/  \_/ \_| |_/\____/
 
-            UX Enhancement Upgrade Script
+            Simple Blog Upgrade Script
 EOF
     echo -e "${NC}"
 
@@ -551,8 +666,8 @@ EOF
     build_frontend || log_warning "前端构建失败，知识库编辑器可能不可用"
     generate_manifest || log_warning "Manifest生成失败，但不影响核心功能"
 
-    # 7. 重启应用
-    stop_application || true
+    # 7. 重启应用（停止失败必须中止，不能带病继续）
+    stop_application || exit 1
     start_application || exit 1
 
     # 8. 验证

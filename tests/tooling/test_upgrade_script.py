@@ -47,6 +47,7 @@ exit 0
 '''
 
 LSOF_STUB = r'''#!/usr/bin/env bash
+echo "$@" >> "$FAKE_DIR/lsof_calls.log"
 if [ -s "$FAKE_DIR/port_pids" ]; then
   cat "$FAKE_DIR/port_pids"
   exit 0
@@ -158,8 +159,8 @@ def test_start_clears_start_limit_lock(upgrade_env):
     assert reset_idx < restart_idx
 
 
-def test_stop_cleans_stray_orphan_left_on_port(upgrade_env):
-    """systemctl stop 后仍残留的非托管进程（如旧脚本 nohup 进程）应被清理释放端口。"""
+def test_stop_does_not_kill_unrelated_process_on_port(upgrade_env):
+    """端口上残留的是无关进程（命令行不属于本项目）时绝不盲目强杀。"""
     env, fake = upgrade_env
     real_sleep = shutil.which('sleep')
     orphan = subprocess.Popen([real_sleep, '30'])
@@ -168,14 +169,34 @@ def test_stop_cleans_stray_orphan_left_on_port(upgrade_env):
         (fake / 'stop_leaves_port').write_text('1')
 
         proc = run_functions(env, 'stop_application; echo "RC=$?"')
-        deadline = time.time() + 3
-        while orphan.poll() is None and time.time() < deadline:
-            time.sleep(0.05)
 
         assert 'RC=0' in proc.stdout, proc.stdout + proc.stderr
-        assert orphan.poll() is not None, '游离占用进程未被清理'
+        assert orphan.poll() is None, '无关进程被升级脚本误杀！'
         calls = (fake / 'systemctl.log').read_text().splitlines()
         assert any(l.startswith('stop ') for l in calls)
+    finally:
+        if orphan.poll() is None:
+            orphan.kill()
+            orphan.wait(timeout=5)
+
+
+def test_stop_cleans_matching_project_orphan_process(upgrade_env):
+    """命令行明确属于本项目（backend/app.py）的游离残留进程会被清理释放端口。"""
+    env, fake = upgrade_env
+    real_sleep = shutil.which('sleep')
+    orphan = subprocess.Popen(['bash', '-c', f'exec -a "python3 backend/app.py" {real_sleep} 30'])
+    try:
+        (fake / 'port_pids').write_text(f'{orphan.pid}\n')
+        (fake / 'stop_leaves_port').write_text('1')
+
+        proc = run_functions(env, 'stop_application; echo "RC=$?"')
+
+        assert 'RC=0' in proc.stdout, proc.stdout + proc.stderr
+        deadline = time.time() + 3
+        while orphan.poll() is None and time.time() < deadline:
+            orphan.poll()
+            time.sleep(0.05)
+        assert orphan.poll() is not None, '本项目残留进程未被清理'
     finally:
         if orphan.poll() is None:
             orphan.kill()
@@ -215,25 +236,21 @@ def test_verify_rejects_orphan_port_owner_when_unit_failed(upgrade_env):
     assert '发现 1 个问题' in proc.stdout
 
 
-def test_no_unit_falls_back_to_nohup_branch(upgrade_env):
-    """无 systemd 单元时才允许回退 nohup（用假 nohup 拦截，不真起 python）。"""
+def test_no_unit_falls_back_to_gunicorn_nohup_branch(upgrade_env):
+    """无 systemd 单元时回退启动生产 gunicorn（不写 /tmp/flask.log、不起开发服务器），走健康检查。"""
     env, fake = upgrade_env
     (fake / 'unit_exists').write_text('0')
-    flask_log = Path('/tmp/flask.log')
-    before = flask_log.read_bytes() if flask_log.exists() else None
 
-    try:
-        proc = run_functions(env, 'export ADMIN_PASSWORD="TestPass12345"; start_application')
+    proc = run_functions(env, 'start_application; echo "RC=$?"')
 
-        assert (fake / 'nohup.log').exists(), f'未进入 nohup 回退分支: {proc.stdout} {proc.stderr}'
-        calls = (fake / 'systemctl.log').read_text()
-        assert 'restart simple-blog' not in calls
-    finally:
-        if flask_log.exists():
-            if before is None:
-                flask_log.unlink(missing_ok=True)
-            elif flask_log.read_bytes() != before:
-                flask_log.write_bytes(before)
+    assert 'RC=0' in proc.stdout, f'无 systemd 回退失败: {proc.stdout} {proc.stderr}'
+    assert (fake / 'nohup.log').exists(), '未进入 nohup 回退分支'
+    nohup_calls = (fake / 'nohup.log').read_text(encoding='utf-8')
+    assert 'gunicorn' in nohup_calls and 'backend.app:app' in nohup_calls, nohup_calls
+    assert 'backend/app.py' not in nohup_calls
+    calls = (fake / 'systemctl.log').read_text()
+    assert 'restart simple-blog' not in calls
+
 
 
 def test_cleanup_old_upgrade_backups_keeps_latest_n(upgrade_env):
@@ -290,3 +307,93 @@ def test_cleanup_never_deletes_current_backup_dir(upgrade_env):
 
     assert old_current.exists(), '当前 BACKUP_DIR 被误删'
     assert newer.exists(), '最新 1 个备份目录被误删'
+
+
+def test_stop_and_verify_use_configured_port_not_hardcoded_5001(upgrade_env):
+    """自定义 APP_PORT/PORT 时，lsof 端口检查使用对应端口而非写死 5001。"""
+    env, fake = upgrade_env
+    (fake / 'active').write_text('0')
+
+    body = (
+        'export APP_PORT=5188\n'
+        'stop_application; echo "STOP_RC=$?"\n'
+        'python3() { echo 2; }\n'
+        'verify_upgrade; echo "VERIFY_RC=$?"'
+    )
+    proc = run_functions(env, body)
+
+    assert 'STOP_RC=0' in proc.stdout, proc.stdout + proc.stderr
+    assert 'VERIFY_RC=1' in proc.stdout  # systemd active=0 仍应报错
+    assert '端口5188' in proc.stdout
+    lsof_calls = (fake / 'lsof_calls.log').read_text(encoding='utf-8')
+    assert '-ti:5188' in lsof_calls
+    assert '-ti:5001' not in lsof_calls
+
+
+def test_backup_database_preserves_wal_committed_data_on_custom_path(upgrade_env, tmp_path):
+    """P0-2 核心回归：自定义 DATABASE_URL 且数据仍在 WAL 中时，在线备份必须完整包含已提交行。"""
+    import sqlite3
+
+    env, fake = upgrade_env
+    db_file = tmp_path / 'custom_prod.db'
+    conn = sqlite3.connect(str(db_file))
+    conn.execute('PRAGMA journal_mode=WAL')
+    conn.execute('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
+    conn.execute("INSERT INTO notes (body) VALUES ('base-row')")
+    conn.commit()
+    conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    # 写入尚未合并回主 .db 文件的最新事务，保留 -wal 文件
+    conn.execute("INSERT INTO notes (body) VALUES ('wal-only-1')")
+    conn.execute("INSERT INTO notes (body) VALUES ('wal-only-2')")
+    conn.commit()
+    assert Path(str(db_file) + '-wal').exists(), '测试前提：WAL 文件应存在'
+
+    backup_dir = tmp_path / 'upgrade_backup'
+    body = (
+        f'export DATABASE_URL="sqlite:///{db_file}"\n'
+        f'BACKUP_DIR={shlex.quote(str(backup_dir))}\n'
+        'export BACKUP_DIR\n'
+        'backup_database; echo "RC=$?"'
+    )
+    try:
+        proc = run_functions(env, body)
+        assert 'RC=0' in proc.stdout, proc.stdout + proc.stderr
+        snap = backup_dir / 'simple_blog.db'
+        assert snap.exists(), '未生成数据库快照文件'
+        sc = sqlite3.connect(str(snap))
+        try:
+            rows = sorted(r[0] for r in sc.execute('SELECT body FROM notes').fetchall())
+            ok = sc.execute('PRAGMA quick_check').fetchone()[0]
+        finally:
+            sc.close()
+        assert rows == ['base-row', 'wal-only-1', 'wal-only-2'], f'备份丢失 WAL 数据: {rows}'
+        assert ok == 'ok'
+    finally:
+        conn.close()
+
+
+def test_backup_database_aborts_when_database_missing(upgrade_env, tmp_path):
+    """数据库文件不存在时备份函数必须返回非零，保证主流程不会无备份继续迁移。"""
+    env, fake = upgrade_env
+    missing = tmp_path / 'nonexistent.db'
+    body = (
+        f'export DATABASE_URL="sqlite:///{missing}"\n'
+        'backup_database; echo "RC=$?"'
+    )
+    proc = run_functions(env, body)
+
+    assert 'RC=0' not in proc.stdout
+    assert 'RC=1' in proc.stdout or 'RC=' in proc.stdout
+    rc_lines = [l for l in proc.stdout.splitlines() if l.startswith('RC=')]
+    assert rc_lines and rc_lines[-1] != 'RC=0', proc.stdout
+
+
+def test_upgrade_script_removes_obsolete_text_and_blind_kill(upgrade_env):
+    text = UPGRADE_SCRIPT.read_text(encoding='utf-8')
+    assert 'UX Enhancement' not in text
+    assert 'Ctrl+N' not in text
+    assert '/tmp/flask.log' not in text
+    assert 'xargs' not in text
+    assert 'stop_application || exit 1' in text
+    assert 'stop_application || true' not in text
+    assert 'stop_application || exit 1' in text.split('main() {', 1)[1]
