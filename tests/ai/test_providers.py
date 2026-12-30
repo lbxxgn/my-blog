@@ -534,3 +534,121 @@ class TestGlmThinkingMapping:
     def test_custom_bigmodel_base_url_recognizes_glm_without_model_name(self):
         p = self._provider('my-glm-alias', base_url='https://open.bigmodel.cn/api/coding/paas/v4')
         assert 'thinking' in p._thinking_extra_body('low')
+
+
+class TestUserBaseUrlOverride:
+    """P1-1 回归：用户显式填写的 Base URL 对内置供应商也必须生效，且经过 SSRF 校验。"""
+
+    def test_builtin_deepseek_and_dashscope_honor_user_base_url(self, monkeypatch):
+        from backend.ai_services import url_guard
+        monkeypatch.setattr(
+            url_guard.socket, 'getaddrinfo',
+            lambda *a, **k: [(2, 1, 6, '', ('93.184.216.34', 443))],
+        )
+        for slug, driver in (('deepseek', 'deepseek'), ('dashscope', 'dashscope')):
+            monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name, d=driver: {
+                'driver': d,
+                'default_model': 'deepseek-flash' if d == 'deepseek' else 'qwen-turbo',
+                'requires_base_url': False,
+                'base_url': 'https://api.official.example/v1',
+            }))
+            provider = TagGenerator.create_provider(
+                slug, 'sk-test', base_url='  https://proxy.example.com/v1/  '
+            )
+            assert provider.BASE_URL == 'https://proxy.example.com/v1'
+            assert str(provider.client.base_url).rstrip('/') == 'https://proxy.example.com/v1'
+
+    def test_blank_user_base_url_falls_back_to_catalog_default(self, monkeypatch):
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: {
+            'driver': 'deepseek',
+            'default_model': 'deepseek-flash',
+            'requires_base_url': False,
+            'base_url': 'https://api.deepseek.com',
+        }))
+        for blank in (None, '', '   '):
+            provider = TagGenerator.create_provider('deepseek', 'sk-test', base_url=blank)
+            assert provider.BASE_URL == 'https://api.deepseek.com'
+
+    def test_user_base_url_override_rejects_ssrf_targets(self, monkeypatch):
+        from backend.ai_services.url_guard import UnsafeBaseUrlError
+        monkeypatch.delenv('AI_ALLOW_PRIVATE_BASE_URLS', raising=False)
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: {
+            'driver': 'deepseek',
+            'default_model': 'deepseek-flash',
+            'requires_base_url': False,
+            'base_url': 'https://api.deepseek.com',
+        }))
+        for bad_url in ('http://127.0.0.1:8080/v1', 'http://169.254.169.254/latest', 'file:///etc/passwd'):
+            with pytest.raises(UnsafeBaseUrlError):
+                TagGenerator.create_provider('deepseek', 'sk-test', base_url=bad_url)
+
+    def test_fallback_without_catalog_also_honors_base_url(self, monkeypatch):
+        from backend.ai_services import url_guard
+        monkeypatch.setattr(
+            url_guard.socket, 'getaddrinfo',
+            lambda *a, **k: [(2, 1, 6, '', ('93.184.216.34', 443))],
+        )
+        monkeypatch.setattr(TagGenerator, '_catalog_provider', classmethod(lambda cls, name: None))
+        provider = TagGenerator.create_provider(
+            'deepseek', 'sk-test', base_url='https://proxy.example.com/v1'
+        )
+        assert provider.BASE_URL == 'https://proxy.example.com/v1'
+
+    def test_test_user_config_sends_real_request_to_custom_base_url(self, monkeypatch):
+        """端到端验证：内置 deepseek 配自定义地址后，HTTP 流量真实打到自定义服务器。"""
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length') or 0)
+                body = self.rfile.read(length).decode('utf-8')
+                received.append((self.path, json.loads(body or '{}')))
+                payload = json.dumps({
+                    'id': 'chatcmpl-mock1',
+                    'object': 'chat.completion',
+                    'created': 1700000000,
+                    'model': 'deepseek-flash',
+                    'choices': [{
+                        'index': 0,
+                        'message': {'role': 'assistant', 'content': 'OK'},
+                        'finish_reason': 'stop',
+                    }],
+                    'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2},
+                }).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        port = server.server_address[1]
+        monkeypatch.setenv('AI_ALLOW_PRIVATE_BASE_URLS', 'true')
+
+        try:
+            cfg = {
+                'ai_tag_generation_enabled': True,
+                'ai_provider': 'deepseek',
+                'ai_api_key': 'sk-mock-key',
+                'ai_model': 'deepseek-flash',
+                'ai_base_url': f'http://127.0.0.1:{port}/v1',
+            }
+            result = TagGenerator.test_user_config(cfg)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        assert result['success'] is True, result
+        assert len(received) == 1
+        assert received[0][0] == '/v1/chat/completions'
+        assert received[0][1]['model'] == 'deepseek-flash'

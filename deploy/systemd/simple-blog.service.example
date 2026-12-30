@@ -52,7 +52,8 @@ EnvironmentFile=-/path/to/my-blog/.env
 # 默认绑定 127.0.0.1，仅接受本机/Nginx 转发；需直连时再改 0.0.0.0 并放通防火墙
 # workers 固定为 1：SQLite 单写 + 限流使用 memory://，多 worker 会导致计数不一致；
 # 需要多 worker 并发请先迁移 PostgreSQL 并改用共享限流存储（Redis）。
-# 单 worker 内开 8 个 gthread 线程并发处理请求，避免 AI 流式/长请求占满 worker 导致全站点击阻塞。
+# 单 worker 内开 32 个 gthread 线程并发处理请求；配合应用内 AI 流并发上限（默认全进程 16 / 单用户 4），
+# 确保慢 AI 流不会耗尽全部 HTTP 线程，普通页面与 /healthz 始终有线程余量。
 #
 # 日志分离：应用 INFO 走 stdout（-> logs/app.log），ERROR 走 logs/error.log（见 backend/logger.py）。
 # gunicorn 自身的日志默认走 stderr，会被 StandardError 收进 error.log；如需单独保存，追加：
@@ -61,7 +62,7 @@ EnvironmentFile=-/path/to/my-blog/.env
 # 全量备份/恢复可能耗时较长，--timeout 需大于 gunicorn 默认的 30s
 # 如需每次 restart 前自动重建前端，取消下面一行的注释（构建产物 static/frontend 不入库）：
 # ExecStartPre=/path/to/my-blog/scripts/build-frontend.sh
-ExecStart=/path/to/my-blog/.venv/bin/gunicorn --workers 1 --worker-class gthread --threads 8 --bind 127.0.0.1:5001 --timeout 300 --graceful-timeout 60 backend.app:app
+ExecStart=/path/to/my-blog/.venv/bin/gunicorn --workers 1 --worker-class gthread --threads 32 --bind 127.0.0.1:5001 --timeout 300 --graceful-timeout 60 backend.app:app
 
 # ============================================
 # 重启策略

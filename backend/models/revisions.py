@@ -246,20 +246,52 @@ def purge_deleted_post(post_id):
 
 
 def publish_due_posts(limit=100):
-    """把到期的定时文章置为已发布，并同步 FTS。"""
+    """把到期的定时文章置为已发布，同步 FTS 并触发与手动发布一致的副作用。
+
+    - 保留原定发布时间语义：公开排序与展示使用 ``created_at``，若保留草稿创建时间
+      会把刚定时发布的文章排到历史页深处，因此 ``created_at`` 与 ``updated_at``
+      统一设为原定 ``publish_at``（而不是延迟触发的当前时刻）。
+    - 清空 ``publish_at``（与手动发布约定一致，避免后台误显示「已定时」或下次编辑
+      弹出「已忽略定时时间」警告）；后台 ``is_published=1`` 时状态列显示「已发布」。
+    - 条件 UPDATE ``AND is_published = 0`` 保证多进程/多入口并发时只有一方真正发布，
+      只有实际完成状态翻转的行才会执行副作用，避免重复投递 embedding/伴侣分析。
+    """
     with get_db_context() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT id, title, content FROM posts
+            SELECT id, title, content, author_id, publish_at FROM posts
             WHERE is_published = 0 AND publish_at IS NOT NULL
               AND deleted_at IS NULL AND publish_at <= CURRENT_TIMESTAMP
             LIMIT ?
         ''', (limit,))
         rows = cursor.fetchall()
+        published = []
         for row in rows:
-            cursor.execute('UPDATE posts SET is_published = 1, publish_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?', (row['id'],))
+            cursor.execute(
+                '''UPDATE posts SET is_published = 1, publish_at = NULL,
+                             created_at = COALESCE(?, created_at),
+                             updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+                WHERE id = ? AND is_published = 0 AND deleted_at IS NULL''',
+                (row['publish_at'], row['publish_at'], row['id']),
+            )
+            if cursor.rowcount != 1:
+                continue
             _safe_replace_post_fts(cursor, row['id'], row['title'], row['content'])
-        return len(rows)
+            published.append((row['id'], row['author_id']))
+        conn.commit()
+
+    from .posts import _enqueue_companion_analysis, _enqueue_post_embedding
+    for post_id, author_id in published:
+        # 提交后 best-effort 触发向量与伴侣分析，单个失败不影响其余文章
+        try:
+            _enqueue_post_embedding(post_id)
+        except Exception:
+            pass
+        try:
+            _enqueue_companion_analysis(post_id, author_id)
+        except Exception:
+            pass
+    return len(published)
 
 
 def publish_due_posts_throttled(min_interval=15):

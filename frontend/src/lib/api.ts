@@ -122,13 +122,31 @@ export async function uploadImage(
   return data.url;
 }
 
+export interface LatestDocVersion {
+  title?: string;
+  content?: string;
+  updated_at?: string;
+}
+
 export interface SaveDocResult {
   success: boolean;
   doc_id?: number;
   edit_url?: string;
   autosave_url?: string;
   redirect?: string;
+  updated_at?: string;
   error?: string;
+}
+
+/** 正式保存遇到 409 乐观锁版本冲突时抛出，携带服务端最新版本供用户恢复或确认覆盖。 */
+export class SaveConflictError extends Error {
+  latestDoc?: LatestDocVersion;
+
+  constructor(message: string, latestDoc?: LatestDocVersion) {
+    super(message);
+    this.name = 'SaveConflictError';
+    this.latestDoc = latestDoc;
+  }
 }
 
 /** 提交知识库文档表单（含标题、目录、正文等），失败时抛出可直接展示的错误。 */
@@ -146,7 +164,13 @@ export async function saveDoc(
     },
     body: formData,
   });
-  const data = (await res.json().catch(() => ({}))) as SaveDocResult;
+  const data = (await res.json().catch(() => ({}))) as SaveDocResult & {
+    conflict?: boolean;
+    latest_doc?: LatestDocVersion;
+  };
+  if (res.status === 409 && data.conflict) {
+    throw new SaveConflictError(data.error || '文档已被其他窗口或设备修改', data.latest_doc);
+  }
   if (!res.ok || !data.success) {
     throw new Error(
       data.error ||

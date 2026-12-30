@@ -8,9 +8,9 @@ function renderRelatedItems(items){const list=document.getElementById('relatedLi
 list.innerHTML=items.map(item=>{const title=item.url?`<a href="${escapeAttribute(item.url)}"target="_blank"rel="noreferrer">${escapeHtml(item.title)}</a>`:`<span>${escapeHtml(item.title)}</span>`;return`<article class="history-note-item"><div class="history-note-title">${title}<span class="image-badge"style="margin:0 0 0 0.5rem;">${Math.round((item.score||0)*100)}%</span></div>${item.excerpt?`<div class="history-note-preview">${escapeHtml(truncate(item.excerpt,120))}</div>`:''}</article>`;}).join('');showStatus('relatedStatus',`已找到 ${items.length} 条相关内容`,'saved');}function initAssistDock(){const toggles=Array.from(document.querySelectorAll('.assist-toggle'));toggles.forEach(button=>{button.addEventListener('click',()=>{const panelName=button.dataset.panelTarget;const isActive=button.classList.contains('is-active');setActivePanel(isActive?null:panelName);});});}
 function setActivePanel(panelName){document.querySelectorAll('.assist-toggle').forEach(button=>{button.classList.toggle('is-active',button.dataset.panelTarget===panelName);});document.querySelectorAll('.assist-panel').forEach(panel=>{panel.hidden=panel.dataset.panelName!==panelName;});}
 function getCsrfToken(){return document.querySelector('meta[name="csrf_token"]')?.content||'';}
-function getEditorText(){if(window.quill){return window.quill.getText().trim();}
+function getEditorText(){if(typeof window.getEditorContent==='function'){return window.getEditorContent().text;}if(window.quill){return window.quill.getText().trim();}
 return document.getElementById('content')?.value?.trim()||'';}
-function getEditorHtml(){if(window.quill){return window.quill.root.innerHTML;}
+function getEditorHtml(){if(typeof window.getEditorContent==='function'){return window.getEditorContent().raw;}if(window.quill){return window.quill.root.innerHTML;}
 return document.getElementById('content')?.value||'';}
 function showStatus(id,message,kind='saving'){const node=document.getElementById(id);if(!node)return;node.textContent=message;node.className=`save-status ${kind}`;}
 function clearStatus(id){const node=document.getElementById(id);if(!node)return;node.textContent='';node.className='save-status';}

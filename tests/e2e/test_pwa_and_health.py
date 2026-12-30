@@ -51,3 +51,23 @@ def test_custom_404_page(page):
     page.goto('/definitely-not-a-real-page-e2e')
     page.wait_body_contains('404')
     assert '页面' in page.body_text() or '不存在' in page.body_text()
+
+
+def test_microphone_not_blocked_by_permissions_policy(page):
+    """P1-4 回归：同源页面不应被 Permissions-Policy 硬禁麦克风（policy 禁用时 state 恒为 denied）。"""
+    page.goto('/')
+    info = page.eval(
+        """
+        (async function() {
+            if (!navigator.permissions || !navigator.permissions.query) {
+                return {supported: false};
+            }
+            const status = await navigator.permissions.query({name: 'microphone'});
+            return {supported: true, state: status.state};
+        })();
+        """,
+        await_promise=True,
+    )
+    assert info['supported'] is True
+    assert info['state'] != 'denied', f"麦克风仍被策略硬禁: {info}"
+

@@ -160,7 +160,7 @@ def _complete_login(user, remember_device=False):
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
     """登录页面"""
-    # Note: limiter will be applied from the main app
+    # 登录 POST 防爆破限流在 ROUTE_LIMITS 集中配置（20 次/5 分钟，GET 页面本身不受该限制）
     if request.method == 'POST':
         username = request.form.get('username')
         password = request.form.get('password')

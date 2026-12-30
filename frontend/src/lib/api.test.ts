@@ -197,3 +197,42 @@ describe('runAgentCopilot', () => {
     ).rejects.toThrow('请先输入想让副驾驶帮你做什么');
   });
 });
+
+describe('saveDoc 版本冲突处理（P1-8）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('409 且 conflict=true 时抛出 SaveConflictError 并携带最新版本内容', async () => {
+    mockFetch({
+      ok: false,
+      status: 409,
+      body: {
+        success: false,
+        conflict: true,
+        error: '文档已被其他窗口或设备保存了新版本',
+        latest_doc: { title: '对方标题', content: '对方最新正文', updated_at: '2026-12-30 12:00:00' },
+      },
+    });
+    const formData = new FormData();
+    formData.set('base_updated_at', '2026-12-30 11:00:00');
+
+    const { SaveConflictError } = await import('./api');
+    try {
+      await saveDoc('/kb/edit/1', 'csrf', formData);
+      throw new Error('预期抛出 SaveConflictError，但请求成功返回了');
+    } catch (err) {
+      expect(err).toBeInstanceOf(SaveConflictError);
+      expect((err as InstanceType<typeof SaveConflictError>).latestDoc).toEqual({
+        title: '对方标题',
+        content: '对方最新正文',
+        updated_at: '2026-12-30 12:00:00',
+      });
+    }
+  });
+
+  it('保存成功时返回后端新的 updated_at 基准', async () => {
+    mockFetch({ ok: true, status: 200, body: { success: true, doc_id: 7, updated_at: '2026-12-30 12:01:00' } });
+    const formData = new FormData();
+    const data = await saveDoc('/kb/edit/7', 'csrf', formData);
+    expect(data.updated_at).toBe('2026-12-30 12:01:00');
+  });
+});

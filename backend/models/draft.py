@@ -408,13 +408,24 @@ def resolve_conflict(conflict_draft_id: int, current_draft_id: int,
         finally:
             pass
 
-def delete_drafts_for_post(user_id: int, post_id: int) -> int:
-    """正文已保存到 posts 后清理该文章的所有草稿，避免旧草稿再次提示恢复。"""
+def delete_drafts_for_post(user_id: int, post_id: int, device_token: Optional[str] = None) -> int:
+    """正文已保存后清理草稿。
+
+    传入 ``device_token`` 时只清理该设备/标签页对应的草稿行，绝不动其他在线
+    设备/标签页尚未保存的草稿（避免多标签并发时误删对方草稿导致冲突检测失效）；
+    未传 ``device_token`` 时保留旧的兼容行为（清理该用户此文下全部草稿）。
+    """
     ensure_drafts_table()
     with get_db_context() as conn:
         cursor = conn.cursor()
         try:
-            cursor.execute('DELETE FROM drafts WHERE user_id = ? AND post_id = ?', (user_id, post_id))
+            if device_token:
+                cursor.execute(
+                    'DELETE FROM drafts WHERE user_id = ? AND post_id = ? AND device_token = ?',
+                    (user_id, post_id, device_token),
+                )
+            else:
+                cursor.execute('DELETE FROM drafts WHERE user_id = ? AND post_id = ?', (user_id, post_id))
             conn.commit()
             return cursor.rowcount
         finally:

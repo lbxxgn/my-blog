@@ -353,6 +353,12 @@ document.addEventListener('DOMContentLoaded', function () {
         };
         window.quill = quill;
         window.insertEditorHtml = function (html, index = null) {
+            if (typeof window.isVisualRichTextMode === 'function' &&
+                !window.isVisualRichTextMode() &&
+                typeof window.insertEditorContent === 'function') {
+                window.insertEditorContent(html, index === 0 ? 'prepend' : 'append');
+                return;
+            }
             const range = quill.getSelection(true);
             const insertIndex = Number.isInteger(index) ? index : (range ? range.index : quill.getLength());
             quill.clipboard.dangerouslyPasteHTML(insertIndex, html);
@@ -390,6 +396,63 @@ document.addEventListener('DOMContentLoaded', function () {
                     : textarea.value.replace(/<[^>]+>/g, ' ') }
             }));
         }
+
+        // 统一编辑器正文读取入口：Markdown 或 HTML 源码模式下 Quill 只是被 CSS 隐藏，
+        // 必须读 textarea；只有富文本可视化模式才读 Quill。
+        function getEditorSnapshot() {
+            const format = contentFormat === 'markdown' ? 'markdown' : 'html';
+            const isVisual = !!(quill && contentFormat === 'html' && !sourceMode);
+            const raw = isVisual ? quill.root.innerHTML : (textarea.value || '');
+            const text = isVisual
+                ? quill.getText().trim()
+                : (format === 'html' ? raw.replace(/<[^>]+>/g, ' ') : raw).trim();
+            let selectionText = '';
+            if (isVisual) {
+                try {
+                    const sel = quill.getSelection(false);
+                    if (sel && sel.length > 0) selectionText = quill.getText(sel.index, sel.length).trim();
+                } catch (e) { /* 无选区时忽略 */ }
+            } else if (typeof textarea.selectionStart === 'number' &&
+                       textarea.selectionEnd > textarea.selectionStart) {
+                selectionText = raw.slice(textarea.selectionStart, textarea.selectionEnd).trim();
+            }
+            return {
+                content_format: format,
+                is_visual: isVisual,
+                raw: raw,
+                html: isVisual ? raw : '',
+                text: text,
+                selection_text: selectionText
+            };
+        }
+        window.getEditorContent = getEditorSnapshot;
+        window.isVisualRichTextMode = function () {
+            return !!(quill && contentFormat === 'html' && !sourceMode);
+        };
+
+        function insertIntoActiveEditor(content, position) {
+            const pos = position || 'append';
+            if (!getEditorSnapshot().is_visual) {
+                const cur = textarea.value || '';
+                if (pos === 'prepend') {
+                    textarea.value = content + (cur ? '\n\n' + cur : '');
+                } else {
+                    textarea.value = cur ? cur.replace(/\s+$/, '') + '\n\n' + content : content;
+                }
+                textarea.dispatchEvent(new Event('input', { bubbles: true }));
+                dispatchContentChange();
+                return;
+            }
+            const length = quill.getLength();
+            const idx = pos === 'prepend' ? 0 : Math.max(0, length - 1);
+            quill.clipboard.dangerouslyPasteHTML(idx, content);
+            textarea.value = quill.root.innerHTML;
+            window.dispatchEvent(new CustomEvent('editor:content-change', {
+                detail: { html: quill.root.innerHTML, text: quill.getText().trim() }
+            }));
+            window.dispatchEvent(new CustomEvent('editor:images-updated'));
+        }
+        window.insertEditorContent = insertIntoActiveEditor;
 
         function updateMarkdownPreview() {
             if (!markdownPreview || contentFormat !== 'markdown') return;
@@ -720,11 +783,12 @@ document.addEventListener('DOMContentLoaded', function () {
             showAIStatus('error', '请先输入文章标题');
             return;
         }
+        const snap = typeof window.getEditorContent === 'function' ? window.getEditorContent() : null;
+        const content = snap ? snap.text : (window.quill ? window.quill.getText().trim() : '');
         if (!window.quill) {
             showAIStatus('error', '编辑器未初始化');
             return;
         }
-        const content = window.quill.getText().trim();
         if (content.length < 50) {
             showAIStatus('error', '文章内容太少，请至少输入50个字符');
             return;

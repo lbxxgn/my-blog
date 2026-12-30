@@ -14,6 +14,11 @@ def legacy_new_post():
     return redirect(url_for('admin.new_post'), code=302)
 
 
+@legacy_bp.route('/api/plugin/validate', methods=['POST'])
+def plugin_validate():
+    return current_app.view_functions['knowledge_base.plugin_validate']()
+
+
 @legacy_bp.route('/api/plugin/submit', methods=['POST'])
 def plugin_submit():
     return current_app.view_functions['knowledge_base.plugin_submit']()

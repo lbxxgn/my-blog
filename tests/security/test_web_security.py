@@ -31,6 +31,10 @@ class TestSecurityHeaders:
         assert response.headers['Referrer-Policy'] == 'strict-origin-when-cross-origin'
 
         assert 'Permissions-Policy' in response.headers
+        # 语音随记依赖同源麦克风；仅允许 self，不放开跨源 iframe 麦克风与摄像头
+        assert 'microphone=(self)' in response.headers['Permissions-Policy']
+        assert 'microphone=()' not in response.headers['Permissions-Policy']
+        assert 'camera=()' in response.headers['Permissions-Policy']
 
     def test_security_headers_on_api_endpoints(self, client):
         """测试API端点的安全响应头"""
@@ -139,8 +143,8 @@ class TestXSSProtection:
 class TestRateLimiting:
     """请求频率限制测试"""
 
-    def test_login_has_no_rate_limiting(self, limited_client):
-        """登录接口按产品要求不启用请求频率限制"""
+    def test_login_allows_occasional_password_typos(self, limited_client):
+        """遵循产品要求：允许真人连续输错少量密码（8 次）不被锁定。"""
         for _ in range(8):
             response = limited_client.post('/login', data={
                 'username': 'nonexistent',
@@ -148,6 +152,45 @@ class TestRateLimiting:
             })
 
         assert response.status_code != 429
+
+    def test_login_post_blocks_sustained_brute_force_and_keeps_get_open(self, limited_client):
+        """防爆破限额 20 次/5 分钟：第 21 次 POST 返回带 Retry-After 的 429，但 GET 登录页仍可打开。"""
+        for _ in range(20):
+            limited_client.post('/login', data={
+                'username': 'nonexistent',
+                'password': 'wrongpassword'
+            })
+
+        resp = limited_client.post(
+            '/login',
+            data={'username': 'nonexistent', 'password': 'wrongpassword'},
+            headers={'Accept': 'application/json'},
+        )
+        assert resp.status_code == 429
+        assert resp.is_json and resp.get_json()['success'] is False
+        assert resp.headers.get('Retry-After') is not None
+        assert int(resp.headers['Retry-After']) >= 1
+
+        # GET 登录页本身不受 POST 防爆破限额影响，用户仍可正常查看/稍后重试
+        get_resp = limited_client.get('/login')
+        assert get_resp.status_code == 200
+
+        # 浏览器表单提交超限时跳回登录页并给出中文提示（不显示英文错误页）
+        html_resp = limited_client.post(
+            '/login', data={'username': 'nonexistent', 'password': 'wrongpassword'}
+        )
+        assert html_resp.status_code == 303
+        assert '/login' in html_resp.headers['Location']
+        assert html_resp.headers.get('Retry-After') is not None
+        followed = limited_client.get('/login').get_data(as_text=True)
+        assert '登录尝试过于频繁' in followed
+
+    def test_api_429_carries_retry_after_header(self, limited_client):
+        for _ in range(100):
+            limited_client.get('/api/posts')
+        resp = limited_client.get('/api/posts', headers={'Accept': 'application/json'})
+        assert resp.status_code == 429
+        assert resp.headers.get('Retry-After') is not None
 
     def test_api_rate_limiting(self, limited_client):
         """测试API接口的请求频率限制"""

@@ -63,7 +63,7 @@ WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'running');
 
 ### 5. 启动条件与环境变量
 
-在 `backend/app.py` 模块级调用 `_maybe_start_backup_scheduler()`、`_maybe_start_task_worker()`、`_maybe_start_agent_scheduler()`。它们共享同一个前置判断 `_should_start_background_worker()`：
+Web 服务器进程内通过 `start_background_services()` 幂等调用 `_maybe_start_backup_scheduler()`、`_maybe_start_task_worker()`、`_maybe_start_agent_scheduler()`（仅在 `__main__` 直接运行或 gunicorn 等 Web 服务器上下文启动；Flask CLI、脚本导入与测试进程不启动）。它们共享同一个前置判断 `_should_start_background_worker()`：
 
 - `TESTING == '1'` 或 pytest 运行中：不启动；
 - `BACKGROUND_WORKERS_DISABLED == '1'`：不启动；
@@ -126,3 +126,7 @@ pending ──claim_due_reminders──▶ sending ──入队 worker──▶ 
 
 - 测试环境内嵌线程全部自动关闭（`TESTING=1`），单测直接调用 `tick_due_jobs(now_local=..., now_utc=...)` 控制虚拟时间后，再用 `run_pending_tasks(app)` 或 `_run_task` 验证执行结果。
 - 检查队列积压：`SELECT kind, status, COUNT(*) FROM background_tasks GROUP BY kind, status;`；若大量 `pending` 不消费，确认 `BACKGROUND_WORKERS_DISABLED` 是否被意外设为 `1`（而外部 cron 又没跑 `--drain` 或未排空队列）。
+
+### 定时发布兜底（文章 `publish_at`）
+
+任务队列 worker 循环 `_worker_loop` 每 `DUE_POSTS_CHECK_INTERVAL_SECONDS`（默认 60 秒）调用一次 `publish_due_posts()`，启动时立即先补偿检查一次停机期间到期的文章；因此不需要访客访问页面也会按时发布（即使关闭智能体调度器 `AGENT_SCHEDULER_ENABLED=0` 也不受影响）。首页/详情/后台中的 `publish_due_posts_throttled` 页面兜底保留。发布采用条件 UPDATE 防多进程重复，公开日期 `created_at` 与 `updated_at` 设为原定 `publish_at`，并触发与手动发布一致的 FTS、向量与伴侣分析副作用。

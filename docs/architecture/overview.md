@@ -659,7 +659,7 @@ app_csrf.exempt(app.view_functions['legacy.plugin_sync_annotations'])
 ```python
 app_limiter = Limiter(
     key_func=get_remote_address,
-    default_limits=["1000 per day", "200 per hour"],
+    default_limits=["60 per minute", "1500 per hour", "10000 per day"],
     storage_uri="memory://",
 )
 app_limiter.init_app(app)

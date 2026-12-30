@@ -349,6 +349,17 @@ async function startOrStopVoiceInput(){
             }catch(err){setEditorStatus(err.message||'语音转写失败','error',{persistent:true});}
         };
         voiceRecorder.start();renderTimer();
-    }catch(err){setEditorStatus('打不开麦克风：'+(err.message||err),'error',{persistent:true});}
+    }catch(err){
+        const errName=(err&&err.name)||'';
+        let msg='打不开麦克风：'+((err&&err.message)||String(err));
+        if(errName==='NotAllowedError'||errName==='SecurityError'){
+            msg='麦克风权限未允许：请点击浏览器地址栏左侧的权限图标，允许本站使用麦克风后重试（若由策略禁用请联系管理员）';
+        }else if(errName==='NotFoundError'||errName==='DevicesNotFoundError'){
+            msg='未检测到可用的麦克风设备，请检查麦克风连接或直接打字输入';
+        }else if(errName==='NotReadableError'||errName==='TrackStartError'){
+            msg='麦克风正被其他应用占用，请关闭占用麦克风的程序后重试';
+        }
+        setEditorStatus(msg,'error',{persistent:true});
+    }
 }
 window.MobileEditor={open:openMobileEditor,close:closeMobileEditor,publishPost};})();
