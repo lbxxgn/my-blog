@@ -245,9 +245,10 @@ function escapeHtml(text) {
 function truncateContent(content, maxLength) {
   if (!content) return '';
 
-  // Remove "Source: ..." prefix if present
+  // Remove leading "Source:" / "来源:" line only when present
   const lines = content.split('\n\n');
-  const actualContent = lines.length > 1 ? lines.slice(1).join('\n\n') : content;
+  const hasSourceHeader = lines.length > 1 && /^(Source|来源)\s*[:：]/i.test(lines[0].trim());
+  const actualContent = hasSourceHeader ? lines.slice(1).join('\n\n') : content;
 
   if (actualContent.length <= maxLength) {
     return actualContent;

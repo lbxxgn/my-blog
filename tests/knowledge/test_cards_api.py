@@ -123,12 +123,88 @@ class TestPluginApi:
         body = client.post('/knowledge_base/api/plugin/submit', json={
             'title': 'Clip', 'content': 'clipped text',
             'source_url': 'https://example.com/a',
+            'create_as_post': True,
         }).get_json()
 
         assert body['type'] == 'post'
         post = get_post_by_id(body['post_id'])
         assert post['category_id'] == category_id
         assert 'example.com/a' in post['content']
+        # 即使显式 create_as_post=True，默认也必须是未发布私密草稿，不得静默公开
+        assert post['is_published'] == 0
+        assert post['access_level'] == 'private'
+
+    def test_default_plugin_submit_creates_card_in_recent_and_never_public_post(
+        self, client, test_user, temp_db
+    ):
+        """扩展真实默认行为（不传 create_as_post）：存卡片、最近捕获可见、绝不产生公开博客文章。"""
+        from backend.models import generate_api_key, get_card_by_id
+        from backend.models.db import get_db_context
+
+        api_key = generate_api_key(test_user['id'])
+        headers = {'X-API-Key': api_key}
+        marker = 'PluginCapture9527'
+        title = '扩展默认采集隐私测试标题'
+
+        with get_db_context() as conn:
+            posts_before = conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0]
+
+        resp = client.post('/knowledge_base/api/plugin/submit', json={
+            'title': title,
+            'content': f'采集的网页正文内容 {marker}',
+            'source_url': 'https://intranet.example.com/private-doc-1',
+            'tags': ['采集'],
+        }, headers=headers)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        body = resp.get_json()
+        assert body['success'] is True and body['type'] == 'card'
+        card_id = body['card_id']
+
+        # 1. 不产生任何新的博客文章（避免“随手采集变公开博客”）
+        with get_db_context() as conn:
+            posts_after = conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0]
+        assert posts_after == posts_before
+
+        # 2. 卡片写入成功且保留来源 URL
+        card = get_card_by_id(card_id)
+        assert card is not None and card['source'] == 'plugin'
+        assert 'https://intranet.example.com/private-doc-1' in card['content']
+        assert card['tags'] == ['采集']
+
+        # 3. 扩展「最近捕获」接口能立即看到这张卡片（修复读写表不一致）
+        recent = client.get('/knowledge_base/api/plugin/recent?limit=10', headers=headers).get_json()
+        assert recent['success'] is True
+        assert any(c['id'] == card_id and c['title'] == title for c in recent['cards'])
+
+        # 4. 未登录访客首页与搜索完全看不到采集内容
+        anon = client.application.test_client()
+        home_html = anon.get('/').get_data(as_text=True)
+        assert title not in home_html and marker not in home_html
+
+    def test_quick_note_post_defaults_to_private_and_hidden_from_anonymous(
+        self, client, test_user, temp_db
+    ):
+        _login(client, test_user)
+        marker = 'QuickNotePrivate8866'
+        title = '快速记事默认私密验证'
+
+        resp = client.post('/knowledge_base/quick-note', json={
+            'title': title, 'content': f'私密随记正文 {marker}',
+        })
+        assert resp.status_code == 200
+        body = resp.get_json()
+        assert body['success'] is True and body.get('access_level') == 'private'
+        post_id = body['post_id']
+
+        # 作者本人仍可直接查看
+        own_view = client.get(f'/post/{post_id}').get_data(as_text=True)
+        assert marker in own_view
+
+        # 匿名访客首页看不到、访问详情页也拿不到正文
+        anon = client.application.test_client()
+        assert title not in anon.get('/').get_data(as_text=True)
+        anon_detail = anon.get(f'/post/{post_id}')
+        assert marker not in anon_detail.get_data(as_text=True)
 
     def test_submit_rejects_empty_content(self, client, test_user):
         _login(client, test_user)
