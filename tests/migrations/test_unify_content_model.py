@@ -237,3 +237,114 @@ def test_extension_category_avoids_blog_same_name_and_survives_rename(temp_db, m
 
     again = get_or_create_extension_category()
     assert again['id'] == cat['id'] and again['name'] == '我改名的收藏夹'
+
+
+def test_drop_column_degrades_gracefully_on_sqlite_below_3_35(legacy_db, monkeypatch):
+    """模拟 SQLite < 3.35（如 Debian 11 3.34.1 / Ubuntu 20.04 3.31.1）：跳过 DROP COLUMN 且业务正常。"""
+    from backend.migrations import migrate_unify_content_model as m040
+    from backend.models.posts import create_post, get_post_by_id, update_post
+
+    db_path, real_post_id = legacy_db
+    conn = sqlite3.connect(db_path)
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_parent_note ON posts(parent_note_id)')
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(m040, '_supports_drop_column', lambda: False)
+
+    # 第一次迁移 + 第二次幂等重跑（同时覆盖 site_settings 先 INSERT 后 UPDATE 两条路径）
+    assert m040.migrate() is True
+    assert m040.migrate() is True
+
+    conn = sqlite3.connect(db_path)
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(posts)').fetchall()}
+    indexes = {r[1] for r in conn.execute("PRAGMA index_list('posts')").fetchall()}
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    ss_value = conn.execute(
+        "SELECT value FROM site_settings WHERE key='kb_extension_category_id'"
+    ).fetchone()[0]
+    conn.close()
+
+    assert {'cards', 'card_annotations', 'journal_entries'} & tables == set()
+    assert 'source_url' in cols
+    assert 'idx_parent_note' not in indexes
+    # 低版本保留无害历史空列，不影响业务
+    assert {'source_card_ids', 'parent_note_id'} <= cols
+    assert int(ss_value) > 0
+
+    # 残留两列时，文章/随记/知识库读写模型均正常工作
+    p = get_post_by_id(real_post_id)
+    assert p['title'] == '已发布文章'
+    update_post(real_post_id, '改标题后的文章', '<p>更新正文</p>', True, p.get('category_id'))
+    assert get_post_by_id(real_post_id)['title'] == '改标题后的文章'
+
+    new_id = create_post('低版本新随记', '<p>正文</p>', True, author_id=1, access_level='private', type='note')
+    assert get_post_by_id(new_id)['content_kind'] == 'note'
+    kb_id = create_post('低版本知识库', '# md', True, author_id=1, type='post', post_type='knowledge', source_url='https://example.com/x')
+    assert get_post_by_id(kb_id)['source_url'] == 'https://example.com/x'
+
+
+def test_supports_drop_column_version_gate(monkeypatch):
+    from backend.migrations import migrate_unify_content_model as m040
+
+    monkeypatch.setattr(m040.sqlite3, 'sqlite_version_info', (3, 34, 1))
+    assert m040._supports_drop_column() is False
+    monkeypatch.setattr(m040.sqlite3, 'sqlite_version_info', (3, 31, 1))
+    assert m040._supports_drop_column() is False
+    monkeypatch.setattr(m040.sqlite3, 'sqlite_version_info', (3, 35, 0))
+    assert m040._supports_drop_column() is True
+    monkeypatch.setattr(m040.sqlite3, 'sqlite_version_info', (3, 40, 1))
+    assert m040._supports_drop_column() is True
+
+
+def test_migration_040_sql_guards_version_specific_syntax():
+    """守护：禁止在 040 中出现无版本保护的 DROP COLUMN，或 >=3.24 专属的 UPSERT/RETURNING 语法。"""
+    import ast
+
+    src_path = Path(__file__).resolve().parents[2] / 'backend' / 'migrations' / 'migrate_unify_content_model.py'
+    src = src_path.read_text(encoding='utf-8')
+    lowered = src.lower()
+    for line in src.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('#') or stripped.startswith('"') or 'UPSERT' in line:
+            continue
+        compact = line.lower().replace(' ', '')
+        assert 'onconflict' not in compact, f'发现 UPSERT 语法: {line}'
+        assert ' returning ' not in line.lower(), f'发现 RETURNING 语法: {line}'
+
+    tree = ast.parse(src)
+
+    class DropColumnVisitor(ast.NodeVisitor):
+        def __init__(self):
+            self.unguarded = []
+
+        def visit_FunctionDef(self, node):
+            # 只检查业务函数内（字符串字面量常量不算执行 SQL）
+            for child in node.body:
+                self._walk(child, guarded=False)
+
+        def _walk(self, node, guarded):
+            if isinstance(node, ast.If):
+                test_src = ast.unparse(node.test)
+                next_guarded = guarded or ('_supports_drop_column' in test_src)
+                for item in node.body:
+                    self._walk(item, next_guarded)
+                for item in node.orelse:
+                    self._walk(item, guarded)
+                return
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+                return
+            if isinstance(node, ast.Call):
+                text = ' '.join(
+                    arg.value for arg in node.args
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                ).upper()
+                if 'DROP COLUMN' in text and not guarded:
+                    self.unguarded.append(node.lineno)
+            for child in ast.iter_child_nodes(node):
+                if not isinstance(child, ast.FunctionDef):
+                    self._walk(child, guarded)
+
+    visitor = DropColumnVisitor()
+    visitor.visit(tree)
+    assert visitor.unguarded == [], f'存在未受 _supports_drop_column 保护的 DROP COLUMN（行号 {visitor.unguarded}）'

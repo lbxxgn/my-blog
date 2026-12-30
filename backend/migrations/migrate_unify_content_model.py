@@ -8,7 +8,9 @@
    先把它们转正为 posts 中用户可见的草稿行，再清掉该行快照；同时清理孤儿快照与 30 天前旧快照。
 4. 删除 card_annotations、cards、journal_entries、journal_fts 表及相关触发器，清理 agent_search_fts 偏移行
    以及 embeddings 中的 card/journal 向量、pending 队列残留任务。
-5. posts 列收敛：新增 source_url，删除死列 source_card_ids、parent_note_id；categories.slug 去重并建知识库内部分唯一索引。
+5. posts 列收敛：新增 source_url；SQLite >= 3.35 物理删除死列 source_card_ids、parent_note_id，
+   更低版本仅删除索引并保留不再读写的历史空列（避免重建 posts 主表风险）；categories.slug 去重并建知识库内部分唯一索引。
+   全部 SQL 保持兼容旧版 SQLite（不使用 UPSERT ON CONFLICT DO UPDATE 等 >= 3.24 专属语法）。
 6. 规整 posts (post_type, type) 合法组合；清理旧的「快速记事」博客自动分类（仅清空分类，不删其下普通文章）；
    创建知识库默认采集分类「资料卡片（外部收藏素材）」（slug=external-collections）。
 """
@@ -279,13 +281,26 @@ def _drop_legacy_triggers_and_fts(conn):
             conn.execute('DELETE FROM agent_search_fts WHERE rowid NOT IN (SELECT id FROM posts)')
 
 
+def _supports_drop_column():
+    """ALTER TABLE ... DROP COLUMN 需要 SQLite >= 3.35.0（2021-03）。"""
+    return sqlite3.sqlite_version_info >= (3, 35, 0)
+
+
 def _drop_dead_post_columns(conn):
+    """新增 source_url 列；按 SQLite 版本能力决定是否物理删除两个废弃列。
+
+    Debian 11 自带 SQLite 3.34.1、Ubuntu 20.04 自带 3.31.1，均不支持 DROP COLUMN。
+    这两个列已无任何代码读写：在 >= 3.35 环境物理删除以保持 schema 干净；在低版本环境
+    不通过「重建 posts 主表」强删（重建会牵扯外键引用、FTS 触发器与自增序列，风险高），
+    仅删除旧索引并保留无害的历史空列，业务读写完全不受影响。
+    """
     conn.execute('DROP INDEX IF EXISTS idx_parent_note')
-    cols = table_columns(conn, 'posts')
-    for col in ('source_card_ids', 'parent_note_id'):
-        if col in cols:
-            conn.execute(f'ALTER TABLE posts DROP COLUMN {col}')
-            cols.discard(col)
+    if _supports_drop_column():
+        cols = table_columns(conn, 'posts')
+        for col in ('source_card_ids', 'parent_note_id'):
+            if col in cols:
+                conn.execute(f'ALTER TABLE posts DROP COLUMN {col}')
+                cols.discard(col)
     add_columns_if_missing(conn, 'posts', [('source_url', 'TEXT')])
     conn.execute('CREATE INDEX IF NOT EXISTS idx_posts_source_url ON posts(author_id, source_url)')
 
@@ -343,11 +358,16 @@ def _ensure_extension_category_sql(conn):
             cat_id = cur.lastrowid
 
     if table_exists(conn, 'site_settings'):
-        conn.execute('''
-            INSERT INTO site_settings (key, value, updated_at)
-            VALUES (?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-        ''', (EXTENSION_CATEGORY_SETTING_KEY, str(cat_id)))
+        # 使用 UPDATE + INSERT 替代 UPSERT（ON CONFLICT DO UPDATE 需 SQLite >= 3.24.0）
+        cur = conn.execute(
+            'UPDATE site_settings SET value = ? WHERE key = ?',
+            (str(cat_id), EXTENSION_CATEGORY_SETTING_KEY),
+        )
+        if cur.rowcount == 0:
+            conn.execute(
+                'INSERT INTO site_settings (key, value) VALUES (?, ?)',
+                (EXTENSION_CATEGORY_SETTING_KEY, str(cat_id)),
+            )
     return cat_id
 
 
