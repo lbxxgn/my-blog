@@ -118,7 +118,7 @@ def create_app(config_overrides=None):
     csrf = CSRFProtect()
     limiter = Limiter(
         key_func=get_remote_address,
-        default_limits=["1000 per day", "200 per hour"],
+        default_limits=["60 per minute", "1500 per hour", "10000 per day"],
         storage_uri="memory://",
         strategy="fixed-window",
     )

@@ -38,7 +38,10 @@ ROUTE_LIMITS = {
     'api.api_posts_cursor': '100 per hour',
     'api.generate_qrcode': '10 per minute',
     'api.get_original_image_url': '30 per hour',
-    # 认证相关端点
+    # 认证相关端点：登录 POST 限 20 次/5 分钟防暴力破解，但允许真人输错几次不锁定，
+    # 也不限制 GET 登录页本身；遵循此前产品要求保留低频次错误容忍度。
+    'auth.login': {'limit': '20 per 5 minutes', 'methods': ['POST']},
+    'auth.change_password': {'limit': '30 per hour', 'methods': ['POST']},
     'auth.passkey_register_begin': '10 per minute',
     'auth.passkey_authenticate_begin': '10 per minute',
     'auth.passkey_register_finish': '10 per minute',
@@ -53,7 +56,7 @@ ROUTE_LIMITS = {
     'ai.recommend_posts': '30 per hour',
     'ai.continue_writing': '20 per hour',
     # ai.organize_content 不单独限流：编辑器会在停止输入后自动调用，按小时
-    # 计数会误伤正常写作；仍受全局默认限额（1000/天、200/小时）约束。
+    # 计数会误伤正常写作；仍受全局默认限额（60/分钟、1500/小时、10000/天）约束。
     # 知识库 API
     'knowledge_base.plugin_submit': '50 per hour',
     'knowledge_base.sync_annotations': '50 per hour',
@@ -180,9 +183,13 @@ def register_csrf_exemptions(app, csrf):
 
 def apply_rate_limits(app, limiter):
     """把 ``ROUTE_LIMITS`` 应用到对应端点的视图函数。"""
-    for endpoint, limit in ROUTE_LIMITS.items():
+    for endpoint, rule in ROUTE_LIMITS.items():
         view = app.view_functions.get(endpoint)
         if view is None:
             logger.warning('限流跳过不存在的端点: %s', endpoint)
             continue
-        app.view_functions[endpoint] = limiter.limit(limit)(view)
+        if isinstance(rule, dict):
+            limit_kwargs = {k: v for k, v in rule.items() if k != 'limit'}
+            app.view_functions[endpoint] = limiter.limit(rule['limit'], **limit_kwargs)(view)
+        else:
+            app.view_functions[endpoint] = limiter.limit(rule)(view)
