@@ -9,6 +9,7 @@ import os
 import sqlite3
 import socket
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,8 @@ _worker_thread = None
 _WORKER_ID = f'{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}'
 # 默认 15 分钟租约（大于 gunicorn --timeout 300s，避免存活长任务被重复领取）
 LEASE_TIMEOUT_SECONDS = int(os.environ.get('TASK_LEASE_TIMEOUT_SECONDS', '900'))
+# 定时发布后台检查间隔（秒）：由常驻任务队列 worker 驱动，不依赖页面访问
+DUE_POSTS_CHECK_INTERVAL_SECONDS = float(os.environ.get('DUE_POSTS_CHECK_INTERVAL_SECONDS', '60'))
 
 
 def _utcnow_naive():
@@ -272,8 +275,21 @@ def _run_task(app, task):
     return handler(app, payload, task)
 
 
-def _worker_loop(app, stop_event, interval):
+def _worker_loop(app, stop_event, interval, due_posts_interval=None):
+    due_interval = (
+        DUE_POSTS_CHECK_INTERVAL_SECONDS if due_posts_interval is None else due_posts_interval
+    )
+    last_due_check = None  # None 使 worker 启动后立刻补偿检查一次停机期间到期的文章
     while not stop_event.is_set():
+        now_mono = time.monotonic()
+        if last_due_check is None or (now_mono - last_due_check) >= due_interval:
+            last_due_check = now_mono
+            try:
+                from backend.models import publish_due_posts
+                publish_due_posts()
+            except Exception as exc:
+                logger.warning('scheduled posts check failed: %s', exc)
+
         task = None
         try:
             task = _claim_next()
