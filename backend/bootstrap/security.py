@@ -27,6 +27,7 @@ CSRF_EXEMPT_ENDPOINTS = (
     'admin.restore_backup',
     'legacy.plugin_submit',
     'legacy.plugin_sync_annotations',
+    'legacy.plugin_validate',
     # 个人智能体外部速记与语音入口：X-API-Key 或已登录 session（api_key_required 装饰器）
     'agent.api_agent_journal_create',
     'agent.api_agent_voice_upload',

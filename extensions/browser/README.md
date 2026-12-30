@@ -63,16 +63,16 @@ Chrome Extension (Manifest V3) for quick content capture and web page annotation
    ```
 3. Reload the extension in Chrome
 
-**Option 2: Use as Development Extension (For Testing)**
+**Option 2: Configure a Remote Server in Settings**
 
-The extension comes with `http://localhost:5001/*` permission. To test with a remote server:
+The extension comes with `http://localhost:5001/*` pre-granted and declares `optional_host_permissions` for `http://*/*` and `https://*/*`. To connect to a remote server:
 
 1. Click extension icon
 2. Click settings (⚙️)
-3. Enter your API URL (e.g. `https://blog.example.com/knowledge_base`)
-4. Click "Test Connection" to verify
-5. Save settings
-6. Chrome will prompt for additional permissions - accept them
+3. Enter your API URL (e.g. `https://blog.example.com/knowledge_base` — both full `/knowledge_base` suffix and bare site root work)
+4. Click "Test Connection" (or "Save Settings")
+5. Chrome will prompt for additional host permissions for that domain — click **Allow** (the extension requests it via `chrome.permissions.request` during your click). Once granted, extension background/popup requests carry host permissions and are not blocked by page CORS.
+6. "Test Connection" calls `POST .../api/plugin/validate` and strictly verifies the API Key: an invalid key (401) shows a red error, only a valid key shows green "连接成功！".
 
 **Server Setup** (on your server):
 
