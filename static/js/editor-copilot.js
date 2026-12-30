@@ -26,11 +26,14 @@
 
     function getEditorContext() {
         var title = document.getElementById('title')?.value?.trim() || '';
-        var content = window.quill ? window.quill.root.innerHTML : (document.getElementById('content')?.value || '');
+        var snap = typeof window.getEditorContent === 'function' ? window.getEditorContent() : null;
         var fmtSelect = document.getElementById('contentFormat');
-        var contentFormat = fmtSelect?.value || 'html';
+        var contentFormat = snap ? snap.content_format : (fmtSelect?.value || 'html');
+        var content = snap ? snap.raw : (document.getElementById('content')?.value || '');
         var selectionText = '';
-        if (window.quill) {
+        if (snap) {
+            selectionText = snap.selection_text || '';
+        } else if (window.quill) {
             try {
                 var sel = window.quill.getSelection(false);
                 if (sel && sel.length > 0) selectionText = window.quill.getText(sel.index, sel.length).trim();
@@ -133,9 +136,28 @@
     }
 
     function applyHtmlWithMode(html, mode) {
-        if (!window.quill) {
+        if (typeof window.isVisualRichTextMode === 'function' && !window.isVisualRichTextMode()) {
             var ta = document.getElementById('content');
-            if (ta && mode === 'replace_body') ta.value = html;
+            if (!ta) return;
+            var cur = ta.value || '';
+            if (mode === 'replace_body') {
+                ta.value = html;
+            } else if (mode === 'prepend') {
+                ta.value = html + (cur ? '\n\n' + cur : '');
+            } else if (mode === 'append') {
+                ta.value = cur ? cur.replace(/\s+$/, '') + '\n\n' + html : html;
+            } else {
+                var start = typeof ta.selectionStart === 'number' ? ta.selectionStart : cur.length;
+                var end = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : cur.length;
+                ta.value = cur.slice(0, start) + html + cur.slice(end);
+            }
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            window.dispatchEvent(new CustomEvent('editor:content-change', {
+                detail: { html: ta.value, text: ta.value.trim() }
+            }));
+            return;
+        }
+        if (!window.quill) {
             return;
         }
         var quill = window.quill;
@@ -227,9 +249,15 @@
                 b.className = 'btn btn-primary btn-sm';
                 b.textContent = label;
                 b.addEventListener('click', function () {
-                    if (!window.quill) return;
-                    lastBackup = window.quill.root.innerHTML;
-                    applyHtmlWithMode(res.result_html || ('<p>' + escapeHtml(res.result_text || '') + '</p>'), mode);
+                    var isVisual = typeof window.isVisualRichTextMode === 'function'
+                        ? window.isVisualRichTextMode()
+                        : !!window.quill;
+                    var ta = document.getElementById('content');
+                    lastBackup = isVisual && window.quill ? window.quill.root.innerHTML : (ta ? ta.value : '');
+                    var body = (isVisual || res.result_html)
+                        ? (res.result_html || ('<p>' + escapeHtml(res.result_text || '') + '</p>'))
+                        : (res.result_text || res.reply || '');
+                    applyHtmlWithMode(body, mode);
                     undoBtn.hidden = false;
                     setStatus('已应用到编辑器，确认无误后记得保存文章', 'saved');
                 });
@@ -246,7 +274,7 @@
             if (primaryMode !== 'replace_selection') addApplyBtn('替换选中文字', 'replace_selection');
 
             undoBtn.addEventListener('click', function () {
-                if (lastBackup != null && window.quill) {
+                if (lastBackup != null) {
                     applyHtmlWithMode(lastBackup, 'replace_body');
                     lastBackup = null;
                     undoBtn.hidden = true;

@@ -1,41 +1,4 @@
 // 后台文章编辑器页面脚本（由模板内联 JS 外置而来）
-// Publish and save article
-function togglePublish() {
-    const contentInput = document.getElementById('content');
-    let content = '';
-    if (window.quill) {
-        content = window.quill.getText().trim();
-    } else {
-        content = contentInput.value.trim();
-    }
-
-    if (!content) {
-        (window.showAppToast || alert)('请填写文章内容', 'error');
-        contentInput.focus();
-        return;
-    }
-
-    const checkbox = document.getElementById('is_published');
-    const form = document.getElementById('editorForm');
-
-    // Set publish status to true
-    checkbox.checked = true;
-
-    // 清理草稿缓存与服务端草稿，避免发布后再次提示恢复
-    if (window.draftSync) {
-        window.draftSync.clearDraftCache();
-        window.draftSync.cleanupServerDraft();
-    }
-
-    // Submit the form (title will be auto-generated if empty)
-    // 用 requestSubmit 触发 submit 事件，确保草稿缓存/服务端草稿被清理
-    if (form.requestSubmit) {
-        form.requestSubmit();
-    } else {
-        form.submit();
-    }
-}
-
 // Toggle password field visibility
 function togglePasswordField() {
     const accessLevel = document.getElementById('access_level').value;
@@ -66,7 +29,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const action = btn.dataset.editorAction;
             if (action === 'recover' && window.recoverDraft) window.recoverDraft();
             else if (action === 'discard' && window.discardDraft) window.discardDraft();
-            else if (action === 'publish') togglePublish();
+            else if (action === 'publish' && window.togglePublish) window.togglePublish();
             return;
         }
 
@@ -177,13 +140,40 @@ function renderAiRecommendationList(recommendations) {
     `;
 }
 
+function isVisualEditor() {
+    return typeof window.isVisualRichTextMode === 'function' ? window.isVisualRichTextMode() : !!window.quill;
+}
+
+function getActiveEditorText() {
+    if (typeof window.getEditorContent === 'function') return window.getEditorContent().text;
+    const fmt = document.getElementById('contentFormat')?.value || 'html';
+    const raw = document.getElementById('content')?.value || '';
+    return (fmt === 'html' && window.quill) ? window.quill.getText().trim() : raw.trim();
+}
+
+function htmlSnippetToPlain(html) {
+    return String(html || '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
+        .replace(/<[^>]+>/g, '')
+        .trim();
+}
+
 function prependHtmlToEditor(html) {
+    if (!isVisualEditor() && typeof window.insertEditorContent === 'function') {
+        window.insertEditorContent(htmlSnippetToPlain(html), 'prepend');
+        return;
+    }
     if (typeof window.insertEditorHtml === 'function') {
         window.insertEditorHtml(html, 0);
     }
 }
 
 function appendHtmlToEditor(html) {
+    if (!isVisualEditor() && typeof window.insertEditorContent === 'function') {
+        window.insertEditorContent(htmlSnippetToPlain(html), 'append');
+        return;
+    }
     if (typeof window.insertEditorHtml === 'function') {
         window.insertEditorHtml(html);
     }
@@ -193,7 +183,7 @@ function appendHtmlToEditor(html) {
 async function generateAITitle() {
     const titleInput = document.getElementById('title');
     const currentTitle = titleInput?.value?.trim() || '';
-    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content')?.value || '').trim();
+    const content = getActiveEditorText();
     if (!content) {
         showAiToolsStatus('error', '❌ 请先输入文章内容');
         return;
@@ -226,7 +216,7 @@ window.generateAITitle = generateAITitle;
 
 // Generate AI summary（统一走 EditorCopilot）
 async function generateAISummary() {
-    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content').value || '').trim();
+    const content = getActiveEditorText();
     if (!content) {
         showAiToolsStatus('error', '❌ 请先输入文章内容');
         return;
@@ -241,7 +231,9 @@ async function generateAISummary() {
         const applyButton = document.getElementById('applyGeneratedSummary');
         if (applyButton) {
             applyButton.onclick = () => {
-                const html = data.result_html || `<p><strong>摘要：</strong>${escapeInlineHtml(summary)}</p><p><br></p>`;
+                const html = isVisualEditor()
+                    ? (data.result_html || `<p><strong>摘要：</strong>${escapeInlineHtml(summary)}</p><p><br></p>`)
+                    : (data.result_text || summary || '');
                 prependHtmlToEditor(html);
                 showAiToolsStatus('success', '摘要已插入到正文开头。');
                 showEditorToast('摘要已插入正文');
@@ -257,7 +249,7 @@ async function generateAISummary() {
 // Generate AI recommendations（统一走 EditorCopilot 的素材检索）
 async function generateAIRecommendations() {
     const title = document.getElementById('title').value.trim();
-    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content').value || '').trim();
+    const content = getActiveEditorText();
     if (!title && !content) {
         showAiToolsStatus('error', '❌ 请先输入标题或内容');
         return;
@@ -280,7 +272,7 @@ async function generateAIRecommendations() {
 // Continue writing with AI（统一走 EditorCopilot）
 async function continueAIWriting() {
     const title = document.getElementById('title').value.trim();
-    const content = window.quill ? window.quill.getText().trim() : (document.getElementById('content').value || '').trim();
+    const content = getActiveEditorText();
     if (!title) {
         showAiToolsStatus('error', '❌ 请先输入文章标题');
         return;
@@ -309,17 +301,22 @@ async function continueAIWriting() {
                     showAiToolsStatus('success', '已撤销这次续写插入。');
                     return;
                 }
-                const html = data.result_html || `<p>${escapeInlineHtml(continuation)}</p>`;
-                window.__lastContinueBackup = window.quill ? window.quill.root.innerHTML : null;
-                if (window.quill) {
-                    window.quill.clipboard.dangerouslyPasteHTML(Math.max(0, window.quill.getLength() - 1), html);
+                const visual = isVisualEditor();
+                const bodyToInsert = visual
+                    ? (data.result_html || `<p>${escapeInlineHtml(continuation)}</p>`)
+                    : (data.result_text || continuation || '');
+                window.__lastContinueBackup = visual && window.quill
+                    ? window.quill.root.innerHTML
+                    : (document.getElementById('content')?.value || '');
+                if (visual && window.quill) {
+                    window.quill.clipboard.dangerouslyPasteHTML(Math.max(0, window.quill.getLength() - 1), bodyToInsert);
                     const textarea = document.getElementById('content');
                     if (textarea) textarea.value = window.quill.root.innerHTML;
                     window.dispatchEvent(new CustomEvent('editor:content-change', {
                         detail: {html: window.quill.root.innerHTML, text: window.quill.getText().trim()}
                     }));
                 } else {
-                    appendHtmlToEditor(html);
+                    appendHtmlToEditor(bodyToInsert);
                 }
                 applyButton.dataset.applied = '1';
                 applyButton.textContent = '撤销这次插入';
@@ -337,12 +334,12 @@ async function continueAIWriting() {
 // Restructure full article with AI（统一走 EditorCopilot）
 async function restructureAIContent() {
     const title = document.getElementById('title').value.trim();
-    const content = window.quill ? window.quill.root.innerHTML : (document.getElementById('content').value || '').trim();
+    const content = getActiveEditorText();
     if (!title) {
         showAiToolsStatus('error', '❌ 请先输入文章标题');
         return;
     }
-    if (!content || content.replace(/<[^>]*>/g, '').trim().length < 50) {
+    if (!content || content.length < 50) {
         showAiToolsStatus('error', '❌ 文章内容太短，请先多写一点再重组');
         return;
     }
@@ -359,7 +356,7 @@ async function restructureAIContent() {
             applyButton.dataset.applied = '';
             applyButton.textContent = '替换全文';
             applyButton.onclick = async () => {
-                if (!window.quill) {
+                if (!window.quill && isVisualEditor()) {
                     showAiToolsStatus('error', '❌ 编辑器未初始化');
                     return;
                 }
@@ -374,8 +371,10 @@ async function restructureAIContent() {
                 const confirmFn = window.showAppConfirm || ((msg) => Promise.resolve(window.confirm(msg)));
                 const ok = await confirmFn('将用副驾驶重组后的版本替换全文（替换后可再点一次恢复原内容）。继续吗？');
                 if (!ok) return;
-                window.__restructureBackup = window.quill.root.innerHTML;
-                replaceEditorContent(restructured);
+                window.__restructureBackup = isVisualEditor() && window.quill
+                    ? window.quill.root.innerHTML
+                    : (document.getElementById('content')?.value || '');
+                replaceEditorContent(isVisualEditor() ? restructured : (data.result_text || data.reply || ''));
                 applyButton.dataset.applied = '1';
                 applyButton.textContent = '撤销替换';
                 showAiToolsStatus('success', '已替换全文，可再次点击按钮撤销。');
@@ -390,6 +389,16 @@ async function restructureAIContent() {
 }
 
 function replaceEditorContent(html) {
+    if (!isVisualEditor()) {
+        const textarea = document.getElementById('content');
+        if (!textarea) return;
+        textarea.value = html || '';
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        window.dispatchEvent(new CustomEvent('editor:content-change', {
+            detail: { html: textarea.value, text: getActiveEditorText() }
+        }));
+        return;
+    }
     if (!window.quill) return;
     const textarea = document.getElementById('content');
     if (window.setQuillHtml) {
