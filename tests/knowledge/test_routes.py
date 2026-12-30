@@ -121,6 +121,27 @@ class TestBrowsing:
 
         assert 'needleword' in page
 
+    def test_doc_page_back_link_restores_previous_listing(self, client, test_admin_user, temp_db):
+        category_id = _category('Back Cat')
+        doc_id = _doc(category_id, test_admin_user['id'], title='Back Link Doc')
+        _login(client, test_admin_user)
+
+        client.get('/knowledge/search?q=Back&category_id=%d&status=draft' % category_id)
+        page = client.get(f'/knowledge/doc/{doc_id}').get_data(as_text=True)
+
+        assert '返回列表' in page
+        assert 'q=Back' in page
+        assert 'category_id=%d' % category_id in page or 'category_id=' + str(category_id) in page
+
+    def test_doc_page_ignores_external_back_param(self, client, test_admin_user, temp_db):
+        category_id = _category('Back Cat 2')
+        doc_id = _doc(category_id, test_admin_user['id'], title='Back Param Doc')
+        _login(client, test_admin_user)
+
+        page = client.get(f'/knowledge/doc/{doc_id}?back=https://evil.example/x').get_data(as_text=True)
+
+        assert 'evil.example' not in page
+
     def test_all_documents_supports_uncategorized_scope(self, client, test_admin_user, temp_db):
         category_id = _category('Scoped Cat')
         _doc(category_id, test_admin_user['id'], title='Scoped Doc')

@@ -34,6 +34,33 @@
     } catch (e) {}
 })();
 
+// 知识库列表/详情滚动位置记忆：从文档详情返回原列表时回到上次阅读位置
+(function () {
+    var key = 'kbListScroll:' + window.location.pathname + window.location.search;
+
+    window.addEventListener('pagehide', function () {
+        try {
+            sessionStorage.setItem(key, JSON.stringify({ y: window.scrollY, t: Date.now() }));
+        } catch (e) { /* 忽略 */ }
+    });
+
+    function restore() {
+        var saved = null;
+        try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (e) { saved = null; }
+        if (!saved || typeof saved.y !== 'number' || Date.now() - saved.t > 5 * 60 * 1000) return;
+        sessionStorage.removeItem(key);
+        if (saved.y > 0) {
+            window.requestAnimationFrame(function () { window.scrollTo(0, saved.y); });
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', restore);
+    } else {
+        restore();
+    }
+})();
+
 // 目录重命名
 (function() {
     document.addEventListener('click', function(e) {

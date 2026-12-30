@@ -15,6 +15,9 @@
 {% block content %}
 <div class="container admin-editor">
     <h2>{% if post %}编辑文章{% else %}新建文章{% endif %}</h2>
+    {% if back_to_admin %}
+    <p class="u-muted-mb-12"><a href="{{ back_to_admin }}" class="btn btn-sm">← 返回文章管理</a></p>
+    {% endif %}
 
     <!-- 未提交修改恢复提示 -->
     <div id="draftRecovery" class="draft-recovery u-hidden" >

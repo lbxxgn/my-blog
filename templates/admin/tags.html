@@ -6,7 +6,7 @@
 <div class="admin-categories">
     <div class="dashboard-header">
         <h2>标签管理</h2>
-        <a href="{{ url_for('admin.admin_dashboard') }}" class="btn">返回管理后台</a>
+        <a href="{{ back_to_admin or url_for('admin.admin_dashboard') }}" class="btn">← 返回文章管理</a>
     </div>
 
     <div class="category-form">

@@ -706,6 +706,10 @@
     color: var(--primary-color);
 }
 
+.kb-doc-topbar {
+    margin-bottom: .75rem;
+}
+
 .kb-sidebar {
     width: 260px;
     flex-shrink: 0;

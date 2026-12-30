@@ -1,6 +1,6 @@
 """分类与标签管理（admin 蓝图子模块）。"""
 
-from flask import render_template, request, redirect, url_for, flash, jsonify
+from flask import render_template, request, redirect, url_for, flash, jsonify, session
 
 from backend.models import (
     get_all_categories, create_category, delete_category, update_category, merge_category,
@@ -24,7 +24,8 @@ def category_list():
                 (category['id'],)
             ).fetchone()
             category['total_count'] = row['cnt'] if row else 0
-        return render_template('admin/categories.html', categories=categories)
+        return render_template('admin/categories.html', categories=categories,
+                               back_to_admin=_admin_back_url(session.get('user_id'), session.get('role')))
 
 @admin_bp.route('/categories/new', methods=['POST'])
 @role_required('admin', 'editor')
@@ -85,7 +86,14 @@ def delete_category_route(category_id):
 def tag_list():
     """列出所有标签"""
     tags = get_all_tags()
-    return render_template('admin/tags.html', tags=tags)
+    return render_template('admin/tags.html', tags=tags,
+                           back_to_admin=_admin_back_url(session.get('user_id'), session.get('role')))
+
+
+def _admin_back_url(user_id, role):
+    """从文章管理页跳转到分类/标签等子页时，提供返回原筛选列表的链接。"""
+    from backend.routes.admin.posts import _dashboard_return_url
+    return _dashboard_return_url(user_id, role, 'blog')
 
 @admin_bp.route('/tags/new', methods=['POST'])
 @role_required('admin', 'editor')

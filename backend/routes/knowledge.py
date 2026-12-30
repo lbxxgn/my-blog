@@ -98,6 +98,32 @@ def _highlight_excerpt(content, query, limit=180):
     return ('…' if start > 0 else '') + escaped + ('…' if start + limit < len(text) else '')
 
 
+def _kb_return_key():
+    return f"kb_list_return:{session.get('user_id')}"
+
+
+def _remember_kb_list_url():
+    """记住知识库当前列表页（目录/全部/未分类/搜索），从文档详情或编辑返回时还原筛选。"""
+    current = request.full_path.rstrip('?')
+    if current.startswith('/knowledge'):
+        session[_kb_return_key()] = current
+
+
+def _safe_kb_back(raw):
+    raw = (raw or '').strip()
+    if raw.startswith('/knowledge') and not raw.startswith('//') and '\\' not in raw:
+        return raw
+    return ''
+
+
+def _kb_back_url():
+    raw = session.get(_kb_return_key())
+    if (isinstance(raw, str) and raw.startswith('/knowledge')
+            and not raw.startswith('//') and '\\' not in raw):
+        return raw
+    return url_for('knowledge.index')
+
+
 def _wants_json():
     """判断当前请求是否期望 JSON 响应（编辑器 fetch 保存）"""
     return (request.headers.get('X-Requested-With') == 'XMLHttpRequest'
@@ -118,6 +144,7 @@ def index():
                                             viewer_role=session.get('role'))
     _attach_kb_excerpts(recent_docs)
     tree_docs = get_knowledge_docs_for_tree(session.get('user_id'), session.get('role'))
+    _remember_kb_list_url()
     return render_template('knowledge/index.html', tree=tree, tree_docs=tree_docs, recent_docs=recent_docs,
                            can_manage=_is_manager())
 
@@ -139,6 +166,7 @@ def view_category(category_id):
     for sub in subcategories:
         sub['doc_count'] = get_doc_count_by_category(sub['id'])
 
+    _remember_kb_list_url()
     tree = get_category_tree('knowledge')
     return render_template(
         'knowledge/category.html',
@@ -174,6 +202,7 @@ def view_doc(doc_id):
         breadcrumb=breadcrumb, tree=tree,
         tree_docs=get_knowledge_docs_for_tree(session.get('user_id'), session.get('role')),
         can_manage=_is_manager(), can_edit=_can_edit_doc(doc), active_doc_id=doc_id,
+        back_url=_safe_kb_back(request.args.get('back')) or _kb_back_url(),
     )
 
 
@@ -187,6 +216,7 @@ def search():
 
     if not q:
         tree = get_category_tree('knowledge')
+        _remember_kb_list_url()
         return render_template('knowledge/search.html', query='', posts=[], total=0,
                                page=1, total_pages=1, tree=tree,
                                tree_docs=get_knowledge_docs_for_tree(session.get('user_id'), session.get('role')),
@@ -200,6 +230,7 @@ def search():
     for post in result['posts']:
         post['excerpt_html'] = _highlight_excerpt(post.get('content'), q)
     tree = get_category_tree('knowledge')
+    _remember_kb_list_url()
     return render_template('knowledge/search.html', query=q, tree=tree,
                            tree_docs=get_knowledge_docs_for_tree(session.get('user_id'), session.get('role')),
                            tree_flattened=_flatten_tree(tree),
@@ -552,6 +583,7 @@ def all_documents():
                                     scope=scope, page=page, per_page=per_page)
     _attach_kb_excerpts(result.get('posts'))
     tree = get_category_tree('knowledge')
+    _remember_kb_list_url()
     return render_template('knowledge/documents.html', scope=scope, tree=tree,
                            tree_docs=get_knowledge_docs_for_tree(session.get('user_id'), session.get('role')),
                            can_manage=_is_manager(), **result)

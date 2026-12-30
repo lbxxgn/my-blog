@@ -1,6 +1,8 @@
 """文章管理与仪表盘（admin 蓝图子模块）。"""
 
-from flask import render_template, request, redirect, url_for, session, flash, jsonify
+from flask import render_template, request, redirect, url_for, session, flash, jsonify, make_response
+
+from urllib.parse import urlencode
 
 from backend.models import (
     get_all_posts, get_all_post_ids, get_post_by_id, create_post, update_post, get_all_categories, set_post_tags, get_db_context, get_all_users, get_all_tags,
@@ -154,14 +156,29 @@ def admin_dashboard():
     status_filter = request.args.get('status') or ''
     access_filter = request.args.get('access_level') or ''
     author_filter = request.args.get('author_id', type=int)
+    list_scope = (request.args.get('scope') or '').strip()
 
-    # 验证 per_page
-    if per_page not in [10, 20, 40, 80]:
-        per_page = 20
+    return_key = f"admin_list_return:{session.get('user_id')}:{session.get('role')}"
+
+    # 显式「重置」：清空记住的筛选，回到默认列表
+    if request.args.get('reset'):
+        session.pop(return_key, None)
+        return redirect(url_for('admin.admin_dashboard'))
+
+    # 带筛选参数的 URL 始终优先；只有「裸 /admin」（如从详情页返回、点侧栏文章）才复用上次筛选
+    if not request.query_string:
+        saved = session.get(return_key)
+        if (isinstance(saved, str) and saved.startswith('/admin') and not saved.startswith('//')
+                and '?' in saved and '\\' not in saved and '\r' not in saved and '\n' not in saved):
+            return redirect(saved)
 
     is_manager = session.get('role') in ('admin', 'editor')
     if not is_manager:
         author_filter = session.get('user_id')
+
+    # 验证 per_page
+    if per_page not in [10, 20, 40, 80]:
+        per_page = 20
 
     def _load_posts(target_page):
         return get_all_posts(
@@ -191,6 +208,13 @@ def admin_dashboard():
     page_range = list(range(page_start, page_end))
     show_ellipsis = posts_data['total_pages'] > posts_data['page'] + 2
 
+    # 记住当前列表视图（含筛选与分页），从文章详情/编辑页返回时可直接还原；
+    # scope=trash 时指向回收站，不覆盖文章管理列表的筛选状态。
+    current_list_url = request.full_path.rstrip('?')
+    if request.query_string and list_scope != 'trash':
+        session[return_key] = current_list_url
+
+    admin_back_url = current_list_url
     return render_template('admin/dashboard.html',
                          posts=posts_data['posts'],
                          categories=categories,
@@ -205,7 +229,31 @@ def admin_dashboard():
                          current_status=status_filter,
                          current_access=access_filter,
                          current_author_id=author_filter,
-                         authors=authors)
+                         authors=authors,
+                         list_scope=list_scope,
+                         admin_back_url=admin_back_url)
+
+
+def _safe_admin_back(raw, default):
+    if (isinstance(raw, str) and raw.startswith('/admin/') and not raw.startswith('//')
+            and '\\' not in raw and '\r' not in raw and '\n' not in raw):
+        return raw
+    return default
+
+
+def _dashboard_return_url(user_id, role, scope):
+    """为详情页/编辑页构造安全的管理列表返回链接（保留用户当前筛选条件）。
+
+    仅接受站内相对路径且以 /admin 开头，防止 open redirect；不同用户/角色互不串用。
+    """
+    if scope == 'trash':
+        return url_for('admin.trash_list')
+    key = f'admin_list_return:{user_id}:{role}'
+    raw = session.get(key)
+    if (not isinstance(raw, str) or not raw.startswith('/admin')
+            or raw.startswith('//') or '\\' in raw or '\r' in raw or '\n' in raw):
+        return url_for('admin.admin_dashboard')
+    return raw
 
 @admin_bp.route('/post-ids')
 @login_required
@@ -366,9 +414,13 @@ def new_post():
         flash('文章发布成功' if is_published else '草稿保存成功', 'success')
         return redirect(url_for('blog.view_post', post_id=post_id))
 
+    back_to_admin = _safe_admin_back(request.args.get('back'), None) or _dashboard_return_url(session.get('user_id'), session.get('role'), 'blog')
     categories = get_all_categories(post_type='blog', space='blog')
     all_tags = get_all_tags(post_type='blog')
-    return render_template('admin/editor.html', post=None, categories=categories, all_tags=all_tags)
+    response = make_response(render_template('admin/editor.html', post=None, categories=categories, all_tags=all_tags,
+                                             back_to_admin=back_to_admin))
+    response.headers.setdefault('Cache-Control', 'no-store')
+    return response
 
 
 @admin_bp.route('/edit/<int:post_id>', methods=['GET', 'POST'])
@@ -478,9 +530,13 @@ def edit_post(post_id):
             })
         return redirect(url_for('blog.view_post', post_id=post_id))
 
+    back_to_admin = _safe_admin_back(request.args.get('back'), None) or _dashboard_return_url(session.get('user_id'), session.get('role'), 'blog')
     categories = get_all_categories(post_type='blog', space='blog')
     all_tags = get_all_tags(post_type='blog')
-    return render_template('admin/editor.html', post=post, categories=categories, all_tags=all_tags)
+    response = make_response(render_template('admin/editor.html', post=post, categories=categories, all_tags=all_tags,
+                                             back_to_admin=back_to_admin))
+    response.headers.setdefault('Cache-Control', 'no-store')
+    return response
 
 @admin_bp.route('/unpublish/<int:post_id>', methods=['POST'])
 @can_edit_post
@@ -549,7 +605,8 @@ def convert_note_to_post(post_id):
 def trash_list():
     """回收站"""
     posts = get_deleted_posts()
-    return render_template('admin/trash.html', posts=posts)
+    return render_template('admin/trash.html', posts=posts,
+                           back_to_admin=_dashboard_return_url(session.get('user_id'), session.get('role'), 'blog'))
 
 
 @admin_bp.route('/trash/<int:post_id>/restore', methods=['POST'])
@@ -580,7 +637,8 @@ def revision_list(post_id):
         flash('文章不存在', 'error')
         return redirect(url_for('admin.admin_dashboard'))
     revisions = get_post_revisions(post_id)
-    return render_template('admin/revisions.html', post=post, revisions=revisions)
+    return render_template('admin/revisions.html', post=post, revisions=revisions,
+                           back_to_admin=_dashboard_return_url(session.get('user_id'), session.get('role'), 'blog'))
 
 
 @admin_bp.route('/revisions/<int:revision_id>/restore', methods=['POST'])

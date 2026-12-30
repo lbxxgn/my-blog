@@ -9,7 +9,8 @@
     <div class="dashboard-header">
         <h2>历史版本：{{ post.title }}</h2>
         <div class="header-actions">
-            <a href="{{ url_for('admin.edit_post', post_id=post.id) }}" class="btn">返回编辑</a>
+            <a href="{{ url_for('admin.edit_post', post_id=post.id, back=back_to_admin) }}" class="btn">返回编辑</a>
+            {% if back_to_admin %}<a href="{{ back_to_admin }}" class="btn">← 返回列表</a>{% endif %}
             <a href="{{ url_for('admin.admin_dashboard') }}" class="btn">管理后台</a>
         </div>
     </div>

@@ -285,7 +285,12 @@
             {% endif %}
         </div>
         {% endif %}
-        <a href="{{ url_for('blog.index') }}" class="back-link">← 返回首页</a>
+        <div class="post-back-links">
+            {% if session.get('user_id') %}
+            <a href="{{ admin_back_url }}" class="btn btn-sm">← 返回管理</a>
+            {% endif %}
+            <a href="{{ url_for('blog.index') }}" class="back-link">← 返回首页</a>
+        </div>
     </div>
 </div>
 
