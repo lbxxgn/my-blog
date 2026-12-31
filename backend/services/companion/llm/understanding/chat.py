@@ -150,6 +150,12 @@ def _prepare_deep_chat_request(user_id, sections, mode='understand', compact=Fal
         max_tokens = 5120 if want_long else (2000 if compact else 2800)
     else:
         max_tokens = 6144 if want_long else 3600
+    # Kimi/DeepSeek 等模型的 max_tokens 同时包含 reasoning_tokens；思考档位越高预留越足，
+    # 避免正文还没开始写就触顶降级（上限不强制消费，正常回答 stop 即停）。
+    if thinking_level in ('high', 'max'):
+        max_tokens = max(max_tokens, 12288 if want_long else 8192)
+    elif thinking_level == 'low':
+        max_tokens = max(max_tokens, 8192 if want_long else 4800)
 
     use_native = callable(getattr(provider, 'chat_messages', None))
     tool_executor = sections.get('tool_executor') or sections.get('memory_tool_executor')
@@ -167,7 +173,6 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
     provider = prep['provider']
     messages = prep['messages']
     system_prompt = prep['system_prompt']
-    final_user = prep['final_user']
     temperature = prep['temperature']
     max_tokens = prep['max_tokens']
     thinking_level = prep['thinking_level']
@@ -191,24 +196,24 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
     results = []
     payload = None
     for attempt in range(2):
+        attempt_thinking = thinking_level if not attempt else 'off'
+        attempt_max_tokens = max_tokens if not attempt else _boosted_max_tokens(max_tokens)
         if use_native:
             call_msgs = list(messages)
             if attempt:
-                call_msgs[-1] = {
-                    'role': 'user',
-                    'content': final_user + '\n\n（直接开口回应即可，不要空回复。）',
-                }
+                call_msgs = _direct_answer_messages(
+                    messages, '（直接开口给出正式回应正文，不要空回复，不要在内部推理中耗尽篇幅。）')
             try:
                 result = provider.chat_messages(
-                    call_msgs, temperature=temperature, max_tokens=max_tokens,
-                    thinking_level=thinking_level)
+                    call_msgs, temperature=temperature, max_tokens=attempt_max_tokens,
+                    thinking_level=attempt_thinking)
             except Exception as exc:
                 from backend.services.agent import vision as _vis
                 if _vis.messages_have_images(call_msgs) and _vis.looks_like_vision_rejection(exc):
                     call_msgs = _vis.strip_images_from_messages(call_msgs)
                     result = provider.chat_messages(
-                        call_msgs, temperature=temperature, max_tokens=max_tokens,
-                        thinking_level=thinking_level)
+                        call_msgs, temperature=temperature, max_tokens=attempt_max_tokens,
+                        thinking_level=attempt_thinking)
                 else:
                     raise
         else:
@@ -218,8 +223,8 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
                 call_prompt,
                 system_prompt=system_prompt,
                 temperature=temperature,
-                max_tokens=max_tokens,
-                **_think(provider, thinking_level),
+                max_tokens=attempt_max_tokens,
+                **_think(provider, attempt_thinking),
             )
         results.append(result)
         raw_reply = result.get('text')
@@ -305,23 +310,51 @@ def _continuation_messages(base_msgs, partial_text):
     ]
 
 
+def _boosted_max_tokens(max_tokens):
+    try:
+        base = int(max_tokens or 0)
+    except (TypeError, ValueError):
+        base = 0
+    return min(max(base, 4096), 8192)
+
+
+def _direct_answer_messages(base_msgs, note=None):
+    note_text = note or (
+        '（请直接写出给对方的正式回答正文，先给结论或答案，不要在内部思考里耗尽篇幅。）'
+    )
+    msgs = list(base_msgs or [])
+    if msgs and msgs[-1].get('role') == 'user' and isinstance(msgs[-1].get('content'), str):
+        msgs[-1] = {**msgs[-1], 'content': msgs[-1]['content'] + '\n\n' + note_text}
+    else:
+        msgs.append({'role': 'user', 'content': note_text})
+    return msgs
+
+
 def _append_length_continuations(provider, base_msgs, first_result, results,
                                  temperature, max_tokens, thinking_level):
+    """触顶续写：有正文时从断点续写；正文为空（思考吃满额度）时关思考并提额直接作答。"""
     text = (first_result or {}).get('text') or ''
     last = first_result or {}
+    force_off = False
     for _ in range(2):
-        if last.get('finish_reason') != 'length' or not text.strip():
+        if last.get('finish_reason') != 'length':
             break
+        if not text.strip():
+            cont_msgs = _direct_answer_messages(base_msgs)
+            force_off = True
+        else:
+            cont_msgs = _continuation_messages(base_msgs, text)
         try:
             nxt = provider.chat_messages(
-                _continuation_messages(base_msgs, text),
-                temperature=temperature, max_tokens=max_tokens,
-                thinking_level=thinking_level,
+                cont_msgs, temperature=temperature,
+                max_tokens=_boosted_max_tokens(max_tokens) if force_off else max_tokens,
+                thinking_level='off' if force_off else thinking_level,
             )
         except Exception:
             break
         results.append(nxt)
-        text += _overlap_tail(text, nxt.get('text') or '')
+        next_text = nxt.get('text') or ''
+        text = (text + _overlap_tail(text, next_text)) if not force_off or text.strip() else next_text
         last = nxt
     return text
 
@@ -347,6 +380,10 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
     committed = ''
     emitted = ''
     length_rounds = 0
+    empty_length_rounds = 0
+    direct_retry = False
+    active_thinking = thinking_level
+    active_max_tokens = max_tokens
     recoveries = 0
     vision_retried = False
     last_stream_ok = False
@@ -364,15 +401,18 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
             emitted = visible
 
     while True:
-        req_msgs = base_msgs if not committed else _continuation_messages(base_msgs, committed)
+        if committed:
+            req_msgs = _continuation_messages(base_msgs, committed)
+        else:
+            req_msgs = _direct_answer_messages(base_msgs) if direct_retry else base_msgs
         round_text = ''
         skip_n = 0 if not committed else None
         stream_usage = {}
         finish = ''
         try:
             for ev in provider.chat_messages_stream(
-                    req_msgs, temperature=temperature, max_tokens=max_tokens,
-                    thinking_level=thinking_level):
+                    req_msgs, temperature=temperature, max_tokens=active_max_tokens,
+                    thinking_level=active_thinking):
                 if not isinstance(ev, dict):
                     continue
                 if ev.get('type') == 'delta' and ev.get('text'):
@@ -423,25 +463,37 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
             logger.warning('流式生成多次中断，保留已生成部分（chars=%s）: %s', len(committed), exc)
             break
 
-        if finish == 'length' and length_rounds < 2 and committed.strip():
-            length_rounds += 1
-            if callable(on_status):
-                on_status({'type': 'status', 'text': '内容较长，正在接着往下写…'})
-            continue
+        if finish == 'length':
+            if committed.strip() and length_rounds < 2:
+                length_rounds += 1
+                if callable(on_status):
+                    on_status({'type': 'status', 'text': '内容较长，正在接着往下写…'})
+                continue
+            if not committed.strip() and empty_length_rounds < 2:
+                empty_length_rounds += 1
+                direct_retry = True
+                active_thinking = 'off'
+                active_max_tokens = _boosted_max_tokens(max_tokens)
+                last_stream_ok = False
+                logger.info('模型思考耗尽输出额度且无正文，关闭思考并以 max_tokens=%s 重新生成', active_max_tokens)
+                if callable(on_status):
+                    on_status({'type': 'status', 'text': '正在直接组织正文回答…'})
+                continue
         break
 
     raw_text = committed
     if not raw_text.strip():
         retry = provider.chat_messages(
-            base_msgs, temperature=temperature, max_tokens=max_tokens,
-            thinking_level=thinking_level,
+            _direct_answer_messages(base_msgs), temperature=temperature,
+            max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off',
         )
         results.append(retry)
         retry_text = retry.get('text') or ''
         if retry_text.strip():
             if retry.get('finish_reason') == 'length':
                 raw_text = _append_length_continuations(
-                    provider, base_msgs, retry, results, temperature, max_tokens, thinking_level)
+                    provider, base_msgs, retry, results, temperature,
+                    _boosted_max_tokens(max_tokens), 'off')
             else:
                 raw_text = retry_text
             last_stream_ok = True
@@ -449,8 +501,8 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
     payload = _chat_payload_from_raw(raw_text, sections)
     if payload is None:
         retry = provider.chat_messages(
-            base_msgs, temperature=temperature, max_tokens=max_tokens,
-            thinking_level=thinking_level,
+            _direct_answer_messages(base_msgs), temperature=temperature,
+            max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off',
         )
         results.append(retry)
         payload = _chat_payload_from_raw(retry.get('text'), sections)
@@ -626,14 +678,15 @@ def _stream_answer_from_messages(provider, call_msgs, temperature, max_tokens, t
             sections, results, on_delta=on_delta, on_status=on_status,
         )
     retry = provider.chat_messages(
-        list(call_msgs), temperature=temperature, max_tokens=max_tokens,
-        thinking_level=thinking_level,
+        _direct_answer_messages(call_msgs), temperature=temperature,
+        max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off',
     )
     results.append(retry)
     text = retry.get('text') or ''
     if retry.get('finish_reason') == 'length':
         text = _append_length_continuations(
-            provider, list(call_msgs), retry, results, temperature, max_tokens, thinking_level)
+            provider, list(call_msgs), retry, results, temperature,
+            _boosted_max_tokens(max_tokens), 'off')
     payload = _chat_payload_from_raw(text, sections)
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
@@ -818,7 +871,7 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
             on_event({'type': 'status', 'text': '正在整理回答…'})
         payload, emitted = _stream_answer_from_messages(
             provider, call_msgs, temperature, max_tokens, thinking_level,
-            sections, results, on_delta=on_delta,
+            sections, results, on_delta=on_delta, on_status=on_event,
         )
         payload['_streamed_emitted'] = emitted
         return _attach_tool_payload_meta(
@@ -826,8 +879,8 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         ), merge_usage(results)
 
     fallback_result = provider.chat_messages(
-        call_msgs, temperature=temperature, max_tokens=max_tokens,
-        thinking_level=thinking_level)
+        _direct_answer_messages(call_msgs), temperature=temperature,
+        max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off')
     results.append(fallback_result)
     raw_fallback = fallback_result.get('text')
     if fallback_result.get('finish_reason') == 'length':

@@ -204,7 +204,7 @@ def test_practical_short_and_detailed_turns_use_different_response_strategies(te
     assert '长度以把问题解决为准' in practical_prompt
     assert '通用知识可以直接回答' in practical_call['messages'][0]['content']
     assert practical_call['thinking_level'] == 'low'
-    assert practical_call['max_tokens'] == 3600
+    assert practical_call['max_tokens'] == 4800
 
     chat_general(user_id, '哈哈，懂了', mode='chat', provider=provider)
     short_call = provider.calls[-1]
@@ -222,7 +222,7 @@ def test_practical_short_and_detailed_turns_use_different_response_strategies(te
     assert '对方明确要求展开' in detailed_prompt
     assert '不受日常闲聊的默认长度限制' in detailed_prompt
     assert detailed_call['thinking_level'] == 'low'
-    assert detailed_call['max_tokens'] == 6144
+    assert detailed_call['max_tokens'] == 8192
 
 
 def test_settings_new_fields_validation_and_api(client, test_user):
