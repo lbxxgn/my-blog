@@ -14,6 +14,7 @@ import os
 import re
 from datetime import datetime
 
+from backend.utils.admin_return import admin_list_return_url, safe_admin_back
 from backend.utils.timezone import local_to_utc
 
 
@@ -232,27 +233,6 @@ def admin_dashboard():
                          admin_back_url=admin_back_url)
 
 
-def _safe_admin_back(raw, default):
-    if (isinstance(raw, str) and raw.startswith('/admin/') and not raw.startswith('//')
-            and '\\' not in raw and '\r' not in raw and '\n' not in raw):
-        return raw
-    return default
-
-
-def _dashboard_return_url(user_id, role, scope):
-    """为详情页/编辑页构造安全的管理列表返回链接（保留用户当前筛选条件）。
-
-    仅接受站内相对路径且以 /admin 开头，防止 open redirect；不同用户/角色互不串用。
-    """
-    if scope == 'trash':
-        return url_for('admin.trash_list')
-    key = f'admin_list_return:{user_id}:{role}'
-    raw = session.get(key)
-    if (not isinstance(raw, str) or not raw.startswith('/admin')
-            or raw.startswith('//') or '\\' in raw or '\r' in raw or '\n' in raw):
-        return url_for('admin.admin_dashboard')
-    return raw
-
 @admin_bp.route('/post-ids')
 @login_required
 def dashboard_post_ids():
@@ -412,7 +392,7 @@ def new_post():
         flash('文章发布成功' if is_published else '草稿保存成功', 'success')
         return redirect(url_for('blog.view_post', post_id=post_id))
 
-    back_to_admin = _safe_admin_back(request.args.get('back'), None) or _dashboard_return_url(session.get('user_id'), session.get('role'), 'blog')
+    back_to_admin = safe_admin_back(request.args.get('back'), None) or admin_list_return_url(session.get('user_id'), session.get('role'), 'blog')
     categories = get_all_categories(post_type='blog', space='blog')
     all_tags = get_all_tags(post_type='blog')
     response = make_response(render_template('admin/editor.html', post=None, categories=categories, all_tags=all_tags,
@@ -528,7 +508,7 @@ def edit_post(post_id):
             })
         return redirect(url_for('blog.view_post', post_id=post_id))
 
-    back_to_admin = _safe_admin_back(request.args.get('back'), None) or _dashboard_return_url(session.get('user_id'), session.get('role'), 'blog')
+    back_to_admin = safe_admin_back(request.args.get('back'), None) or admin_list_return_url(session.get('user_id'), session.get('role'), 'blog')
     categories = get_all_categories(post_type='blog', space='blog')
     all_tags = get_all_tags(post_type='blog')
     response = make_response(render_template('admin/editor.html', post=post, categories=categories, all_tags=all_tags,
@@ -604,7 +584,7 @@ def trash_list():
     """回收站"""
     posts = get_deleted_posts()
     return render_template('admin/trash.html', posts=posts,
-                           back_to_admin=_dashboard_return_url(session.get('user_id'), session.get('role'), 'blog'))
+                           back_to_admin=admin_list_return_url(session.get('user_id'), session.get('role'), 'blog'))
 
 
 @admin_bp.route('/trash/<int:post_id>/restore', methods=['POST'])
@@ -636,7 +616,7 @@ def revision_list(post_id):
         return redirect(url_for('admin.admin_dashboard'))
     revisions = get_post_revisions(post_id)
     return render_template('admin/revisions.html', post=post, revisions=revisions,
-                           back_to_admin=_dashboard_return_url(session.get('user_id'), session.get('role'), 'blog'))
+                           back_to_admin=admin_list_return_url(session.get('user_id'), session.get('role'), 'blog'))
 
 
 @admin_bp.route('/revisions/<int:revision_id>/restore', methods=['POST'])

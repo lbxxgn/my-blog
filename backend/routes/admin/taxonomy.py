@@ -7,6 +7,7 @@ from backend.models import (
     create_tag, get_all_tags, delete_tag, update_tag, merge_tag, get_db_context,
 )
 from backend.auth_decorators import role_required
+from backend.utils.admin_return import admin_list_return_url
 
 
 from . import admin_bp
@@ -25,7 +26,7 @@ def category_list():
             ).fetchone()
             category['total_count'] = row['cnt'] if row else 0
         return render_template('admin/categories.html', categories=categories,
-                               back_to_admin=_admin_back_url(session.get('user_id'), session.get('role')))
+                               back_to_admin=admin_list_return_url(session.get('user_id'), session.get('role')))
 
 @admin_bp.route('/categories/new', methods=['POST'])
 @role_required('admin', 'editor')
@@ -87,13 +88,7 @@ def tag_list():
     """列出所有标签"""
     tags = get_all_tags()
     return render_template('admin/tags.html', tags=tags,
-                           back_to_admin=_admin_back_url(session.get('user_id'), session.get('role')))
-
-
-def _admin_back_url(user_id, role):
-    """从文章管理页跳转到分类/标签等子页时，提供返回原筛选列表的链接。"""
-    from backend.routes.admin.posts import _dashboard_return_url
-    return _dashboard_return_url(user_id, role, 'blog')
+                           back_to_admin=admin_list_return_url(session.get('user_id'), session.get('role')))
 
 @admin_bp.route('/tags/new', methods=['POST'])
 @role_required('admin', 'editor')
