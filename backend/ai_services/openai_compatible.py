@@ -23,6 +23,8 @@ _SHARED_CLIENTS = {}
 _SHARED_CLIENTS_LOCK = threading.Lock()
 # 仅允许 temperature=1 的模型（如火山方舟上的部分 Kimi/思考模型）：首次 400 后记住，避免每次先报错再重试
 _TEMPERATURE_FIXED_MODELS = set()
+# 按 (base_url, model, thinking_disabled) 记忆接口要求的温度：如火山 Kimi 思考开要求 1、思考关要求 0.6
+_TEMPERATURE_REQUIRED_BY_MODE = {}
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -192,13 +194,31 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return (self.BASE_URL or '', self.model or '')
 
     @staticmethod
+    def _thinking_disabled_in(kwargs) -> bool:
+        extra = kwargs.get('extra_body')
+        thinking = extra.get('thinking') if isinstance(extra, dict) else None
+        return isinstance(thinking, dict) and thinking.get('type') == 'disabled'
+
+    @staticmethod
+    def _required_temperature_from_error(exc):
+        message = str(exc)
+        m = re.search(r'`?temperature`?\s+only\s+([0-9]+(?:\.[0-9]+)?)\s+is\s+allowed', message, re.I)
+        if m:
+            return float(m.group(1))
+        m2 = re.search(r'`?temperature`?\s+must\s+be\s+([0-9]+(?:\.[0-9]+)?)', message, re.I)
+        if m2:
+            return float(m2.group(1))
+        return None
+
+    @staticmethod
     def _is_temperature_restricted_error(exc) -> bool:
-        """部分模型只允许 temperature=1（例如火山方舟的某些 Kimi/思考模型）。"""
+        """模型对 temperature 有固定值限制（如火山 Kimi 思考开仅允许 1、思考关仅允许 0.6）。"""
         message = str(exc).lower()
         if 'temperature' not in message:
             return False
-        return ('only 1' in message or 'only 1.0' in message or 'must be 1' in message
-                or 'temperature' in message and ('not support' in message or 'unsupported' in message))
+        if OpenAICompatibleProvider._required_temperature_from_error(exc) is not None:
+            return True
+        return 'temperature' in message and ('not support' in message or 'unsupported' in message)
 
     @staticmethod
     def _is_response_format_unsupported_error(exc) -> bool:
@@ -208,31 +228,45 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 or 'json_object' in message or 'json mode' in message or 'json_mode' in message)
 
     def _create_completion(self, kwargs):
-        """统一发起 chat.completions.create，并处理模型级固定温度与 temperature=1 限制。"""
+        """统一发起 chat.completions.create，处理模型固定温度与按思考开/关区分的温度限制。"""
         key = self._temperature_fixed_key()
+        thinking_disabled = self._thinking_disabled_in(kwargs)
+        mode_key = (key[0], key[1], thinking_disabled)
         has_temperature = 'temperature' in kwargs and kwargs.get('temperature') is not None
         temperature = kwargs.get('temperature')
 
-        # 模型目录里配置了固定温度（如仅支持 1 的 Kimi 模型）：覆盖各功能场景传入的温度
+        # 模型目录里显式配置的固定温度优先
         if self.fixed_temperature is not None and has_temperature:
             kwargs = {**kwargs, 'temperature': self.fixed_temperature}
             temperature = self.fixed_temperature
 
-        if has_temperature and temperature != 1 and key in _TEMPERATURE_FIXED_MODELS:
+        # 已学习到的接口限制（按思考开/关分别记忆，避免 0.6 与 1 互相覆盖）
+        with _SHARED_CLIENTS_LOCK:
+            learned_temp = _TEMPERATURE_REQUIRED_BY_MODE.get(mode_key)
+        if has_temperature and learned_temp is not None and float(temperature) != learned_temp:
+            kwargs = {**kwargs, 'temperature': learned_temp}
+            temperature = learned_temp
+        elif (has_temperature and not thinking_disabled and temperature != 1
+                and key in _TEMPERATURE_FIXED_MODELS):
             kwargs = {**kwargs, 'temperature': 1}
             temperature = 1
 
         try:
             return self.client.chat.completions.create(**kwargs)
         except Exception as exc:
-            if (has_temperature and temperature != 1
-                    and self._is_temperature_restricted_error(exc)):
+            if not has_temperature:
+                raise
+            required_temp = self._required_temperature_from_error(exc)
+            if required_temp is not None and float(kwargs.get('temperature')) != required_temp:
                 with _SHARED_CLIENTS_LOCK:
-                    _TEMPERATURE_FIXED_MODELS.add(key)
-                self.fixed_temperature = 1
-                logger.info('%s 模型 %s 仅支持 temperature=1，自动调整后重试',
-                            self.PROVIDER_NAME, self.model)
-                return self.client.chat.completions.create(**{**kwargs, 'temperature': 1})
+                    if required_temp == 1:
+                        _TEMPERATURE_FIXED_MODELS.add(key)
+                        _TEMPERATURE_REQUIRED_BY_MODE.pop(mode_key, None)
+                    else:
+                        _TEMPERATURE_REQUIRED_BY_MODE[mode_key] = required_temp
+                logger.info('%s 模型 %s（思考关闭=%s）仅允许 temperature=%s，自动调整后重试',
+                            self.PROVIDER_NAME, self.model, thinking_disabled, required_temp)
+                return self.client.chat.completions.create(**{**kwargs, 'temperature': required_temp})
             raise
 
     def _chat(self, system_prompt: str, user_prompt: str,

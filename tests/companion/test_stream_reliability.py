@@ -424,3 +424,57 @@ class TestPartialLengthContinuation:
         )
         assert payload['partial'] is True
         assert payload['reply']
+
+
+class TestTemperatureByThinkingMode:
+    def test_kimi_ark_temperature_0_6_for_off_and_1_for_on_cached_separately(self):
+        from backend.ai_services import openai_compatible
+        from backend.ai_services.openai_compatible import OpenAICompatibleProvider
+
+        with openai_compatible._SHARED_CLIENTS_LOCK:
+            openai_compatible._TEMPERATURE_FIXED_MODELS.clear()
+            openai_compatible._TEMPERATURE_REQUIRED_BY_MODE.clear()
+
+        prov = object.__new__(OpenAICompatibleProvider)
+        prov.BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
+        prov.model = 'kimi-k3-2-flash-261221'
+        prov.fixed_temperature = None
+
+        class _KimiTempCompletions:
+            def __init__(self):
+                self.calls = []
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                disabled = prov._thinking_disabled_in(kwargs)
+                req = 0.6 if disabled else 1.0
+                if abs(float(kwargs.get('temperature')) - req) > 1e-9:
+                    raise ValueError(
+                        f"Error code: 400 - {{'error': {{'code': 'InvalidParameter', "
+                        f"'message': '`temperature` only {req:g} is allowed for this model'}}}}"
+                    )
+                msg = SimpleNamespace(content='ok', tool_calls=None, reasoning_content=None)
+                usage = SimpleNamespace(
+                    prompt_tokens=5, completion_tokens=5, total_tokens=10,
+                    prompt_tokens_details=None, completion_tokens_details=None,
+                )
+                return SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason='stop')], usage=usage)
+
+        comp = _KimiTempCompletions()
+        prov.client = SimpleNamespace(chat=SimpleNamespace(completions=comp))
+
+        r_off = prov.chat_messages([{'role': 'user', 'content': 'hi'}], temperature=0.8, thinking_level='off')
+        assert r_off['text'] == 'ok'
+        r_off2 = prov.chat_messages([{'role': 'user', 'content': 'hi'}], temperature=0.8, thinking_level='off')
+        assert r_off2['text'] == 'ok'
+        r_on = prov.chat_messages([{'role': 'user', 'content': 'hi'}], temperature=0.8, thinking_level='high')
+        assert r_on['text'] == 'ok'
+        r_on2 = prov.chat_messages([{'role': 'user', 'content': 'hi'}], temperature=0.8, thinking_level='high')
+        assert r_on2['text'] == 'ok'
+
+        sent_temps = [c['temperature'] for c in comp.calls]
+        assert sent_temps == [0.8, 0.6, 0.6, 0.8, 1.0, 1.0], sent_temps
+        assert prov.fixed_temperature is None
+        with openai_compatible._SHARED_CLIENTS_LOCK:
+            openai_compatible._TEMPERATURE_FIXED_MODELS.clear()
+            openai_compatible._TEMPERATURE_REQUIRED_BY_MODE.clear()
