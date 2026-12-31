@@ -128,6 +128,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         - low / high / max：开启思考并指定强度。
         智谱 GLM 支持 thinking.type 与 reasoning_effort（其中 GLM-4.7、GLM-5.3+ 强制思考，
         不能传 disabled，off 退化为 reasoning_effort='low'）。
+        火山方舟（volces.com，含托管的 Kimi/DeepSeek/Doubao）统一使用 thinking.type，
+        思考强度通过 reasoning_effort 控制（max 映射为 high，避免部分模型不认 max 档位）。
         其他服务商暂不强行注入私有参数，保持原有行为。
         """
         level = (thinking_level or 'default').strip().lower()
@@ -135,6 +137,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             return None
         base_url = (self.BASE_URL or '').lower()
         model = (self.model or '').lower()
+        if 'volces.com' in base_url:
+            if level in ('off', 'none'):
+                return {'thinking': {'type': 'disabled'}}
+            if level in ('low', 'high', 'max'):
+                effort = 'low' if level == 'low' else 'high'
+                return {'thinking': {'type': 'enabled'}, 'reasoning_effort': effort}
+            raise ValueError(f"不支持的思考强度档位: {thinking_level}")
         if 'glm' in model or 'bigmodel.cn' in base_url or 'z.ai' in base_url:
             forced = bool(re.search(r'glm-(?:4\.7|5\.(?:[3-9]|\d{2,}))', model))
             supports_effort = bool(re.search(r'glm-(?:4\.7|5\.(?:[2-9]|\d{2,}))', model))

@@ -1586,7 +1586,7 @@ GET /api/image/original-url?hash={abc123}
 
 | 分组 | 端点与要点 |
 |------|------|
-| 设置 | `POST /api/companion/settings`：支持**部分更新**（未传字段沿用当前值），可传 `enabled`、`include_private`、`include_unpublished`、`proactive_enabled`、`persona_prompt`、`chat_thinking_level`（`auto/off/low/high/max`）、`chat_model`、`fast_model`、`reason_model`、`preferred_name`、`about_user`、以及 PR #66 新增的 `vision_enabled`（`auto/on/off`） |
+| 设置 | `POST /api/companion/settings`：支持**部分更新**（未传字段沿用当前值），可传 `enabled`、`include_private`、`include_unpublished`、`proactive_enabled`、`persona_prompt`、`chat_thinking_level`（`auto/off/low/high/max`；DeepSeek/GLM/火山方舟 `volces.com` 均会映射为真实思考开关与强度参数）、`chat_model`、`fast_model`、`reason_model`、`preferred_name`、`about_user`、以及 PR #66 新增的 `vision_enabled`（`auto/on/off`） |
 | 自由对话（支持多话题） | `GET /api/companion/general-conversation?limit=&conversation_id=`：返回 `{success, conversation_id, messages, threads}`；`conversation_id` 不属于本人返回 404。`POST /api/companion/general-conversation`：body `{message, mode, compact, blind, conversation_id?, images?}`；`conversation_id` 非正整数 400，非本人话题 400。`images` 为图片 URL 数组（最多 6 个，PR #66） |
 | 多话题管理（038） | `GET /api/companion/conversations`：活跃话题列表（含 `message_count`、`last_message`）；`POST /api/companion/conversations`：`{title?}` 创建并返回 201 `{conversation, conversations}`；`PATCH /api/companion/conversations/<id>`：`{title?}` 重命名、`{is_archived: true/false}` 归档/恢复 |
 | SSE 流式对话 | `POST /api/companion/chat/stream`：`Content-Type: text/event-stream`。body `{message, mode, compact, blind, post_id?, conversation_id?, images?}`。事件见下方「SSE 事件协议」 |

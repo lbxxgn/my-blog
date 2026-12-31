@@ -234,3 +234,121 @@ class TestOpenAIStreamMetadata:
         done = events[-1]
         assert done['type'] == 'done' and done['finish_reason'] == 'length'
         assert done['usage']['reasoning_tokens'] == 15 and done['usage']['cached_tokens'] == 4
+
+
+class TestThinkingBudgetEmptyReplyRecovery:
+    def test_ark_thinking_extra_body_mapping_for_kimi_and_deepseek(self):
+        from backend.ai_services.openai_compatible import OpenAICompatibleProvider
+
+        for model in ('kimi-k3-2-flash-261221', 'deepseek-v4-flash'):
+            prov = object.__new__(OpenAICompatibleProvider)
+            prov.BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
+            prov.model = model
+            assert prov._thinking_extra_body('default') is None
+            assert prov._thinking_extra_body('off') == {'thinking': {'type': 'disabled'}}
+            assert prov._thinking_extra_body('low') == {
+                'thinking': {'type': 'enabled'}, 'reasoning_effort': 'low'}
+            assert prov._thinking_extra_body('high') == {
+                'thinking': {'type': 'enabled'}, 'reasoning_effort': 'high'}
+            assert prov._thinking_extra_body('max') == {
+                'thinking': {'type': 'enabled'}, 'reasoning_effort': 'high'}
+
+    def test_stream_empty_length_from_reasoning_recovers_with_thinking_off(self, test_user, monkeypatch):
+        from backend.services.companion.llm.understanding.chat import _run_stream_completion
+        uid = test_user['id']
+        _enable_companion(uid)
+        update_companion_settings(uid, chat_thinking_level='high')
+
+        class _ReasonBurnProvider:
+            SUPPORTS_CHAT_TOOLS = False
+            model = 'kimi-fake'
+
+            def __init__(self):
+                self.stream_kwargs = []
+
+            def chat_messages_stream(self, messages, **kwargs):
+                self.stream_kwargs.append((list(messages), kwargs))
+                if len(self.stream_kwargs) == 1:
+                    # 模拟 3600 token 全部被 reasoning 消耗，正文 0 字且 finish_reason=length
+                    yield _done('length', 3600)
+                else:
+                    yield {'type': 'delta', 'text': '直接给出的完整回答正文。'}
+                    yield _done('stop')
+
+            def chat_messages(self, messages, **kwargs):
+                raise AssertionError('流式恢复成功时不应再走非流式重试')
+
+        prov = _ReasonBurnProvider()
+        results = []
+        events = []
+        payload, usage = _run_stream_completion(
+            prov, [{'role': 'user', 'content': '给我建议'}], 0.8, 3600, 'high',
+            {}, results, on_delta=lambda t: events.append(t), on_status=events.append,
+        )
+        assert payload['reply'] == '直接给出的完整回答正文。'
+        assert payload['partial'] is False
+        assert ''.join(e for e in events if isinstance(e, str)) == payload['reply']
+        assert len(prov.stream_kwargs) == 2
+        second_msgs, second_kwargs = prov.stream_kwargs[1]
+        assert second_kwargs['thinking_level'] == 'off'
+        assert second_kwargs['max_tokens'] >= 4096
+        assert '正式回答正文' in second_msgs[-1]['content']
+
+    def test_tool_loop_empty_length_retries_with_thinking_off(self, test_user):
+        from backend.services.companion.llm.understanding.chat import generate_deep_chat_response
+
+        class _ToolEmptyLengthProvider:
+            SUPPORTS_CHAT_TOOLS = True
+            model = 'kimi-fake'
+
+            def __init__(self):
+                self.calls = []
+
+            def chat_messages(self, messages, **kwargs):
+                self.calls.append((list(messages), kwargs))
+                if len(self.calls) == 1:
+                    return {'text': '', 'finish_reason': 'length', 'reasoning_content': '长思考', 'tokens_used': 3600}
+                return {'text': '工具循环里恢复出的完整回答。', 'finish_reason': 'stop', 'tokens_used': 200}
+
+        prov = _ToolEmptyLengthProvider()
+        payload, _ = generate_deep_chat_response(
+            1, {
+                'current_message': '帮我看看',
+                'text': '<context>背景</context>',
+                'tool_executor': lambda name, args: ('{}', None),
+                'tool_specs': [],
+                'thinking_override': 'high',
+            },
+            mode='chat', provider=prov,
+        )
+        assert payload['reply'] == '工具循环里恢复出的完整回答。'
+        assert len(prov.calls) == 2
+        assert prov.calls[0][1]['thinking_level'] == 'high'
+        assert prov.calls[1][1]['thinking_level'] == 'off'
+        assert prov.calls[1][1]['max_tokens'] >= 4096
+
+    def test_nonstream_response_second_attempt_turns_thinking_off(self):
+        from backend.services.companion.llm.understanding.chat import generate_deep_chat_response
+
+        class _EmptyStopProvider:
+            SUPPORTS_CHAT_TOOLS = False
+            model = 'fake'
+
+            def __init__(self):
+                self.kwargs = []
+
+            def chat_messages(self, messages, **kwargs):
+                self.kwargs.append(kwargs)
+                if len(self.kwargs) == 1:
+                    return {'text': '', 'finish_reason': 'stop', 'tokens_used': 900}
+                return {'text': '第二次成功给出正文。', 'finish_reason': 'stop', 'tokens_used': 100}
+
+        prov = _EmptyStopProvider()
+        payload, _ = generate_deep_chat_response(
+            1, {'current_message': '你好', 'text': '背景', 'thinking_override': 'low'},
+            mode='chat', provider=prov,
+        )
+        assert payload['reply'] == '第二次成功给出正文。'
+        assert prov.kwargs[0]['thinking_level'] == 'low'
+        assert prov.kwargs[1]['thinking_level'] == 'off'
+        assert prov.kwargs[1]['max_tokens'] >= 4096
