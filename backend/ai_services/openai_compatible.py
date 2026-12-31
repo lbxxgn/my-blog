@@ -295,7 +295,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                       temperature: float = 0.9, max_tokens: int = 2000,
                       thinking_level: str = 'default',
                       response_format: Optional[Dict] = None,
-                      tools: Optional[List[Dict]] = None) -> Dict[str, any]:
+                      tools: Optional[List[Dict]] = None,
+                      tool_choice: Optional[str] = None) -> Dict[str, any]:
         """按真实 user/assistant/system 角色序列对话（用于伴侣自然多轮，而非单条 prompt 塞历史）。
 
         传入 tools 时走 OpenAI function calling，返回中附带 tool_calls（list[dict]）。
@@ -318,7 +319,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs['response_format'] = response_format
         if tools:
             kwargs['tools'] = tools
-            kwargs['tool_choice'] = 'auto'
+            kwargs['tool_choice'] = tool_choice or 'auto'
 
         try:
             response = self._create_completion(kwargs)
@@ -366,7 +367,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def chat_messages_stream(self, messages: List[Dict], temperature: float = 0.9,
                              max_tokens: int = 2000, thinking_level: str = 'default',
-                             tools: Optional[List[Dict]] = None):
+                             tools: Optional[List[Dict]] = None,
+                             tool_choice: Optional[str] = None):
         """流式多轮对话生成器：产出 delta 与最后的 done（带 usage 与 finish_reason）。"""
         if not self.client:
             self._init_client()
@@ -384,7 +386,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             kwargs['extra_body'] = extra_body
         if tools:
             kwargs['tools'] = tools
-            kwargs['tool_choice'] = 'auto'
+            kwargs['tool_choice'] = tool_choice or 'auto'
         try:
             stream = self._create_completion(kwargs)
         except Exception as exc:
