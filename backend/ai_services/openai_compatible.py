@@ -279,14 +279,19 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         try:
             response = self._create_completion(kwargs)
-            msg = response.choices[0].message
+            choice = response.choices[0]
+            msg = choice.message
             text = (msg.content or '').strip()
             usage = response.usage
             cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens)
             logger.info(f"{self.PROVIDER_NAME} chat_messages ({len(messages)} msgs, "
                         f"{len(text)} chars), tokens: {usage.total_tokens}, "
                         f"cost: {self.CURRENCY_SYMBOL}{cost:.6f}")
-            result = {'text': text, **self._usage_dict(usage, cost)}
+            result = {
+                'text': text,
+                'finish_reason': getattr(choice, 'finish_reason', None) or '',
+                **self._usage_dict(usage, cost),
+            }
             prompt_details = getattr(usage, 'prompt_tokens_details', None)
             cached_tokens = getattr(prompt_details, 'cached_tokens', None) if prompt_details else None
             completion_details = getattr(usage, 'completion_tokens_details', None)
@@ -319,7 +324,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def chat_messages_stream(self, messages: List[Dict], temperature: float = 0.9,
                              max_tokens: int = 2000, thinking_level: str = 'default',
                              tools: Optional[List[Dict]] = None):
-        """流式多轮对话生成器：产出 {'type':'delta','text':...} 与最后的 {'type':'done','usage':dict}。"""
+        """流式多轮对话生成器：产出 delta 与最后的 done（带 usage 与 finish_reason）。"""
         if not self.client:
             self._init_client()
         kwargs = {
@@ -337,18 +342,46 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         if tools:
             kwargs['tools'] = tools
             kwargs['tool_choice'] = 'auto'
+        try:
+            stream = self._create_completion(kwargs)
+        except Exception as exc:
+            if 'stream_options' not in str(exc).lower():
+                raise
+            kwargs.pop('stream_options', None)
+            stream = self._create_completion(kwargs)
+
         usage = None
-        for chunk in self._create_completion(kwargs):
+        finish_reason = ''
+        tool_calls_acc = {}
+        for chunk in stream:
             chunk_usage = getattr(chunk, 'usage', None)
             if chunk_usage is not None:
                 usage = chunk_usage
             choices = getattr(chunk, 'choices', None) or []
             if not choices:
                 continue
-            delta = getattr(choices[0], 'delta', None)
+            choice = choices[0]
+            if getattr(choice, 'finish_reason', None):
+                finish_reason = choice.finish_reason
+            delta = getattr(choice, 'delta', None)
             content = getattr(delta, 'content', None) if delta else None
             if content:
                 yield {'type': 'delta', 'text': content}
+            for tc in (getattr(delta, 'tool_calls', None) or []) if delta else []:
+                idx = getattr(tc, 'index', 0) or 0
+                slot = tool_calls_acc.setdefault(idx, {
+                    'id': '', 'type': 'function',
+                    'function': {'name': '', 'arguments': ''},
+                })
+                if getattr(tc, 'id', None):
+                    slot['id'] = tc.id
+                fn = getattr(tc, 'function', None)
+                if fn is not None:
+                    if getattr(fn, 'name', None):
+                        slot['function']['name'] += fn.name
+                    if getattr(fn, 'arguments', None):
+                        slot['function']['arguments'] += fn.arguments
+
         usage_dict = {'model': self.model, 'currency': self.CURRENCY}
         if usage is not None and getattr(usage, 'prompt_tokens', None) is not None:
             cost = self._calculate_cost(usage.prompt_tokens, usage.completion_tokens or 0)
@@ -356,7 +389,15 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             details = getattr(usage, 'prompt_tokens_details', None)
             if details and getattr(details, 'cached_tokens', None) is not None:
                 usage_dict['cached_tokens'] = details.cached_tokens
-        yield {'type': 'done', 'usage': usage_dict}
+            completion_details = getattr(usage, 'completion_tokens_details', None)
+            if completion_details and getattr(completion_details, 'reasoning_tokens', None) is not None:
+                usage_dict['reasoning_tokens'] = completion_details.reasoning_tokens
+        done_ev = {'type': 'done', 'usage': usage_dict, 'finish_reason': finish_reason}
+        if tool_calls_acc:
+            done_ev['tool_calls'] = [
+                tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())
+            ]
+        yield done_ev
 
     def _calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """按定价表估算调用成本（币种见 CURRENCY）"""

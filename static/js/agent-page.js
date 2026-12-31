@@ -499,9 +499,15 @@
                         var data = await api('/api/agent/tasks/' + t.id + '/run', 'POST', {});
                         var res = data.result || {};
                         if (resultBox) {
-                            resultBox.style.whiteSpace = 'pre-wrap';
-                            resultBox.textContent = res.silent ? '本次按约定没有需要汇报的新内容（保持安静，未发消息）。'
-                                : (res.content + '\n\n（已同步发进伴侣对话。）');
+                            resultBox.classList.add('companion-message-content', 'is-markdown');
+                            if (res.silent) {
+                                resultBox.textContent = '本次按约定没有需要汇报的新内容（保持安静，未发消息）。';
+                            } else if (res.content_html) {
+                                resultBox.innerHTML = res.content_html;
+                                resultBox.appendChild(el('p', 'agent-muted', '已同步发进伴侣对话。'));
+                            } else {
+                                resultBox.textContent = res.content || '';
+                            }
                         }
                     } catch (e) {
                         if (resultBox) resultBox.textContent = '运行失败：' + e.message;
@@ -710,7 +716,13 @@
                 try {
                     var data = await api(urls.briefingUrl, 'POST', { kind: btn.getAttribute('data-run-briefing'), push: false });
                     var res = data.result || {};
-                    box.textContent = res.content + '\n\n（已同步写入伴侣对话流。）';
+                    box.classList.add('companion-message-content', 'is-markdown');
+                    if (res.content_html) {
+                        box.innerHTML = res.content_html;
+                        box.appendChild(el('p', 'agent-muted', '已同步写入伴侣对话流。'));
+                    } else {
+                        box.textContent = res.content || '';
+                    }
                     loadOverview();
                 } catch (e) {
                     box.textContent = '生成失败：' + e.message;

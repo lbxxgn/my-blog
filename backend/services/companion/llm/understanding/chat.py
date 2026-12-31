@@ -27,7 +27,7 @@ def _merge_chat_turns(turns):
         content = str(item.get('content') or '').strip()
         if role not in ('user', 'assistant') or not content:
             continue
-        limit = 1200 if role == 'user' else 900
+        limit = 1200 if role == 'user' else 2000
         if len(content) > limit:
             content = content[:limit] + '…'
         if merged and merged[-1]['role'] == role:
@@ -145,11 +145,11 @@ def _prepare_deep_chat_request(user_id, sections, mode='understand', compact=Fal
     want_long = _requests_detailed_response(current_message)
     temperature = 0.95 if thinking_level == 'off' else 0.8
     if agenda_key == 'solve':
-        max_tokens = 2200 if want_long else 1600
+        max_tokens = 6144 if want_long else 3600
     elif mode in ('chat', 'understand'):
-        max_tokens = 1800 if want_long else 900
+        max_tokens = 5120 if want_long else (2000 if compact else 2800)
     else:
-        max_tokens = 2000 if want_long else 1600
+        max_tokens = 6144 if want_long else 3600
 
     use_native = callable(getattr(provider, 'chat_messages', None))
     tool_executor = sections.get('tool_executor') or sections.get('memory_tool_executor')
@@ -222,7 +222,11 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
                 **_think(provider, thinking_level),
             )
         results.append(result)
-        payload = _chat_payload_from_raw(result.get('text'), sections)
+        raw_reply = result.get('text')
+        if result.get('finish_reason') == 'length' and use_native:
+            raw_reply = _append_length_continuations(
+                provider, call_msgs, result, results, temperature, max_tokens, thinking_level)
+        payload = _chat_payload_from_raw(raw_reply, sections)
         if payload is not None:
             break
 
@@ -238,21 +242,238 @@ def _emit_in_chunks(text, on_delta, size=24):
         on_delta(text[i:i + size])
 
 
-def _stream_visible_text(buf):
-    """返回当前可展示的增量正文：剥掉完整来源标记，并暂扣末尾未闭合的 [[... 片段。"""
-    cleaned = re.sub(r'\[\[sources:[0-9,\s]*\]\]', '', buf)
+_CONTINUE_WRITE_PROMPT = (
+    '（系统提示：上一条回复因长度上限或连接中断未写完。请从断点处紧接着写剩余内容，'
+    '不要重复已经写过的句子，不要加开场白，直接续写正文。）'
+)
+MAX_CHAT_REPLY_CHARS = 24000
+
+
+def _strip_stream_markers(text):
+    cleaned = re.sub(r'\[\[sources:[0-9,\s]*\]\]', '', text or '')
     idx = cleaned.rfind('[[')
     if idx != -1 and ']]' not in cleaned[idx:]:
         return cleaned[:idx]
     return cleaned
 
 
+def _extract_partial_json_reply(buf):
+    m = re.search(r'"reply"\s*:\s*"', buf or '')
+    if not m:
+        return ''
+    raw = buf[m.end():]
+    escaped = False
+    end = len(raw)
+    for i, ch in enumerate(raw):
+        if escaped:
+            escaped = False
+        elif ch == '\\':
+            escaped = True
+        elif ch == '"':
+            end = i
+            break
+    value_raw = re.sub(r'\\u[0-9a-fA-F]{0,3}$', '', raw[:end])
+    trailing_slashes = len(value_raw) - len(value_raw.rstrip('\\'))
+    if trailing_slashes % 2 == 1:
+        value_raw = value_raw[:-1]
+    try:
+        return json.loads('"' + value_raw + '"')
+    except ValueError:
+        return (value_raw.replace('\\n', '\n').replace('\\t', '\t')
+                .replace('\\"', '"').replace('\\\\', '\\'))
+
+
+def _stream_visible_text(buf):
+    """当前可展示正文：解开流式 JSON 的 reply 字段，剥来源标记并暂扣未闭合 [[。"""
+    text = buf or ''
+    s = text.lstrip()
+    if s.startswith('```'):
+        first_nl = s.find('\n')
+        if first_nl != -1 and s[:first_nl].strip().lower() in ('```json', '```'):
+            s = s[first_nl + 1:].lstrip()
+    if s.startswith('{'):
+        if re.search(r'"reply"\s*:', s):
+            return _strip_stream_markers(_extract_partial_json_reply(s))
+        return ''
+    return _strip_stream_markers(text)
+
+
+def _continuation_messages(base_msgs, partial_text):
+    return list(base_msgs) + [
+        {'role': 'assistant', 'content': partial_text},
+        {'role': 'user', 'content': _CONTINUE_WRITE_PROMPT},
+    ]
+
+
+def _append_length_continuations(provider, base_msgs, first_result, results,
+                                 temperature, max_tokens, thinking_level):
+    text = (first_result or {}).get('text') or ''
+    last = first_result or {}
+    for _ in range(2):
+        if last.get('finish_reason') != 'length' or not text.strip():
+            break
+        try:
+            nxt = provider.chat_messages(
+                _continuation_messages(base_msgs, text),
+                temperature=temperature, max_tokens=max_tokens,
+                thinking_level=thinking_level,
+            )
+        except Exception:
+            break
+        results.append(nxt)
+        text += _overlap_tail(text, nxt.get('text') or '')
+        last = nxt
+    return text
+
+
+def _overlap_tail(base_text, next_text):
+    if not base_text or not next_text:
+        return next_text
+    max_k = min(len(base_text), len(next_text), 200)
+    for k in range(max_k, 0, -1):
+        if base_text.endswith(next_text[:k]):
+            return next_text[k:]
+    return next_text
+
+
+def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinking_level,
+                           sections, results, on_delta=None, on_status=None):
+    """真流式收尾：触顶自动续写、断流从断点恢复并去重重叠前缀；失败也保留已生成内容。"""
+    import logging
+    from backend.services.agent import vision as _vis
+
+    logger = logging.getLogger(__name__)
+    base_msgs = list(call_msgs)
+    committed = ''
+    emitted = ''
+    length_rounds = 0
+    recoveries = 0
+    vision_retried = False
+    last_stream_ok = False
+
+    def sync_visible(raw_now):
+        nonlocal emitted
+        visible = _stream_visible_text(raw_now)
+        if visible != emitted and not visible.startswith(emitted):
+            if callable(on_status):
+                on_status({'type': 'replace', 'text': visible})
+            emitted = visible
+        if visible.startswith(emitted) and len(visible) > len(emitted):
+            if on_delta:
+                on_delta(visible[len(emitted):])
+            emitted = visible
+
+    while True:
+        req_msgs = base_msgs if not committed else _continuation_messages(base_msgs, committed)
+        round_text = ''
+        skip_n = 0 if not committed else None
+        stream_usage = {}
+        finish = ''
+        try:
+            for ev in provider.chat_messages_stream(
+                    req_msgs, temperature=temperature, max_tokens=max_tokens,
+                    thinking_level=thinking_level):
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get('type') == 'delta' and ev.get('text'):
+                    round_text += ev['text']
+                    if skip_n is None:
+                        max_k = min(len(round_text), len(committed), 200)
+                        best_k = next(
+                            (k for k in range(max_k, 0, -1) if committed.endswith(round_text[:k])),
+                            0,
+                        )
+                        if best_k < len(round_text):
+                            skip_n = best_k
+                        effective = round_text[best_k:]
+                    else:
+                        effective = round_text[skip_n:]
+                    sync_visible(committed + effective)
+                elif ev.get('type') == 'done':
+                    stream_usage = ev.get('usage') or {}
+                    finish = ev.get('finish_reason') or ''
+            if stream_usage:
+                results.append(stream_usage)
+            committed += _overlap_tail(committed, round_text) if skip_n is None else round_text[skip_n:]
+            sync_visible(committed)
+            last_stream_ok = True
+        except TypeError as exc:
+            logger.info('chat_messages_stream 参数不兼容，回退非流式收尾: %s', exc)
+            if round_text:
+                committed += _overlap_tail(committed, round_text) if skip_n is None else round_text[skip_n:]
+            last_stream_ok = False
+            break
+        except Exception as exc:
+            if round_text:
+                committed += _overlap_tail(committed, round_text) if skip_n is None else round_text[skip_n:]
+            if (not committed and not vision_retried and _vis.messages_have_images(base_msgs)
+                    and _vis.looks_like_vision_rejection(exc)):
+                vision_retried = True
+                base_msgs = _vis.strip_images_from_messages(base_msgs)
+                logger.warning('模型接口拒绝图片输入，剥离图片后重试流式生成: %s', exc)
+                continue
+            if recoveries < 2:
+                recoveries += 1
+                last_stream_ok = False
+                logger.warning('流式生成中断，尝试从断点恢复（第 %s 次）: %s', recoveries, exc)
+                if callable(on_status):
+                    on_status({'type': 'status', 'text': '连接有波动，正在从断点接着生成…'})
+                continue
+            last_stream_ok = False
+            logger.warning('流式生成多次中断，保留已生成部分（chars=%s）: %s', len(committed), exc)
+            break
+
+        if finish == 'length' and length_rounds < 2 and committed.strip():
+            length_rounds += 1
+            if callable(on_status):
+                on_status({'type': 'status', 'text': '内容较长，正在接着往下写…'})
+            continue
+        break
+
+    raw_text = committed
+    if not raw_text.strip():
+        retry = provider.chat_messages(
+            base_msgs, temperature=temperature, max_tokens=max_tokens,
+            thinking_level=thinking_level,
+        )
+        results.append(retry)
+        retry_text = retry.get('text') or ''
+        if retry_text.strip():
+            if retry.get('finish_reason') == 'length':
+                raw_text = _append_length_continuations(
+                    provider, base_msgs, retry, results, temperature, max_tokens, thinking_level)
+            else:
+                raw_text = retry_text
+            last_stream_ok = True
+
+    payload = _chat_payload_from_raw(raw_text, sections)
+    if payload is None:
+        retry = provider.chat_messages(
+            base_msgs, temperature=temperature, max_tokens=max_tokens,
+            thinking_level=thinking_level,
+        )
+        results.append(retry)
+        payload = _chat_payload_from_raw(retry.get('text'), sections)
+    if payload is None:
+        raise ValueError('AI 未返回有效的对话回应')
+
+    payload['partial'] = not last_stream_ok
+    final_reply = payload['reply']
+    if final_reply and final_reply != emitted.strip():
+        if final_reply.startswith(emitted) and on_delta:
+            tail = final_reply[len(emitted):]
+            if tail:
+                on_delta(tail)
+        elif not emitted and on_delta:
+            _emit_in_chunks(final_reply, on_delta)
+        elif callable(on_status):
+            on_status({'type': 'replace', 'text': final_reply})
+    return payload, bool(emitted or final_reply)
+
+
 def generate_deep_chat_stream(user_id, sections, mode='understand', compact=False, provider=None, on_delta=None,
                               on_status=None):
-    """流式对话生成：真实流式 Provider 走逐 token 回调；工具循环路径实时发步骤状态并在工具后真流式收尾。
-
-    返回与 generate_deep_chat_response 完全一致的 (payload, usage)，供 run_deep_chat 复用持久化。
-    """
+    """流式对话生成：工具循环与直接回答都走真流式收尾，触顶自动续写、断流保留部分结果。"""
     prep = _prepare_deep_chat_request(user_id, sections, mode=mode, compact=compact, provider=provider)
     provider = prep['provider']
     messages = prep['messages']
@@ -277,53 +498,12 @@ def generate_deep_chat_stream(user_id, sections, mode='understand', compact=Fals
             return payload, usage
 
     if use_native and callable(getattr(provider, 'chat_messages_stream', None)):
-        from backend.services.agent import vision as _vis
-        parts = []
-        emitted = ''
-        usage = {}
-        active_messages = list(messages)
-        for attempt_idx in range(2):
-            parts = []
-            try:
-                for ev in provider.chat_messages_stream(
-                        active_messages, temperature=temperature, max_tokens=max_tokens,
-                        thinking_level=thinking_level):
-                    if not isinstance(ev, dict):
-                        continue
-                    if ev.get('type') == 'delta' and ev.get('text'):
-                        parts.append(ev['text'])
-                        visible = _stream_visible_text(''.join(parts))
-                        if on_delta and visible.startswith(emitted) and len(visible) > len(emitted):
-                            on_delta(visible[len(emitted):])
-                            emitted = visible
-                    elif ev.get('type') == 'done':
-                        usage = ev.get('usage') or {}
-                break
-            except Exception as exc:
-                if (attempt_idx == 0 and not emitted and _vis.messages_have_images(active_messages)
-                        and _vis.looks_like_vision_rejection(exc)):
-                    active_messages = _vis.strip_images_from_messages(active_messages)
-                    continue
-                raise
-        raw_text = ''.join(parts)
-        payload = _chat_payload_from_raw(raw_text, sections)
-        if payload is None:
-            retry = provider.chat_messages(
-                list(messages), temperature=temperature, max_tokens=max_tokens,
-                thinking_level=thinking_level)
-            usage = merge_usage([usage, retry])
-            payload = _chat_payload_from_raw(retry.get('text'), sections)
-        if payload is None:
-            raise ValueError('AI 未返回有效的对话回应')
-        final_reply = payload['reply']
-        if on_delta:
-            if final_reply.startswith(emitted):
-                tail = final_reply[len(emitted):]
-                if tail:
-                    on_delta(tail)
-            elif not emitted:
-                _emit_in_chunks(final_reply, on_delta)
-        return payload, usage
+        results = []
+        payload, _emitted = _run_stream_completion(
+            provider, messages, temperature, max_tokens, thinking_level,
+            sections, results, on_delta=on_delta, on_status=on_status,
+        )
+        return payload, merge_usage(results)
 
     payload, usage = generate_deep_chat_response(
         user_id, sections, mode=mode, compact=compact, provider=provider)
@@ -339,21 +519,25 @@ def _chat_payload_from_raw(raw, sections):
     if data and isinstance(data.get('reply'), str) and data['reply'].strip():
         # 兼容仍返回 JSON 的模型或旧测试桩
         allowed_posts = set(sections.get('allowed_post_ids', []))
-        reply_text = data['reply'].strip()
+        reply_text = data['reply'].strip()[:MAX_CHAT_REPLY_CHARS]
         used_posts = _int_ids(data.get('used_post_ids'), allowed_posts, 8)
         used_hyps = _int_ids(data.get('used_hypothesis_ids'), set(sections.get('allowed_hypothesis_ids', [])), 4)
         used_asserts = _int_ids(data.get('used_assertion_ids'), set(sections.get('allowed_assertion_ids', [])), 6)
         blind_comparison = _clean_str(data.get('blind_comparison'), 800) if sections.get('blind_mode') else ''
     else:
-        text = raw
-        if text.startswith('```'):
+        partial_json_reply = (
+            _extract_partial_json_reply(raw)
+            if raw.lstrip().startswith('{') and re.search(r'"reply"\s*:', raw) else ''
+        )
+        text = partial_json_reply or raw
+        if not partial_json_reply and text.startswith('```'):
             text = re.sub(r'^```[a-zA-Z]*\s*|\s*```$', '', text).strip()
         text = re.sub(r'^(?:小伴|伴侣|朋友)[:：]\s*', '', text.strip())
         marker_groups = re.findall(r'\[\[sources:([0-9,\s]*)\]\]', text)
         text = re.sub(r'\s*\[\[sources:[0-9,\s]*\]\]', '', text).strip()
         if len(text) >= 2 and text.startswith('“') and text.endswith('”') and text.count('”') == 1:
             text = text[1:-1].strip()
-        reply_text = re.sub(r'\n{3,}', '\n\n', text).strip()[:4000]
+        reply_text = re.sub(r'\n{3,}', '\n\n', text).strip()[:MAX_CHAT_REPLY_CHARS]
         # 纯文本模式：只认模型显式声明的来源标记并校验白名单；无声明时不伪造引用
         allowed_posts = set(sections.get('allowed_post_ids', []))
         cited_ids = []
@@ -434,84 +618,28 @@ def _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit,
 
 
 def _stream_answer_from_messages(provider, call_msgs, temperature, max_tokens, thinking_level,
-                                 sections, results, on_delta=None):
-    """用 chat_messages_stream 真流式生成纯文本收尾；不支持或失败时回退 chat_messages。
-
-    返回 (payload, emitted_to_delta_bool)；usage 已并入 results。
-    """
-    import logging
-    logger = logging.getLogger(__name__)
-    from backend.services.agent import vision as _vis
-    parts = []
-    emitted = ''
-    usage = {}
-    active_msgs = list(call_msgs)
-    can_stream = callable(getattr(provider, 'chat_messages_stream', None))
-    if can_stream:
-        for attempt_idx in range(2):
-            try:
-                for ev in provider.chat_messages_stream(
-                        active_msgs, temperature=temperature, max_tokens=max_tokens,
-                        thinking_level=thinking_level):
-                    if not isinstance(ev, dict):
-                        continue
-                    if ev.get('type') == 'delta' and ev.get('text'):
-                        parts.append(ev['text'])
-                        if on_delta:
-                            visible = _stream_visible_text(''.join(parts))
-                            if visible.startswith(emitted) and len(visible) > len(emitted):
-                                piece = visible[len(emitted):]
-                                on_delta(piece)
-                                emitted = visible
-                    elif ev.get('type') == 'done':
-                        usage = ev.get('usage') or {}
-                raw_text = ''.join(parts)
-                payload = _chat_payload_from_raw(raw_text, sections) if raw_text.strip() else None
-                if payload is not None:
-                    results.append({'text': raw_text, **(usage or {})})
-                    return payload, bool(emitted)
-                break
-            except TypeError as exc:
-                logger.info('chat_messages_stream 参数不兼容，回退非流式收尾: %s', exc)
-                break
-            except Exception as exc:
-                logger.warning('流式收尾中断（第 %s 次）: %s', attempt_idx + 1, exc)
-                if (attempt_idx == 0 and not emitted and _vis.messages_have_images(active_msgs)
-                        and _vis.looks_like_vision_rejection(exc)):
-                    active_msgs = _vis.strip_images_from_messages(active_msgs)
-                    continue
-                break
-
-    try:
-        retry = provider.chat_messages(
-            active_msgs, temperature=temperature, max_tokens=max_tokens,
-            thinking_level=thinking_level,
+                                 sections, results, on_delta=None, on_status=None):
+    """工具循环后的流式收尾；返回 (payload, emitted_bool)，部分保留时 payload.partial=True。"""
+    if callable(getattr(provider, 'chat_messages_stream', None)):
+        return _run_stream_completion(
+            provider, call_msgs, temperature, max_tokens, thinking_level,
+            sections, results, on_delta=on_delta, on_status=on_status,
         )
-    except Exception as exc:
-        if _vis.messages_have_images(active_msgs) and _vis.looks_like_vision_rejection(exc):
-            active_msgs = _vis.strip_images_from_messages(active_msgs)
-            retry = provider.chat_messages(
-                active_msgs, temperature=temperature, max_tokens=max_tokens,
-                thinking_level=thinking_level,
-            )
-        else:
-            raise
+    retry = provider.chat_messages(
+        list(call_msgs), temperature=temperature, max_tokens=max_tokens,
+        thinking_level=thinking_level,
+    )
     results.append(retry)
-    payload = _chat_payload_from_raw(retry.get('text'), sections)
+    text = retry.get('text') or ''
+    if retry.get('finish_reason') == 'length':
+        text = _append_length_continuations(
+            provider, list(call_msgs), retry, results, temperature, max_tokens, thinking_level)
+    payload = _chat_payload_from_raw(text, sections)
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
-    emitted_now = False
     if on_delta:
-        final_reply = payload['reply']
-        if emitted and final_reply.startswith(emitted):
-            tail = final_reply[len(emitted):]
-            if tail:
-                on_delta(tail)
-            emitted_now = bool(emitted)
-        elif not emitted:
-            _emit_in_chunks(final_reply, on_delta)
-            emitted_now = True
-    return payload, emitted_now
+        _emit_in_chunks(payload['reply'], on_delta)
+    return payload, bool(payload['reply'])
 
 
 def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_tokens,
@@ -554,7 +682,7 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                 on_event({'type': 'status', 'text': '正在把查到的内容组织成回答…'})
             payload, emitted = _stream_answer_from_messages(
                 provider, call_msgs, temperature, max_tokens, thinking_level,
-                sections, results, on_delta=on_delta,
+                sections, results, on_delta=on_delta, on_status=on_event,
             )
             payload['_streamed_emitted'] = emitted
             return _attach_tool_payload_meta(
@@ -594,7 +722,12 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         results.append(result)
         tool_calls = result.get('tool_calls') or []
         if not tool_calls:
-            payload = _chat_payload_from_raw(result.get('text'), sections)
+            raw_reply = result.get('text')
+            if result.get('finish_reason') == 'length':
+                raw_reply = _append_length_continuations(
+                    provider, call_msgs, result, results,
+                    temperature, max_tokens, thinking_level)
+            payload = _chat_payload_from_raw(raw_reply, sections)
             if payload is None:
                 break
             _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
@@ -696,7 +829,12 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         call_msgs, temperature=temperature, max_tokens=max_tokens,
         thinking_level=thinking_level)
     results.append(fallback_result)
-    payload = _chat_payload_from_raw(fallback_result.get('text'), sections)
+    raw_fallback = fallback_result.get('text')
+    if fallback_result.get('finish_reason') == 'length':
+        raw_fallback = _append_length_continuations(
+            provider, call_msgs, fallback_result, results,
+            temperature, max_tokens, thinking_level)
+    payload = _chat_payload_from_raw(raw_fallback, sections)
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
     _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)

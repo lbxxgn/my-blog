@@ -221,6 +221,29 @@ def _trace_summary_for(name, out_str):
     return labels.get(name, '完成一步查询')
 
 
+def _append_copilot_continuations(prov, call_msgs, res, max_tokens, usage_results):
+    text = (res or {}).get('text') or ''
+    cur = res or {}
+    for _ in range(2):
+        if cur.get('finish_reason') != 'length' or not text.strip() or cur.get('tool_calls'):
+            break
+        cont_msgs = list(call_msgs) + [
+            {'role': 'assistant', 'content': text},
+            {
+                'role': 'user',
+                'content': '（上一条回答因长度上限被截断，请紧接断点继续写完剩余部分，不要重复前文，直接输出剩余正文。）',
+            },
+        ]
+        try:
+            nxt = prov.chat_messages(cont_msgs, temperature=0.45, max_tokens=max_tokens, thinking_level='off')
+        except Exception:
+            break
+        usage_results.append(nxt)
+        text += nxt.get('text') or ''
+        cur = nxt
+    return text
+
+
 def _extract_title_fallback(reply, current_title):
     for line in (reply or '').split('\n'):
         s = re.sub(r'^[#*\-\d.、\s「《"]+|[」》"\s*]+$', '', line.strip())
@@ -241,25 +264,27 @@ def _format_edit_body(user_id, surface, content_format, mode, content, note):
         return None, '无效的修改方式 mode'
 
     if surface == 'knowledge_blocknote':
-        md = raw[:30000]
+        md = raw[:80000]
         return {
             'mode': mode, 'content': md, 'format': 'markdown',
-            'plain_text': md, 'result_html': '', 'note': str(note or '')[:200],
+            'plain_text': md, 'result_html': '', 'preview_html': render_markdown(md),
+            'note': str(note or '')[:200],
         }, None
 
     is_md = str(content_format or '').strip() == 'markdown'
     looks_html = bool(re.search(r'<(?:p|div|h[1-6]|ul|ol|li|blockquote|pre|figure|img|br)\b', raw, re.I))
     if is_md and not looks_html:
-        md_body = raw[:30000]
+        md_body = raw[:80000]
         html_out = render_markdown(md_body)
         plain = strip_html_tags(html_out)
         return {
             'mode': mode, 'content': md_body, 'format': 'markdown',
-            'plain_text': plain, 'result_html': html_out, 'note': str(note or '')[:200],
+            'plain_text': plain, 'result_html': html_out, 'preview_html': html_out,
+            'note': str(note or '')[:200],
         }, None
 
     html_in = raw if looks_html else build_note_html(raw)
-    html_out = render_html(html_in[:30000])
+    html_out = render_html(html_in[:80000])
     plain = re.sub(r'\n{3,}', '\n\n', strip_html_tags(html_out)).strip()
     return {
         'mode': mode, 'content': html_out, 'format': 'html',
@@ -269,7 +294,7 @@ def _format_edit_body(user_id, surface, content_format, mode, content, note):
 
 def _clean_reply_text(raw):
     text = str(raw or '').strip()
-    if text.startswith('```'):
+    if text.startswith('```') and '"reply"' in text[:300]:
         text = re.sub(r'^```[a-zA-Z]*\s*|\s*```$', '', text).strip()
     text = re.sub(r'\s*\[\[sources:[0-9,\s]*\]\]', '', text).strip()
     if text.startswith('{') and '"reply"' in text:
@@ -279,7 +304,7 @@ def _clean_reply_text(raw):
                 text = str(obj['reply']).strip()
         except ValueError:
             pass
-    return text[:6000]
+    return text[:24000]
 
 
 def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='',
@@ -397,6 +422,7 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
 
     supports_tools = bool(getattr(prov, 'SUPPORTS_CHAT_TOOLS', False) and callable(getattr(prov, 'chat_messages', None)))
     max_rounds = 4
+    copilot_max_tokens = 6144 if preset in ('restructure', 'continue', 'polish', 'summary') else 4096
 
     def _exec_one(name, args):
         nonlocal image_sink
@@ -487,7 +513,7 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
         for round_idx in range(max_rounds + 1):
             tools_param = tool_specs if (supports_tools and round_idx < max_rounds) else None
             if callable(getattr(prov, 'chat_messages', None)):
-                kwargs = {'temperature': 0.45, 'max_tokens': 2800, 'thinking_level': 'low'}
+                kwargs = {'temperature': 0.45, 'max_tokens': copilot_max_tokens, 'thinking_level': 'low'}
                 if tools_param:
                     kwargs['tools'] = tools_param
                 try:
@@ -501,14 +527,18 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
                     system_prompt + '\n\n作者请求：\n' + goal_text
                     + '\n\n请直接给出处理建议或可直接插入的正文（如需调用工具但当前环境不支持工具调用，请直接输出正文）。'
                 )
-                res = prov.generate_text(flat, temperature=0.45, max_tokens=2800)
+                res = prov.generate_text(flat, temperature=0.45, max_tokens=copilot_max_tokens)
                 usage_results.append(res)
                 reply_text = _clean_reply_text(res.get('text'))
                 break
 
             calls = res.get('tool_calls') or []
             if not calls or round_idx >= max_rounds or tools_param is None:
-                reply_text = _clean_reply_text(res.get('text'))
+                full_text = (
+                    _append_copilot_continuations(prov, call_msgs, res, copilot_max_tokens, usage_results)
+                    if not calls else (res.get('text') or '')
+                )
+                reply_text = _clean_reply_text(full_text)
                 if reply_text or not calls:
                     break
 
@@ -577,9 +607,10 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
             retry_msgs = [{'role': 'system', 'content': system_prompt + '\n\n现在请直接输出给作者的最终说明（不要再请求调用工具）。'}] + tail_msgs
             if callable(getattr(prov, 'chat_messages', None)):
                 try:
-                    last_res = prov.chat_messages(retry_msgs, temperature=0.45, max_tokens=2000)
+                    last_res = prov.chat_messages(retry_msgs, temperature=0.45, max_tokens=copilot_max_tokens)
                     usage_results.append(last_res)
-                    reply_text = _clean_reply_text(last_res.get('text'))
+                    reply_text = _clean_reply_text(_append_copilot_continuations(
+                        prov, retry_msgs, last_res, copilot_max_tokens, usage_results))
                 except Exception:
                     pass
             if not reply_text:
@@ -679,11 +710,21 @@ def run_editor_copilot(user_id, *, surface='blog_quill', preset='chat', prompt='
         except Exception:
             pass
 
+        from backend.utils.markdown_renderer import render_markdown
+        preview_html = (edit_box.get('preview_html') if edit_box else '') or result_html or (
+            render_markdown(result_text) if result_text else '')
+        summary_html = render_markdown(summary) if (summary := (
+            (suggestion or {}).get('summary') or (result_text if preset == 'summary' else '')
+        )) else ''
+
         return {
             'success': True,
             'reply': reply_text,
+            'reply_html': render_markdown(reply_text),
             'result_text': result_text,
             'result_html': result_html,
+            'preview_html': preview_html,
+            'summary_html': summary_html,
             'edit_mode': edit_mode,
             'edit_proposal': edit_proposal,
             'suggestion': suggestion,

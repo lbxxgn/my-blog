@@ -649,3 +649,21 @@ body[data-page="kb-editor"] main {
     white-space: nowrap;
   }
 }
+
+.kb-ai-markdown {
+  line-height: 1.65;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
+
+.kb-ai-markdown > :first-child { margin-top: 0; }
+.kb-ai-markdown > :last-child { margin-bottom: 0; }
+.kb-ai-markdown p { margin: 0.4em 0; }
+.kb-ai-markdown ul,
+.kb-ai-markdown ol { margin: 0.35em 0; padding-left: 1.35em; }
+.kb-ai-markdown pre { background: rgba(127,127,127,.12); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+.kb-ai-markdown code { font-family: ui-monospace, monospace; font-size: .92em; }
+.kb-ai-markdown a { color: var(--primary-color, #3498db); text-decoration: underline; }
+.kb-ai-markdown table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
+.kb-ai-markdown th,
+.kb-ai-markdown td { border: 1px solid #d1d5db; padding: 4px 7px; }

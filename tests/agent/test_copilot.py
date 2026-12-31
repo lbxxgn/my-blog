@@ -191,3 +191,46 @@ class TestEditorCopilotBackend:
             assert 'base64' not in blob
         finally:
             path.unlink(missing_ok=True)
+
+
+class TestCopilotMarkdownAndCompleteness:
+    def test_reply_markdown_html_and_over_6000_chars_not_cut(self, test_user):
+        from backend.services.agent.copilot import run_editor_copilot
+        uid = test_user['id']
+        long_reply = '## 分析\n\n- **重点** 建议\n\n' + ('完整内容。' * 1500) + '\n\n<script>alert(1)</script>'
+        prov = _ScriptCopilotProvider([{'text': long_reply, 'finish_reason': 'stop', 'tokens_used': 50}])
+        res = run_editor_copilot(
+            uid, surface='knowledge_blocknote', preset='chat', prompt='给个详细分析',
+            title='草稿', content='正文', content_format='markdown', provider=prov,
+        )
+        assert len(res['reply']) > 6000 and res['reply'].endswith('<script>alert(1)</script>')
+        assert '<h2>分析</h2>' in res['reply_html'] and '<strong>重点</strong>' in res['reply_html']
+        assert '<script>' not in res['reply_html']
+
+    def test_chat_finish_reason_length_continues_and_proposal_over_30k_not_sliced(self, test_user):
+        from backend.services.agent.copilot import run_editor_copilot
+        uid = test_user['id']
+        prov = _ScriptCopilotProvider([
+            {'text': '## 大纲\n\n第一部分，', 'finish_reason': 'length', 'tokens_used': 20},
+            {'text': '第二部分收尾。', 'finish_reason': 'stop', 'tokens_used': 20},
+        ])
+        res = run_editor_copilot(
+            uid, surface='knowledge_blocknote', preset='outline', prompt='列大纲',
+            title='草稿', content='正文', content_format='markdown', provider=prov,
+        )
+        assert res['reply'] == '## 大纲\n\n第一部分，第二部分收尾。'
+        assert '<h2>大纲</h2>' in res['reply_html']
+
+        body_md = '段落内容\n' * 8000
+        prov2 = _ScriptCopilotProvider([
+            {'text': '', 'tool_calls': [_tc('e1', 'propose_draft_edit', {
+                'mode': 'replace_body', 'content': body_md, 'note': '整篇替换',
+            })], 'tokens_used': 20},
+            {'text': '已准备好完整替换方案。', 'finish_reason': 'stop', 'tokens_used': 10},
+        ])
+        res2 = run_editor_copilot(
+            uid, surface='knowledge_blocknote', preset='restructure', prompt='整理全文',
+            title='草稿', content='旧正文', content_format='markdown', provider=prov2,
+        )
+        assert res2['edit_proposal']['content'] == body_md.strip()
+        assert '<p>' in res2['preview_html'] and res2['result_html'] == ''

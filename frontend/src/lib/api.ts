@@ -243,6 +243,9 @@ export interface CopilotResult {
   reply: string;
   result_text?: string;
   result_html?: string;
+  reply_html?: string;
+  preview_html?: string;
+  summary_html?: string;
   edit_mode?: string;
   edit_proposal?: CopilotEditProposal | null;
   suggestion?: CopilotSuggestion | null;

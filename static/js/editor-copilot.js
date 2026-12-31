@@ -109,7 +109,7 @@
         if (text !== undefined) setStatus(text, busy ? 'saving' : 'saved');
     }
 
-    function appendTurnNode(role, text) {
+    function appendTurnNode(role, text, html) {
         var box = document.getElementById('editorCopilotMessages');
         if (!box) return null;
         var placeholder = box.querySelector('.workbench-empty');
@@ -118,7 +118,12 @@
         node.className = 'editor-copilot-turn is-' + role;
         var bubble = document.createElement('div');
         bubble.className = 'editor-copilot-bubble';
-        bubble.textContent = text || '';
+        if (role === 'assistant' && typeof html === 'string' && html) {
+            bubble.classList.add('is-markdown');
+            bubble.innerHTML = html;
+        } else {
+            bubble.textContent = text || '';
+        }
         node.appendChild(bubble);
         box.appendChild(node);
         box.scrollTop = box.scrollHeight;
@@ -200,7 +205,7 @@
 
     function renderAssistantTurn(res, options) {
         options = options || {};
-        var node = appendTurnNode('assistant', res.reply || '处理好了，看看下面的结果。');
+        var node = appendTurnNode('assistant', res.reply || '处理好了，看看下面的结果。', res.reply_html);
         if (!node) return;
 
         var trace = res.tool_trace || [];
