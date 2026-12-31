@@ -41,6 +41,36 @@ from .blueprint import (
 logger = logging.getLogger(__name__)
 
 
+def _with_markdown_html(messages):
+    from backend.utils.markdown_renderer import render_markdown
+
+    out = []
+    for msg in messages or []:
+        item = dict(msg)
+        if item.get('role') == 'assistant':
+            item['content_html'] = render_markdown(item.get('content') or '')
+            meta = dict(item.get('meta') or {})
+            blind = meta.get('blind')
+            if isinstance(blind, dict) and blind.get('reply'):
+                blind_meta = dict(blind)
+                blind_meta['reply_html'] = render_markdown(blind_meta['reply'])
+                meta['blind'] = blind_meta
+            item['meta'] = meta
+        out.append(item)
+    return out
+
+
+def _with_result_html(result):
+    from backend.utils.markdown_renderer import render_markdown
+
+    payload = dict(result or {})
+    if 'messages' in payload:
+        payload['messages'] = _with_markdown_html(payload['messages'])
+    if payload.get('answer'):
+        payload['reply_html'] = render_markdown(payload['answer'])
+    return payload
+
+
 @companion_bp.route('/api/companion/messages/<int:message_id>/feedback', methods=['POST'])
 @login_required
 def api_companion_message_feedback(message_id):
@@ -59,6 +89,12 @@ def api_companion_message_feedback(message_id):
     except Exception as exc:
         log_error(exc, context='个人伴侣消息反馈失败', user_id=user_id)
         return jsonify({'success': False, 'error': '反馈处理失败，请稍后再试'}), 500
+    result = dict(result)
+    if result.get('message'):
+        result['message'] = _with_markdown_html([result['message']])[0]
+    if result.get('reply'):
+        from backend.utils.markdown_renderer import render_markdown
+        result['reply_html'] = render_markdown(result['reply'])
     return jsonify({'success': True, **result})
 
 
@@ -190,7 +226,7 @@ def api_companion_conversation():
             'id': post['id'], 'title': post['title'], 'url': post['url'],
             'excerpt': post['excerpt'], 'created_at': post['created_at'],
         },
-        **payload,
+        **_with_result_html(payload),
     })
 
 
@@ -218,7 +254,7 @@ def api_companion_chat():
     except Exception as exc:
         log_error(exc, context='个人伴侣文章对话失败', user_id=session['user_id'])
         return jsonify({'success': False, 'error': '伴侣暂时无法回应，请稍后重试'}), 500
-    return jsonify({'success': True, **result})
+    return jsonify({'success': True, **_with_result_html(result)})
 
 
 def _valid_images_arg(raw):
@@ -347,7 +383,7 @@ def api_companion_general_conversation():
     return jsonify({
         'success': True,
         'threads': list_general_conversations(user_id),
-        **payload,
+        **_with_result_html(payload),
     })
 
 
@@ -382,7 +418,7 @@ def api_companion_general_chat():
     except Exception as exc:
         log_error(exc, context='个人伴侣连续对话失败', user_id=user_id)
         return jsonify({'success': False, 'error': '伴侣暂时无法回应，请稍后重试'}), 500
-    return jsonify({'success': True, **result})
+    return jsonify({'success': True, **_with_result_html(result)})
 
 
 @companion_bp.route('/api/companion/chat/stream', methods=['POST'])
@@ -435,12 +471,12 @@ def api_companion_chat_stream():
                     result = chat_general(
                         user_id, message=message, mode=mode, compact=compact, blind=blind,
                         on_event=on_event, conversation_id=conversation_id, images=images)
-                events.put({'type': 'done', 'data': result})
+                events.put({'type': 'done', 'data': _with_result_html(result)})
             except (CompanionContentError, CompanionAINotConfigured, ValueError) as exc:
-                events.put({'type': 'error', 'error': str(exc)})
+                events.put({'type': 'error', 'error': str(exc), 'recoverable': False})
             except Exception as exc:
                 logger.warning('SSE 对话流执行失败: %s', exc)
-                events.put({'type': 'error', 'error': '伴侣暂时无法回应，请稍后重试'})
+                events.put({'type': 'error', 'error': '伴侣暂时无法回应，请稍后重试', 'recoverable': True})
 
     released = False
 
@@ -458,22 +494,64 @@ def api_companion_chat_stream():
         raise
 
     def stream():
+        from backend.utils.markdown_renderer import render_markdown
+
+        stream_acc = ''
+        pending_item = None
         try:
             yield ': connected\n\n'
             while True:
-                try:
-                    item = events.get(timeout=25)
-                except queue.Empty:
-                    yield ': keepalive\n\n'
-                    if not thread.is_alive():
-                        break
-                    continue
+                if pending_item is not None:
+                    item, pending_item = pending_item, None
+                else:
+                    try:
+                        item = events.get(timeout=25)
+                    except queue.Empty:
+                        if thread.is_alive():
+                            yield ': keepalive\n\n'
+                            continue
+                        try:
+                            item = events.get_nowait()
+                        except queue.Empty:
+                            yield 'data: ' + json.dumps({
+                                'type': 'error', 'error': '回应进程意外结束，已生成内容会自动尝试恢复',
+                            }, ensure_ascii=False) + '\n\n'
+                            break
                 etype = item.get('type')
+                if etype == 'delta':
+                    pieces = [str(item.get('text') or '')]
+                    while True:
+                        try:
+                            nxt = events.get_nowait()
+                        except queue.Empty:
+                            break
+                        if nxt.get('type') == 'delta':
+                            pieces.append(str(nxt.get('text') or ''))
+                        else:
+                            pending_item = nxt
+                            break
+                    chunk = ''.join(pieces)
+                    stream_acc += chunk
+                    yield 'data: ' + json.dumps({
+                        'type': 'delta', 'text': chunk,
+                        'html': render_markdown(stream_acc),
+                    }, ensure_ascii=False) + '\n\n'
+                    continue
+                if etype == 'replace':
+                    stream_acc = str(item.get('text') or '')
+                    yield 'data: ' + json.dumps({
+                        'type': 'replace', 'text': stream_acc,
+                        'html': render_markdown(stream_acc),
+                    }, ensure_ascii=False) + '\n\n'
+                    continue
                 if etype == 'done':
                     yield 'data: ' + json.dumps({'type': 'done', 'result': item['data']}, ensure_ascii=False) + '\n\n'
                     break
                 if etype == 'error':
-                    yield 'data: ' + json.dumps({'type': 'error', 'error': item.get('error')}, ensure_ascii=False) + '\n\n'
+                    yield 'data: ' + json.dumps({
+                        'type': 'error', 'error': item.get('error'),
+                        'recoverable': item.get('recoverable', True) is not False,
+                    }, ensure_ascii=False) + '\n\n'
                     break
                 yield 'data: ' + json.dumps(item, ensure_ascii=False) + '\n\n'
         finally:

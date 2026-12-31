@@ -444,6 +444,9 @@ def api_agent_briefing_run():
     try:
         result = generate_agent_briefing(
             user_id, kind, push=bool(data.get('push', False)), save_to_chat=True)
+        from backend.utils.markdown_renderer import render_markdown
+        result = dict(result)
+        result['content_html'] = render_markdown(result.get('content') or '')
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
     except Exception as exc:
@@ -534,6 +537,10 @@ def api_agent_tasks_run(task_id):
         return jsonify({'success': False, 'error': f'运行失败：{str(exc)[:200]}'}), 502
     if result.get('skipped') and not result.get('success'):
         return jsonify({'success': False, 'error': result.get('reason') or '任务不存在'}), 404
+    from backend.utils.markdown_renderer import render_markdown
+    result = dict(result)
+    if result.get('content'):
+        result['content_html'] = render_markdown(result['content'])
     return jsonify({'success': True, 'result': result})
 
 

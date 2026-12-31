@@ -1,0 +1,236 @@
+"""智能体对话流式可靠性：触顶续写、断点恢复、部分保留、安全 Markdown HTML 与 finish_reason。"""
+
+import json
+from types import SimpleNamespace
+
+from backend.models import list_companion_messages, update_companion_settings
+
+
+def _enable_companion(uid):
+    update_companion_settings(uid, enabled=True, include_private=False, include_unpublished=False)
+
+
+def _login(client, user):
+    with client.session_transaction() as sess:
+        sess['user_id'] = user['id']
+        sess['username'] = user['username']
+
+
+class _ScriptStreamProvider:
+    SUPPORTS_CHAT_TOOLS = False
+    model = 'fake-stream-reliable'
+
+    def __init__(self, stream_scripts, nonstream_items=None):
+        self.stream_scripts = list(stream_scripts)
+        self.nonstream_items = list(nonstream_items or [])
+        self.stream_calls = []
+        self.nonstream_calls = []
+
+    def chat_messages_stream(self, messages, **kwargs):
+        self.stream_calls.append(list(messages))
+        idx = min(len(self.stream_calls) - 1, len(self.stream_scripts) - 1)
+        script = self.stream_scripts[idx]
+        for item in script:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    def chat_messages(self, messages, **kwargs):
+        self.nonstream_calls.append(list(messages))
+        if not self.nonstream_items:
+            return {'text': '兜底回复', 'finish_reason': 'stop', 'tokens_used': 10}
+        item = self.nonstream_items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _patch_provider(monkeypatch, prov):
+    monkeypatch.setattr(
+        'backend.services.companion.llm.understanding.chat._provider',
+        lambda u, p=None: prov,
+    )
+    monkeypatch.setattr(
+        'backend.services.agent.models.resolve_role_provider',
+        lambda u, role, provider=None: provider or prov,
+    )
+
+
+def _done(finish='stop', out_tokens=20):
+    return {
+        'type': 'done', 'finish_reason': finish,
+        'usage': {'input_tokens': 10, 'output_tokens': out_tokens, 'tokens_used': 10 + out_tokens, 'model': 'fake'},
+    }
+
+
+class TestStreamCompletionReliability:
+    def test_finish_reason_length_auto_continues_without_losing_prefix(self, test_user, monkeypatch):
+        from backend.services.companion.conversation import chat_general
+        uid = test_user['id']
+        _enable_companion(uid)
+        prov = _ScriptStreamProvider([
+            [{'type': 'delta', 'text': '第一段 **加粗** '}, _done('length', 2800)],
+            [{'type': 'delta', 'text': '第二段收尾。'}, _done('stop')],
+        ])
+        _patch_provider(monkeypatch, prov)
+        events = []
+        res = chat_general(uid, '怎么安排今天的写作？', mode='chat', provider=prov, on_event=events.append)
+
+        assert res['answer'] == '第一段 **加粗** 第二段收尾。'
+        assert res['partial'] is False
+        delta_text = ''.join(e.get('text', '') for e in events if e.get('type') == 'delta')
+        assert delta_text == res['answer']
+        assert len(prov.stream_calls) == 2
+        cont_msgs = prov.stream_calls[1]
+        assert cont_msgs[-2]['role'] == 'assistant' and cont_msgs[-2]['content'] == '第一段 **加粗** '
+        assert cont_msgs[-1]['role'] == 'user' and '断点' in cont_msgs[-1]['content']
+
+    def test_disconnect_mid_stream_recovers_from_breakpoint(self, test_user, monkeypatch):
+        from backend.services.companion.conversation import chat_general
+        uid = test_user['id']
+        _enable_companion(uid)
+        prov = _ScriptStreamProvider([
+            [{'type': 'delta', 'text': '已经写出来的上半段，'}, RuntimeError('upstream connection reset')],
+            [{'type': 'delta', 'text': '接着写出的下半段。'}, _done('stop')],
+        ])
+        _patch_provider(monkeypatch, prov)
+        events = []
+        res = chat_general(uid, '接着聊聊这件事', mode='chat', provider=prov, on_event=events.append)
+
+        assert res['answer'] == '已经写出来的上半段，接着写出的下半段。'
+        assert res['partial'] is False
+        assert len(prov.stream_calls) == 2
+        assert '已经写出来的上半段' in prov.stream_calls[1][-2]['content']
+        delta_text = ''.join(e.get('text', '') for e in events if e.get('type') == 'delta')
+        assert delta_text == res['answer']
+
+    def test_persistent_stream_failure_keeps_partial_and_saves_both_messages(self, test_user, monkeypatch):
+        from backend.services.companion.conversation import chat_general
+        uid = test_user['id']
+        _enable_companion(uid)
+        prov = _ScriptStreamProvider([
+            [{'type': 'delta', 'text': '只写到一半的 **重点** 内容'}, RuntimeError('network down')],
+        ])
+        _patch_provider(monkeypatch, prov)
+        events = []
+        res = chat_general(uid, '这是一条不能丢的提问', mode='chat', provider=prov, on_event=events.append)
+
+        assert res['answer'] == '只写到一半的 **重点** 内容'
+        assert res['partial'] is True
+        assert prov.nonstream_calls == []
+        msgs = list_companion_messages(res['conversation_id'])
+        assert [m['role'] for m in msgs][-2:] == ['user', 'assistant']
+        assert msgs[-2]['content'] == '这是一条不能丢的提问'
+        assert msgs[-1]['meta']['partial'] is True
+
+    def test_total_failure_before_tokens_still_keeps_user_message_and_emits_sse_error(
+        self, client, test_user, monkeypatch
+    ):
+        uid = test_user['id']
+        _enable_companion(uid)
+        _login(client, test_user)
+        prov = _ScriptStreamProvider(
+            [[RuntimeError('stream connect failed')]],
+            nonstream_items=[RuntimeError('nonstream failed')],
+        )
+        _patch_provider(monkeypatch, prov)
+        resp = client.post('/api/companion/chat/stream', json={'message': '断网也要留下我的提问', 'mode': 'chat'})
+        assert resp.status_code == 200
+        raw = resp.get_data(as_text=True)
+        assert '"type": "error"' in raw
+        payload = client.get('/api/companion/general-conversation').get_json()
+        assert payload['messages'][-1]['role'] == 'user'
+        assert payload['messages'][-1]['content'] == '断网也要留下我的提问'
+
+    def test_sse_delta_html_and_done_messages_render_safe_markdown(self, client, test_user, monkeypatch):
+        uid = test_user['id']
+        _enable_companion(uid)
+        _login(client, test_user)
+        md = '## 小节标题\n\n这里有 **重点** 和代码 `x=1`：\n\n- 第一项\n- 第二项\n\n<script>alert(1)</script>\n'
+        prov = _ScriptStreamProvider([
+            [{'type': 'delta', 'text': md[:18]}, {'type': 'delta', 'text': md[18:]}, _done()],
+        ])
+        _patch_provider(monkeypatch, prov)
+        resp = client.post('/api/companion/chat/stream', json={'message': '给我一份清单', 'mode': 'chat'})
+        assert resp.status_code == 200
+        assert resp.headers.get('Cache-Control') == 'no-cache, no-transform'
+        events = [
+            json.loads(line[5:].strip())
+            for line in resp.get_data(as_text=True).splitlines() if line.startswith('data:')
+        ]
+        deltas = [e for e in events if e['type'] == 'delta']
+        assert deltas and all('html' in e for e in deltas)
+        joined_html = ''.join(e['html'] for e in deltas)
+        assert '<script>' not in joined_html
+        assert all('<script>' not in e['html'] for e in deltas)
+        done = next(e for e in events if e['type'] == 'done')
+        assert done['result']['partial'] is False
+        last = done['result']['messages'][-1]
+        assert '<h2>' in last['content_html'] and '<strong>重点</strong>' in last['content_html']
+        assert '<li>第一项</li>' in last['content_html'] and '<script>' not in last['content_html']
+        assert done['result']['reply_html']
+
+    def test_stream_json_envelope_reply_is_unwrapped_before_delta(self, test_user, monkeypatch):
+        from backend.services.companion.conversation import chat_general
+        uid = test_user['id']
+        _enable_companion(uid)
+        prov = _ScriptStreamProvider([
+            [
+                {'type': 'delta', 'text': '{"reply": "第一段 **重点**\\n'},
+                {'type': 'delta', 'text': '- 第二项", "used_post_ids": []}'},
+                _done(),
+            ],
+        ])
+        _patch_provider(monkeypatch, prov)
+        events = []
+        res = chat_general(uid, '测试 JSON 包裹流', mode='chat', provider=prov, on_event=events.append)
+        assert res['answer'] == '第一段 **重点**\n- 第二项'
+        delta_text = ''.join(e.get('text', '') for e in events if e.get('type') == 'delta')
+        assert delta_text == res['answer'] and 'reply' not in delta_text[:10]
+
+    def test_long_reply_is_not_cut_at_4000_chars(self):
+        from backend.services.companion.llm.understanding.chat import _chat_payload_from_raw
+        long_text = '这是完整段落。' * 1200
+        payload = _chat_payload_from_raw(long_text, {})
+        assert len(payload['reply']) == len(long_text)
+        assert payload['reply'] == long_text
+
+
+class TestOpenAIStreamMetadata:
+    def test_stream_reports_finish_reason_reasoning_tokens_and_stream_options_fallback(self):
+        from backend.ai_services.openai_compatible import OpenAICompatibleProvider
+
+        prov = object.__new__(OpenAICompatibleProvider)
+        prov.model = 'fake-openai'
+        prov.CURRENCY = 'USD'
+        prov.fixed_temperature = None
+        prov.COST_PER_1K_TOKENS = {}
+        prov.DEFAULT_PRICING = {'input': 0.001, 'output': 0.002}
+
+        usage = SimpleNamespace(
+            prompt_tokens=10, completion_tokens=25, total_tokens=35,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=4),
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=15),
+        )
+        chunks = [
+            SimpleNamespace(usage=None, choices=[SimpleNamespace(delta=SimpleNamespace(content='你好', tool_calls=None), finish_reason=None)]),
+            SimpleNamespace(usage=usage, choices=[SimpleNamespace(delta=SimpleNamespace(content=None, tool_calls=None), finish_reason='length')]),
+        ]
+
+        class _Completions:
+            def __init__(self):
+                self.calls = []
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                if kwargs.get('stream_options') and len(self.calls) == 1:
+                    raise RuntimeError('Invalid parameter: stream_options is not supported')
+                return iter(chunks)
+
+        comp = _Completions()
+        prov.client = SimpleNamespace(chat=SimpleNamespace(completions=comp))
+        events = list(prov.chat_messages_stream([{'role': 'user', 'content': 'hi'}], thinking_level='off'))
+        assert len(comp.calls) == 2 and 'stream_options' not in comp.calls[1]
+        done = events[-1]
+        assert done['type'] == 'done' and done['finish_reason'] == 'length'
+        assert done['usage']['reasoning_tokens'] == 15 and done['usage']['cached_tokens'] == 4

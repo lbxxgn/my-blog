@@ -32,6 +32,7 @@ interface AiPanelProps {
 interface ChatTurn {
   role: 'user' | 'assistant';
   text: string;
+  html?: string;
   trace?: CopilotToolStep[];
 }
 
@@ -63,6 +64,8 @@ export function AiPanel({
   const [loading, setLoading] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<CopilotSuggestion | null>(null);
   const [summary, setSummary] = useState('');
+  const [summaryHtml, setSummaryHtml] = useState('');
+  const [proposalHtml, setProposalHtml] = useState('');
   const [proposal, setProposal] = useState<CopilotEditProposal | null>(null);
   const [recommendations, setRecommendations] = useState<Array<{ title?: string; url?: string }>>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -87,12 +90,12 @@ export function AiPanel({
     return '';
   }, [editor]);
 
-  const pushTurn = (role: 'user' | 'assistant', text: string, trace?: CopilotToolStep[]) => {
-    setTurns((prev) => [...prev.slice(-10), { role, text, trace }]);
+  const pushTurn = (role: 'user' | 'assistant', text: string, trace?: CopilotToolStep[], html?: string) => {
+    setTurns((prev) => [...prev.slice(-10), { role, text, trace, html }]);
   };
 
   const handleCopilotResult = (res: CopilotResult, preset: string) => {
-    pushTurn('assistant', res.reply || '处理好了，看看下面的建议。', res.tool_trace);
+    pushTurn('assistant', res.reply || '处理好了，看看下面的建议。', res.tool_trace, res.reply_html);
     if (preset === 'organize' || preset === 'title' || preset === 'tags') {
       const sug = res.suggestion;
       if (sug && (sug.title || sug.summary || (sug.tags && sug.tags.length))) {
@@ -102,9 +105,11 @@ export function AiPanel({
     if (preset === 'summary') {
       const s = res.result_text || (res.suggestion?.summary ?? '') || res.reply;
       setSummary(s);
+      setSummaryHtml(res.summary_html || '');
     }
     if (res.edit_proposal && res.result_text && preset !== 'summary') {
       setProposal({ ...res.edit_proposal, content: res.result_text });
+      setProposalHtml(res.preview_html || '');
     }
     if (preset === 'recommend' && res.recommendations) {
       setRecommendations(res.recommendations);
@@ -290,7 +295,11 @@ export function AiPanel({
                   whiteSpace: 'pre-wrap',
                 }}
               >
-                <div>{t.text}</div>
+                {t.role === 'assistant' && t.html ? (
+                  <div className="kb-ai-markdown" dangerouslySetInnerHTML={{ __html: t.html }} />
+                ) : (
+                  <div>{t.text}</div>
+                )}
                 {t.trace && t.trace.length > 0 && (
                   <div style={{ marginTop: 4, fontSize: 11, opacity: 0.75 }}>
                     {t.trace.map((s, idx) => (
@@ -348,7 +357,11 @@ export function AiPanel({
 
         {summary && (
           <div className="kb-ai-suggestion">
-            <p>{summary}</p>
+            {summaryHtml ? (
+              <div className="kb-ai-markdown" dangerouslySetInnerHTML={{ __html: summaryHtml }} />
+            ) : (
+              <p>{summary}</p>
+            )}
             <button className="kb-ai-btn kb-ai-btn-secondary" onClick={insertSummary}>
               插入摘要到开头
             </button>
@@ -358,9 +371,17 @@ export function AiPanel({
         {proposal && proposal.content && (
           <div className="kb-ai-suggestion">
             <p><strong>修改提案预览（未应用到正文）</strong></p>
-            <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, maxHeight: 180, overflowY: 'auto', marginBottom: 6 }}>
-              {proposal.content}
-            </div>
+            {proposalHtml ? (
+              <div
+                className="kb-ai-markdown"
+                style={{ fontSize: 13, maxHeight: 220, overflowY: 'auto', marginBottom: 6 }}
+                dangerouslySetInnerHTML={{ __html: proposalHtml }}
+              />
+            ) : (
+              <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, maxHeight: 220, overflowY: 'auto', marginBottom: 6 }}>
+                {proposal.content}
+              </div>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <button className="kb-ai-btn kb-ai-btn-secondary" onClick={() => applyProposal('insert')}>
                 插入光标块后

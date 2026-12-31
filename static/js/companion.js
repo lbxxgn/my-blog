@@ -94,7 +94,7 @@
                 item.appendChild(element('span', 'companion-message-role', milestoneLabels[meta.milestone_type] || '里程碑 · 一起记下的'));
                 var box = element('div', 'companion-milestone-box');
                 if (meta.title) box.appendChild(element('strong', 'companion-milestone-title', meta.title));
-                box.appendChild(element('div', 'companion-message-content', message.content));
+                box.appendChild(assistantContentNode(message.content, message.content_html));
                 if (meta.url) {
                     var link = element('a', 'companion-milestone-link', '打开详情 ↗');
                     link.href = meta.url;
@@ -108,7 +108,7 @@
                 if (meta.generated_at) {
                     item.appendChild(element('span', 'companion-message-time-note', '发于 ' + String(meta.generated_at).slice(5, 16)));
                 }
-                item.appendChild(element('div', 'companion-message-content', message.content));
+                item.appendChild(assistantContentNode(message.content, message.content_html));
                 if (message.sources && message.sources.length) item.appendChild(buildSourceDetails(message.sources));
                 var actions = element('div', 'companion-proactive-actions');
                 var lessButton = element('button', 'companion-less-topic-btn', '少提这个');
@@ -157,11 +157,11 @@
                     var grid = element('div', 'companion-dual-grid');
                     var fullCol = element('div', 'companion-dual-col');
                     fullCol.appendChild(element('span', 'companion-dual-label', '熟悉你的视角'));
-                    fullCol.appendChild(element('div', 'companion-message-content', message.content));
+                    fullCol.appendChild(assistantContentNode(message.content, message.content_html));
                     if (message.sources && message.sources.length) fullCol.appendChild(buildSourceDetails(message.sources));
                     var blindCol = element('div', 'companion-dual-col is-blind');
                     blindCol.appendChild(element('span', 'companion-dual-label', '不带过去印象'));
-                    blindCol.appendChild(element('div', 'companion-message-content', meta.blind.reply));
+                    blindCol.appendChild(assistantContentNode(meta.blind.reply, meta.blind.reply_html));
                     if (meta.blind.sources && meta.blind.sources.length) {
                         blindCol.appendChild(buildSourceDetails(meta.blind.sources, '盲评参考了 ' + meta.blind.sources.length + ' 篇原始片段'));
                     }
@@ -176,7 +176,9 @@
                     }
                     item.appendChild(wrap);
                 } else {
-                    item.appendChild(element('div', 'companion-message-content', message.content));
+                    item.appendChild(message.role === 'assistant'
+                        ? assistantContentNode(message.content, message.content_html)
+                        : element('div', 'companion-message-content', message.content));
                     if (message.role === 'user' && Array.isArray(meta.images) && meta.images.length) {
                         item.appendChild(buildUserImagesBlock(meta.images));
                     }
@@ -193,6 +195,17 @@
                 }
                 if (message.role === 'assistant' && meta.tool_trace && meta.tool_trace.length) {
                     item.appendChild(buildToolTraceDetails(meta.tool_trace));
+                }
+                if (message.role === 'assistant' && meta.partial) {
+                    var partialBar = element('div', 'companion-partial-bar');
+                    partialBar.appendChild(element('span', '', '回复曾中途断开，这是已保留的内容。'));
+                    var contBtn = element('button', 'btn btn-sm companion-continue-btn', '接着写完');
+                    contBtn.type = 'button';
+                    contBtn.addEventListener('click', function () {
+                        item.dispatchEvent(new global.CustomEvent('companion:continue', { bubbles: true }));
+                    });
+                    partialBar.appendChild(contBtn);
+                    item.appendChild(partialBar);
                 }
             }
 
@@ -401,6 +414,25 @@
         return details;
     }
 
+    function assistantContentNode(text, html) {
+        var node = element('div', 'companion-message-content is-markdown');
+        if (typeof html === 'string' && html) node.innerHTML = html;
+        else node.textContent = text || '';
+        return node;
+    }
+
+    function fillRichContent(node, text, html) {
+        if (!node) return;
+        node.textContent = '';
+        if (typeof html === 'string' && html) {
+            node.classList.add('is-markdown');
+            node.innerHTML = html;
+        } else {
+            node.classList.remove('is-markdown');
+            node.textContent = text || '';
+        }
+    }
+
     function buildFeedbackBar(message, item) {
         var barWrap = element('div', 'companion-feedback-wrap');
         var bar = element('div', 'companion-feedback-bar');
@@ -498,10 +530,11 @@
                 var res = await request(feedbackUrl, jsonOptions('POST', { action: 'rewrite', reason: currentReason }, 0));
                 var updated = res.message || {};
                 message.content = updated.content || res.reply || message.content;
+                message.content_html = updated.content_html || '';
                 message.meta = updated.meta || message.meta || {};
                 message.feedback = 'down';
                 var contentEl = item.querySelector('.companion-message-content');
-                if (contentEl) contentEl.textContent = message.content;
+                if (contentEl) fillRichContent(contentEl, message.content, message.content_html || res.reply_html);
                 statusNote.textContent = '已重写并记下经验';
                 syncLabels();
                 toast(res.toast || '已重写，并把经验记下了');
@@ -708,6 +741,7 @@
         element: element,
         renderMessages: renderMessages,
         appendMessageNode: appendMessageNode,
+        fillRichContent: fillRichContent,
         bindProfile: bindProfile
     };
 })(window);

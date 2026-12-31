@@ -1610,12 +1610,17 @@ GET /api/image/original-url?hash={abc123}
 {"type": "status", "text": "正在搜索你的文章、随记、知识库和批注…"}
 {"type": "tool_step", "name": "search_records", "text": "查到 3 条相关资料", "ok": true}
 {"type": "status", "text": "正在看你提到的 1 张图片…"}
-{"type": "delta", "text": "你之前写过……"}
-{"type": "done", "result": {"conversation_id": 1, "answer": "...", "messages": [], "sources": [], "tool_actions": [], "memory_actions": []}}
+{"type": "delta", "text": "你之前写过……", "html": "<p>你之前写过……</p>"}
+{"type": "replace", "text": "对齐后的完整正文", "html": "<p>对齐后的完整正文</p>"}
+{"type": "done", "result": {"conversation_id": 1, "answer": "...", "reply_html": "<p>...</p>", "partial": false, "messages": [], "sources": [], "tool_actions": [], "memory_actions": []}}
 ```
 
-- `delta` 已剥除 `[[sources:...]]` 标记（暂扣未闭合的 `[[` 片段）；收到 `done` 后前端应以 `result.messages` 重绘，保证与数据库持久化一致。
-- `error` 事件形如 `{"type":"error","error":"错误信息"}`；前端 `companion-chat.js` 收到后标记 `noFallback=true` **不再自动用非流式接口重发**，避免工具已写入一半又重跑。
+- `delta` 已剥除 `[[sources:...]]` 标记（暂扣未闭合的 `[[` 片段，自动解开流式 JSON `reply` 包裹）；`html` 是该时刻累计正文经 `render_markdown` 清洗后的 HTML，SSE 出口会合并瞬时同批 delta 后统一渲染。
+- 模型 `finish_reason='length'` 触顶时会自动带着已写正文续写（最多 2 轮）；上游断流时先从断点恢复（最多 2 次），仍失败则保留已生成部分并标记 `result.partial=true` / 消息 `meta.partial=true`（可用「接着写完」续写）。`replace` 用于流式过程与最终清洗结果不一致时整体对齐。
+- 对话开始生成前先把用户消息落库；若生成彻底失败，SSE 发出 `error` 且已产生的部分回复会以 `meta.partial=true` 保存。
+- `done.result.messages` 与 GET 对话接口的 assistant 消息带服务端清洗后的 `content_html`（含双视角 `meta.blind.reply_html`），前端只把该安全 HTML 写入 `innerHTML`；收到 `done` 后以 `result.messages` 重绘。
+- `error` 事件形如 `{"type":"error","error":"错误信息","recoverable":true}`；前端 `companion-chat.js` 收到后不自动用非流式接口重发（避免工具重复写入或绕过并发限流），而是保留半截气泡与输入框草稿、轮询 GET 对话接口对账后台落库结果，并提供「同步结果 / 接着写完 / 重试这次问题」按钮。只有 SSE 路由明确不存在（404/405/501）才回退非流式接口。
+- 前端在生成中显示「停止」按钮（中断当前读取，后台 worker 若完成则自动同步）；Nginx 需为 `/api/companion/chat/stream` 单独关闭 `proxy_buffering` 与 `gzip` 并设置 `proxy_read_timeout 600s`（部署模板已配置）。
 
 ---
 

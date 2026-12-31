@@ -123,3 +123,52 @@ describe('AiPanel（统一副驾驶）', () => {
     expect(onCategoryChange).toHaveBeenCalledWith(7);
   });
 });
+
+describe('AiPanel Markdown 渲染', () => {
+  afterEach(() => cleanup());
+
+  it('优先渲染服务端清洗后的回复与提案 HTML，应用时仍传原始 Markdown', async () => {
+    mockedCopilot.mockReset();
+    mockedCopilot.mockResolvedValueOnce({
+      success: true,
+      reply: '重点如下',
+      reply_html: '<p>重点如下：</p><ul><li><strong>关键结论</strong></li></ul>',
+      result_text: '**关键结论** 原文',
+      preview_html: '<p><strong>关键结论</strong> 原文</p>',
+      edit_mode: 'append',
+      edit_proposal: { mode: 'append', content: '**关键结论** 原文', format: 'markdown' },
+      tool_trace: [],
+    });
+    const editor = makeEditor();
+    const { container } = render(
+      <AiPanel
+        editor={editor as unknown as BlockNoteEditor}
+        title="测试文档"
+        csrfToken="csrf"
+        aiOrganizeUrl="/admin/ai/organize-content"
+        aiSummaryUrl="/admin/ai/generate-summary"
+        aiContinueUrl="/admin/ai/continue-writing"
+        aiRecommendUrl="/admin/ai/recommend-posts"
+        tree={[]}
+        onTitleChange={vi.fn()}
+        onTagsChange={vi.fn()}
+        onCategoryChange={vi.fn()}
+        onDirty={vi.fn()}
+        aiEnabled={true}
+        aiConfigured={true}
+      />
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/让副驾驶帮你做什么/), {
+      target: { value: '总结重点' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '发给副驾驶' }));
+
+    const matches = await screen.findAllByText('关键结论');
+    expect(matches.length).toBeGreaterThan(0);
+    expect(container.querySelector('.kb-ai-markdown strong')?.textContent).toBe('关键结论');
+    fireEvent.click(screen.getByRole('button', { name: '追加到末尾' }));
+    await waitFor(() => expect(editor.insertBlocks).toHaveBeenCalledTimes(1));
+    expect(editor.tryParseMarkdownToBlocks).toHaveBeenCalledWith('**关键结论** 原文');
+  });
+});

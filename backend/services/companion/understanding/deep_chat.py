@@ -924,26 +924,49 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
             if pid in blind_sections['sources_by_post']
         ]
 
+    saved_user_msg = None
+    if message:
+        user_meta = {'images': [{'url': u} for u in image_urls[:6]]} if image_urls else None
+        saved_user_msg = add_companion_message(conversation_id, 'user', message, meta=user_meta)
+        if post is None:
+            auto_title_general_conversation(user_id, conversation_id, message)
+
     from backend.models.agent_platform import record_agent_run
+    from backend.services.companion.llm.understanding.chat import _stream_visible_text
     trace_id = uuid.uuid4().hex[:24]
     t0 = time.monotonic()
+    streamed_pieces = []
     try:
         if callable(on_event):
             on_event({'type': 'status', 'text': '正在组织回应…'})
+
+            def emit_delta(piece):
+                streamed_pieces.append(piece)
+                on_event({'type': 'delta', 'text': piece})
+
             from backend.services.companion.llm.understanding import generate_deep_chat_stream
             payload, answer_usage = generate_deep_chat_stream(
                 user_id, sections, mode=mode, compact=compact, provider=provider,
-                on_delta=lambda piece: on_event({'type': 'delta', 'text': piece}),
+                on_delta=emit_delta,
                 on_status=on_event,
             )
         else:
             payload, answer_usage = generate_deep_chat_response(
                 user_id, sections, mode=mode, compact=compact, provider=provider)
     except Exception as exc:
+        partial_text = _stream_visible_text(''.join(streamed_pieces)).strip()
+        if partial_text:
+            try:
+                add_companion_message(
+                    conversation_id, 'assistant', partial_text,
+                    kind='message', meta={'partial': True, 'interrupted': True},
+                )
+            except Exception:
+                logger.warning('保存中断部分回复失败 conversation=%s', conversation_id)
         record_agent_run(
             user_id, trace_id, run_type='chat',
             latency_ms=int((time.monotonic() - t0) * 1000),
-            status='error', error=str(exc), meta={'mode': mode},
+            status='error', error=str(exc), meta={'mode': mode, 'has_partial': bool(partial_text)},
         )
         raise
     usage_results.append(answer_usage)
@@ -999,12 +1022,8 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         meta['explicit_memory'] = explicit_memory
     if sections.get('_vision_disabled_runtime'):
         meta['vision_fallback'] = '当前模型接口未接受图片输入，本轮已退回文字方式回应'
-    saved_user_msg = None
-    if message:
-        user_meta = {'images': [{'url': u} for u in image_urls[:6]]} if image_urls else None
-        saved_user_msg = add_companion_message(conversation_id, 'user', message, meta=user_meta)
-        if post is None:
-            auto_title_general_conversation(user_id, conversation_id, message)
+    if payload.get('partial'):
+        meta['partial'] = True
     assistant_msg = add_companion_message(
         conversation_id, 'assistant', payload['reply'], sources=sources,
         kind='message', meta=meta)
@@ -1028,6 +1047,7 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         'sources': sources,
         'messages': messages,
         'existing': False,
+        'partial': bool(payload.get('partial')),
         'assertion_saved': ({'id': saved_assertion['id'], 'content': saved_assertion['content']} if saved_assertion else None),
         'used_assertion_ids': payload.get('used_assertion_ids', []),
         'used_hypothesis_ids': payload.get('used_hypothesis_ids', []),

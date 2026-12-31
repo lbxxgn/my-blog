@@ -1,6 +1,7 @@
 """文章详情、密码校验、评论、沉淀（blog 蓝图子模块）。"""
 
 from flask import render_template, request, redirect, url_for, session, flash, jsonify, abort
+from backend.utils.admin_return import admin_list_return_url, safe_admin_back
 from backend.utils.markdown_renderer import render_content
 from backend.models import (
     get_post_by_id,
@@ -128,20 +129,12 @@ def view_post(post_id):
         except (ValueError, TypeError):
             note_meta = {}
 
-    back_url = (request.args.get('back') or '').strip()
-    from backend.routes.admin.posts import _safe_admin_back
-    back_url = _safe_admin_back(back_url, '')
+    back_url = safe_admin_back((request.args.get('back') or '').strip(), '')
     return render_template('post.html', post=post, note_meta=note_meta, comments=comments, post_url=post_url,
                            kb_tree=kb_tree, kb_tree_flattened=kb_tree_flattened,
                            linked_kb_doc=linked_kb_doc, source_kb_doc=source_kb_doc,
                            adjacent=adjacent, companion_post_excluded=companion_post_excluded,
-                           admin_back_url=back_url or _dashboard_return_url(viewer_id, viewer_role, 'blog'))
-
-
-def _dashboard_return_url(user_id, role, scope):
-    """文章详情页「返回管理」链接：复用后台保存的列表筛选条件。"""
-    from backend.routes.admin.posts import _dashboard_return_url as _resolve
-    return _resolve(user_id, role, scope)
+                           admin_back_url=back_url or admin_list_return_url(viewer_id, viewer_role, 'blog'))
 
 @blog_bp.route('/post/<int:post_id>/precipitate', methods=['POST'])
 def precipitate_to_knowledge(post_id):
