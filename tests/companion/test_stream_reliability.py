@@ -378,3 +378,49 @@ class TestThinkingTokenBudgetFloors:
             1, {'current_message': '哈哈懂了', 'text': '背景', 'thinking_override': 'off'},
             mode='chat', provider=prov)
         assert off['thinking_level'] == 'off' and off['max_tokens'] == 2800
+
+
+class TestPartialLengthContinuation:
+    def test_partial_length_continuation_uses_off_thinking_and_completes(self):
+        from backend.services.companion.llm.understanding.chat import _run_stream_completion
+
+        class _PartialCutProvider:
+            def __init__(self):
+                self.kwargs_list = []
+
+            def chat_messages_stream(self, messages, **kwargs):
+                self.kwargs_list.append(kwargs)
+                if len(self.kwargs_list) == 1:
+                    yield {'type': 'delta', 'text': '前半段已经写出的内容，'}
+                    yield _done('length', 120)
+                else:
+                    yield {'type': 'delta', 'text': '后半段顺利收尾。'}
+                    yield _done('stop', 40)
+
+        prov = _PartialCutProvider()
+        events = []
+        payload, _ = _run_stream_completion(
+            prov, [{'role': 'user', 'content': '写一段说明'}], 0.8, 120, 'high',
+            {}, [], on_delta=events.append,
+        )
+        assert payload['reply'] == '前半段已经写出的内容，后半段顺利收尾。'
+        assert payload['partial'] is False
+        assert len(prov.kwargs_list) == 2
+        assert prov.kwargs_list[1]['thinking_level'] == 'off'
+        assert prov.kwargs_list[1]['max_tokens'] >= 4096
+        assert ''.join(events) == payload['reply']
+
+    def test_persistent_length_after_continuations_marks_partial_true(self):
+        from backend.services.companion.llm.understanding.chat import _run_stream_completion
+
+        class _AlwaysLengthProvider:
+            def chat_messages_stream(self, messages, **kwargs):
+                yield {'type': 'delta', 'text': '一段内容'}
+                yield _done('length', 120)
+
+        payload, _ = _run_stream_completion(
+            _AlwaysLengthProvider(), [{'role': 'user', 'content': '写'}],
+            0.8, 120, 'high', {}, [], on_delta=None,
+        )
+        assert payload['partial'] is True
+        assert payload['reply']

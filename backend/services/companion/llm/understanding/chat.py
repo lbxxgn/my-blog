@@ -228,11 +228,15 @@ def generate_deep_chat_response(user_id, sections, mode='understand', compact=Fa
             )
         results.append(result)
         raw_reply = result.get('text')
+        cont_partial = False
         if result.get('finish_reason') == 'length' and use_native:
-            raw_reply = _append_length_continuations(
+            raw_reply, cont_finish = _append_length_continuations(
                 provider, call_msgs, result, results, temperature, max_tokens, thinking_level)
+            cont_partial = cont_finish == 'length'
         payload = _chat_payload_from_raw(raw_reply, sections)
         if payload is not None:
+            if cont_partial:
+                payload['partial'] = True
             break
 
     if payload is None:
@@ -332,32 +336,32 @@ def _direct_answer_messages(base_msgs, note=None):
 
 def _append_length_continuations(provider, base_msgs, first_result, results,
                                  temperature, max_tokens, thinking_level):
-    """触顶续写：有正文时从断点续写；正文为空（思考吃满额度）时关思考并提额直接作答。"""
+    """触顶续写：返回 (合并正文, 最终 finish_reason)。续写轮关思考纯写作并提高预算，避免重复推理。"""
     text = (first_result or {}).get('text') or ''
     last = first_result or {}
-    force_off = False
+    cont_max_tokens = max(int(max_tokens or 0), 4096)
     for _ in range(2):
         if last.get('finish_reason') != 'length':
             break
-        if not text.strip():
-            cont_msgs = _direct_answer_messages(base_msgs)
-            force_off = True
-        else:
-            cont_msgs = _continuation_messages(base_msgs, text)
+        cont_msgs = (
+            _direct_answer_messages(base_msgs) if not text.strip()
+            else _continuation_messages(base_msgs, text)
+        )
         try:
             nxt = provider.chat_messages(
-                cont_msgs, temperature=temperature,
-                max_tokens=_boosted_max_tokens(max_tokens) if force_off else max_tokens,
-                thinking_level='off' if force_off else thinking_level,
+                cont_msgs, temperature=temperature, max_tokens=cont_max_tokens,
+                thinking_level='off',
             )
         except Exception:
             break
         results.append(nxt)
         next_text = nxt.get('text') or ''
-        text = (text + _overlap_tail(text, next_text)) if not force_off or text.strip() else next_text
+        if text.strip():
+            text += _overlap_tail(text, next_text)
+        else:
+            text = next_text
         last = nxt
-    return text
-
+    return text, (last.get('finish_reason') or '')
 
 def _overlap_tail(base_text, next_text):
     if not base_text or not next_text:
@@ -387,6 +391,7 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
     recoveries = 0
     vision_retried = False
     last_stream_ok = False
+    last_finish = ''
 
     def sync_visible(raw_now):
         nonlocal emitted
@@ -437,6 +442,7 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
             committed += _overlap_tail(committed, round_text) if skip_n is None else round_text[skip_n:]
             sync_visible(committed)
             last_stream_ok = True
+            last_finish = finish
         except TypeError as exc:
             logger.info('chat_messages_stream 参数不兼容，回退非流式收尾: %s', exc)
             if round_text:
@@ -466,6 +472,9 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
         if finish == 'length':
             if committed.strip() and length_rounds < 2:
                 length_rounds += 1
+                active_thinking = 'off'
+                active_max_tokens = max(active_max_tokens, 4096)
+                last_stream_ok = False
                 if callable(on_status):
                     on_status({'type': 'status', 'text': '内容较长，正在接着往下写…'})
                 continue
@@ -473,7 +482,7 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
                 empty_length_rounds += 1
                 direct_retry = True
                 active_thinking = 'off'
-                active_max_tokens = _boosted_max_tokens(max_tokens)
+                active_max_tokens = max(active_max_tokens, 4096)
                 last_stream_ok = False
                 logger.info('模型思考耗尽输出额度且无正文，关闭思考并以 max_tokens=%s 重新生成', active_max_tokens)
                 if callable(on_status):
@@ -489,11 +498,11 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
         )
         results.append(retry)
         retry_text = retry.get('text') or ''
+        last_finish = retry.get('finish_reason') or ''
         if retry_text.strip():
-            if retry.get('finish_reason') == 'length':
-                raw_text = _append_length_continuations(
-                    provider, base_msgs, retry, results, temperature,
-                    _boosted_max_tokens(max_tokens), 'off')
+            if last_finish == 'length':
+                raw_text, last_finish = _append_length_continuations(
+                    provider, base_msgs, retry, results, temperature, max_tokens, 'off')
             else:
                 raw_text = retry_text
             last_stream_ok = True
@@ -506,10 +515,11 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
         )
         results.append(retry)
         payload = _chat_payload_from_raw(retry.get('text'), sections)
+        last_finish = retry.get('finish_reason') or ''
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
 
-    payload['partial'] = not last_stream_ok
+    payload['partial'] = (not last_stream_ok) or (last_finish == 'length')
     final_reply = payload['reply']
     if final_reply and final_reply != emitted.strip():
         if final_reply.startswith(emitted) and on_delta:
@@ -683,13 +693,16 @@ def _stream_answer_from_messages(provider, call_msgs, temperature, max_tokens, t
     )
     results.append(retry)
     text = retry.get('text') or ''
+    cont_partial = False
     if retry.get('finish_reason') == 'length':
-        text = _append_length_continuations(
-            provider, list(call_msgs), retry, results, temperature,
-            _boosted_max_tokens(max_tokens), 'off')
+        text, cont_finish = _append_length_continuations(
+            provider, list(call_msgs), retry, results, temperature, max_tokens, 'off')
+        cont_partial = cont_finish == 'length'
     payload = _chat_payload_from_raw(text, sections)
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
+    if cont_partial:
+        payload['partial'] = True
     if on_delta:
         _emit_in_chunks(payload['reply'], on_delta)
     return payload, bool(payload['reply'])
@@ -776,13 +789,17 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         tool_calls = result.get('tool_calls') or []
         if not tool_calls:
             raw_reply = result.get('text')
+            cont_partial = False
             if result.get('finish_reason') == 'length':
-                raw_reply = _append_length_continuations(
+                raw_reply, cont_finish = _append_length_continuations(
                     provider, call_msgs, result, results,
                     temperature, max_tokens, thinking_level)
+                cont_partial = cont_finish == 'length'
             payload = _chat_payload_from_raw(raw_reply, sections)
             if payload is None:
                 break
+            if cont_partial:
+                payload['partial'] = True
             _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
             return payload, merge_usage(results)
 
@@ -883,13 +900,17 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off')
     results.append(fallback_result)
     raw_fallback = fallback_result.get('text')
+    cont_partial = False
     if fallback_result.get('finish_reason') == 'length':
-        raw_fallback = _append_length_continuations(
+        raw_fallback, cont_finish = _append_length_continuations(
             provider, call_msgs, fallback_result, results,
             temperature, max_tokens, thinking_level)
+        cont_partial = cont_finish == 'length'
     payload = _chat_payload_from_raw(raw_fallback, sections)
     if payload is None:
         raise ValueError('AI 未返回有效的对话回应')
+    if cont_partial:
+        payload['partial'] = True
     _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
     if on_delta is not None:
         _emit_in_chunks(payload['reply'], on_delta)
