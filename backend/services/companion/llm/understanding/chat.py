@@ -150,6 +150,12 @@ def _prepare_deep_chat_request(user_id, sections, mode='understand', compact=Fal
         max_tokens = 5120 if want_long else (2000 if compact else 2800)
     else:
         max_tokens = 6144 if want_long else 3600
+    # Kimi/DeepSeek 等模型的 max_tokens 同时包含 reasoning_tokens；思考档位越高预留越足，
+    # 避免正文还没开始写就触顶降级（上限不强制消费，正常回答 stop 即停）。
+    if thinking_level in ('high', 'max'):
+        max_tokens = max(max_tokens, 12288 if want_long else 8192)
+    elif thinking_level == 'low':
+        max_tokens = max(max_tokens, 8192 if want_long else 4800)
 
     use_native = callable(getattr(provider, 'chat_messages', None))
     tool_executor = sections.get('tool_executor') or sections.get('memory_tool_executor')

@@ -352,3 +352,29 @@ class TestThinkingBudgetEmptyReplyRecovery:
         assert prov.kwargs[0]['thinking_level'] == 'low'
         assert prov.kwargs[1]['thinking_level'] == 'off'
         assert prov.kwargs[1]['max_tokens'] >= 4096
+
+
+class TestThinkingTokenBudgetFloors:
+    def test_high_and_low_thinking_have_separate_reasoning_headroom(self):
+        from backend.services.companion.llm.understanding.chat import _prepare_deep_chat_request
+
+        class _P:
+            model = 'fake'
+            def chat_messages(self, messages, **kwargs):
+                return {'text': 'ok'}
+
+        prov = _P()
+        hi = _prepare_deep_chat_request(
+            1, {'current_message': '聊聊', 'text': '背景', 'thinking_override': 'high'},
+            mode='chat', provider=prov)
+        assert hi['thinking_level'] == 'high' and hi['max_tokens'] >= 8192
+
+        hi_long = _prepare_deep_chat_request(
+            1, {'current_message': '请详细展开制定一份完整方案', 'text': '背景', 'thinking_override': 'high'},
+            mode='chat', provider=prov)
+        assert hi_long['max_tokens'] >= 12288
+
+        off = _prepare_deep_chat_request(
+            1, {'current_message': '哈哈懂了', 'text': '背景', 'thinking_override': 'off'},
+            mode='chat', provider=prov)
+        assert off['thinking_level'] == 'off' and off['max_tokens'] == 2800
