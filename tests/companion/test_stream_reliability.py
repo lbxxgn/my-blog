@@ -478,3 +478,93 @@ class TestTemperatureByThinkingMode:
         with openai_compatible._SHARED_CLIENTS_LOCK:
             openai_compatible._TEMPERATURE_FIXED_MODELS.clear()
             openai_compatible._TEMPERATURE_REQUIRED_BY_MODE.clear()
+
+
+class TestMultiRoundToolLoopBeforeStream:
+    def test_sequential_tools_finish_all_steps_before_final_answer(self, test_user, monkeypatch):
+        from backend.services.companion.conversation import chat_general
+
+        calls_made = []
+
+        class _SequentialToolProvider:
+            SUPPORTS_CHAT_TOOLS = True
+            model = 'seq-tools'
+
+            def __init__(self):
+                self.tool_round = 0
+                self.stream_kwargs = []
+
+            def chat_messages(self, messages, **kwargs):
+                self.tool_round += 1
+                if self.tool_round == 1:
+                    return {'text': '', 'tool_calls': [{
+                        'id': 'r0', 'type': 'function',
+                        'function': {'name': 'search_records', 'arguments': '{"query":"年终"}'},
+                    }], 'tokens_used': 10}
+                if self.tool_round == 2:
+                    # 模拟第 1 轮查完索引后第 2 轮还要读全文/写草稿（旧代码这里会掐断工具循环）
+                    return {'text': '', 'tool_calls': [{
+                        'id': 'r1', 'type': 'function',
+                        'function': {'name': 'create_draft', 'arguments': '{"title":"草稿标题","content":"正文"}'},
+                    }], 'tokens_used': 10}
+                return {'text': '已经整理好年终草稿并放到草稿箱了，你可以去检查发布。', 'finish_reason': 'stop', 'tokens_used': 20}
+
+            def chat_messages_stream(self, messages, **kwargs):
+                self.stream_kwargs.append(kwargs)
+                yield {'type': 'delta', 'text': '不该在工具未完成时提前流式'}
+                yield _done()
+
+        prov = _SequentialToolProvider()
+
+        def fake_executor(name, args):
+            calls_made.append(name)
+            return json.dumps({'ok': True, 'id': 99, 'title': '草稿标题'}), {'action': 'draft' if name == 'create_draft' else 'search', 'content': 'x'}
+
+        monkeypatch.setattr('backend.services.companion.llm.understanding.chat._provider', lambda u, p=None: prov)
+        monkeypatch.setattr('backend.services.agent.models.resolve_role_provider', lambda u, role, provider=None: prov)
+        # run_deep_chat 在函数内 import build_agent_tool_executor，patch 源头模块
+        import backend.services.agent.tools as tools_mod
+        monkeypatch.setattr(tools_mod, 'build_agent_tool_executor', lambda *a, **k: fake_executor)
+        monkeypatch.setattr(tools_mod, 'tool_specs_for_turn', lambda *a, **k: [
+            {'type': 'function', 'function': {'name': 'search_records', 'parameters': {'type': 'object'}}},
+            {'type': 'function', 'function': {'name': 'create_draft', 'parameters': {'type': 'object'}}},
+        ])
+
+        uid = test_user['id']
+        _enable_companion(uid)
+        res = chat_general(uid, '帮我根据过去的记录写一份年终总结草稿', mode='chat', provider=prov, on_event=lambda e: None)
+        assert calls_made == ['search_records', 'create_draft']
+        assert prov.stream_kwargs == []
+        assert res['answer'] == '已经整理好年终草稿并放到草稿箱了，你可以去检查发布。'
+
+    def test_final_stream_after_tool_budget_passes_tool_choice_none(self, test_user):
+        from backend.services.companion.llm.understanding.chat import _run_tool_chat_loop
+
+        class _EndlessToolProvider:
+            SUPPORTS_CHAT_TOOLS = True
+
+            def __init__(self):
+                self.stream_kwargs = None
+
+            def chat_messages(self, messages, **kwargs):
+                i = len(kwargs.get('tools') or [])
+                return {'text': '', 'tool_calls': [{
+                    'id': f'call_{i}_{len(messages)}', 'type': 'function',
+                    'function': {'name': 'search_records', 'arguments': json.dumps({'query': str(len(messages))})},
+                }], 'tokens_used': 5}
+
+            def chat_messages_stream(self, messages, **kwargs):
+                self.stream_kwargs = kwargs
+                yield {'type': 'delta', 'text': '查完了，下面是总结。'}
+                yield _done()
+
+        prov = _EndlessToolProvider()
+        payload, _ = _run_tool_chat_loop(
+            prov, [{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': '查一下'}],
+            'sys', 0.8, 2000, 'low',
+            lambda name, args: ('{"ok": true}', None), {}, max_rounds=2,
+            on_delta=lambda t: None, on_event=None,
+        )
+        assert payload['reply'] == '查完了，下面是总结。'
+        assert prov.stream_kwargs.get('tool_choice') == 'none'
+        assert prov.stream_kwargs.get('tools')

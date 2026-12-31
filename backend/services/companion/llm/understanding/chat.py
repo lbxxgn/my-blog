@@ -373,8 +373,26 @@ def _overlap_tail(base_text, next_text):
     return next_text
 
 
+def _call_tool_kwargs(func, tools=None, tool_choice=None):
+    """只在被调函数签名支持时传 tools / tool_choice，兼容不接收这些参数的旧测试桩。"""
+    import inspect
+    out = {}
+    if not tools or func is None:
+        return out
+    try:
+        params = inspect.signature(func).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if 'tools' in params or has_var_kw:
+            out['tools'] = tools
+        if tool_choice and ('tool_choice' in params or has_var_kw):
+            out['tool_choice'] = tool_choice
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
 def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinking_level,
-                           sections, results, on_delta=None, on_status=None):
+                           sections, results, on_delta=None, on_status=None, tools=None, tool_choice=None):
     """真流式收尾：触顶自动续写、断流从断点恢复并去重重叠前缀；失败也保留已生成内容。"""
     import logging
     from backend.services.agent import vision as _vis
@@ -405,11 +423,16 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
                 on_delta(visible[len(emitted):])
             emitted = visible
 
+    stream_tool_kwargs = _call_tool_kwargs(provider.chat_messages_stream, tools, tool_choice)
+
+    def fallback_msgs():
+        return base_msgs if stream_tool_kwargs.get('tool_choice') == 'none' else _direct_answer_messages(base_msgs)
+
     while True:
         if committed:
             req_msgs = _continuation_messages(base_msgs, committed)
         else:
-            req_msgs = _direct_answer_messages(base_msgs) if direct_retry else base_msgs
+            req_msgs = fallback_msgs() if direct_retry else base_msgs
         round_text = ''
         skip_n = 0 if not committed else None
         stream_usage = {}
@@ -417,7 +440,7 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
         try:
             for ev in provider.chat_messages_stream(
                     req_msgs, temperature=temperature, max_tokens=active_max_tokens,
-                    thinking_level=active_thinking):
+                    thinking_level=active_thinking, **stream_tool_kwargs):
                 if not isinstance(ev, dict):
                     continue
                 if ev.get('type') == 'delta' and ev.get('text'):
@@ -493,8 +516,9 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
     raw_text = committed
     if not raw_text.strip():
         retry = provider.chat_messages(
-            _direct_answer_messages(base_msgs), temperature=temperature,
+            fallback_msgs(), temperature=temperature,
             max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off',
+            **_call_tool_kwargs(getattr(provider, 'chat_messages', None), tools, tool_choice),
         )
         results.append(retry)
         retry_text = retry.get('text') or ''
@@ -510,8 +534,9 @@ def _run_stream_completion(provider, call_msgs, temperature, max_tokens, thinkin
     payload = _chat_payload_from_raw(raw_text, sections)
     if payload is None:
         retry = provider.chat_messages(
-            _direct_answer_messages(base_msgs), temperature=temperature,
+            fallback_msgs(), temperature=temperature,
             max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off',
+            **_call_tool_kwargs(getattr(provider, 'chat_messages', None), tools, tool_choice),
         )
         results.append(retry)
         payload = _chat_payload_from_raw(retry.get('text'), sections)
@@ -680,16 +705,19 @@ def _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit,
 
 
 def _stream_answer_from_messages(provider, call_msgs, temperature, max_tokens, thinking_level,
-                                 sections, results, on_delta=None, on_status=None):
+                                 sections, results, on_delta=None, on_status=None, tools=None, tool_choice=None):
     """工具循环后的流式收尾；返回 (payload, emitted_bool)，部分保留时 payload.partial=True。"""
     if callable(getattr(provider, 'chat_messages_stream', None)):
         return _run_stream_completion(
             provider, call_msgs, temperature, max_tokens, thinking_level,
             sections, results, on_delta=on_delta, on_status=on_status,
+            tools=tools, tool_choice=tool_choice,
         )
+    msg_list = call_msgs if tool_choice == 'none' else _direct_answer_messages(call_msgs)
     retry = provider.chat_messages(
-        _direct_answer_messages(call_msgs), temperature=temperature,
+        msg_list, temperature=temperature,
         max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off',
+        **_call_tool_kwargs(provider.chat_messages, tools, tool_choice),
     )
     results.append(retry)
     text = retry.get('text') or ''
@@ -709,10 +737,11 @@ def _stream_answer_from_messages(provider, call_msgs, temperature, max_tokens, t
 
 
 def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_tokens,
-                        thinking_level, tool_executor, sections, max_rounds=3,
+                        thinking_level, tool_executor, sections, max_rounds=4,
                         on_delta=None, on_event=None):
-    """有界工具调用循环：最多 max_rounds 轮工具决策，执行工具实时发步骤状态，收尾优先真流式输出。
+    """多轮工具调用循环：让模型把查资料/读全文/写草稿等连续步骤做完，再统一流式收尾正文。
 
+    不再在第 1 轮工具后删掉 tools 强行收尾（那会让还想调工具的模型吐出空正文）。
     返回 (payload, merged_usage) 或 None（Provider 不支持 tools 参数时返回 None 走原路径兜底）。
     """
     import logging
@@ -729,41 +758,18 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
     recalled_ids = []
     tool_audit = []
     executed_keys = set()
-    executed_any_tool = False
     tool_specs = sections.get('tool_specs') or CHAT_MEMORY_TOOL_SPECS
     injected_tool_images = 0
 
-    def _streamable_round(round_idx):
-        return (
-            on_delta is not None
-            and executed_any_tool
-            and round_idx <= max_rounds
-            and callable(getattr(provider, 'chat_messages_stream', None))
-            and not sections.get('_vision_disabled_runtime')
-        )
-
-    for round_idx in range(max_rounds + 2):
-        if _streamable_round(round_idx):
-            if callable(on_event):
-                on_event({'type': 'status', 'text': '正在把查到的内容组织成回答…'})
-            payload, emitted = _stream_answer_from_messages(
-                provider, call_msgs, temperature, max_tokens, thinking_level,
-                sections, results, on_delta=on_delta, on_status=on_event,
-            )
-            payload['_streamed_emitted'] = emitted
-            return _attach_tool_payload_meta(
-                payload, memory_actions, tool_actions, tool_audit, recalled_ids,
-            ), merge_usage(results)
-
-        tools_param = tool_specs if round_idx < max_rounds else None
+    for round_idx in range(max_rounds):
         from backend.services.agent.vision import (
             looks_like_vision_rejection, messages_have_images, strip_images_from_messages,
         )
         while True:
             try:
                 kwargs = dict(temperature=temperature, max_tokens=max_tokens, thinking_level=thinking_level)
-                if tools_param:
-                    kwargs['tools'] = tools_param
+                if tool_specs:
+                    kwargs['tools'] = tool_specs
                 result = provider.chat_messages(call_msgs, **kwargs)
                 break
             except TypeError as exc:
@@ -780,7 +786,7 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                     if callable(on_event):
                         on_event({'type': 'status', 'text': '当前模型接口未接受图片，改用文字方式继续…'})
                     continue
-                if round_idx == 0 and not executed_any_tool:
+                if round_idx == 0:
                     logger.warning('工具模式首轮调用失败，回退普通多轮: %s', exc)
                     return None
                 raise
@@ -796,14 +802,26 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                     temperature, max_tokens, thinking_level)
                 cont_partial = cont_finish == 'length'
             payload = _chat_payload_from_raw(raw_reply, sections)
-            if payload is None:
-                break
-            if cont_partial:
-                payload['partial'] = True
-            _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
-            return payload, merge_usage(results)
+            if payload is not None:
+                if cont_partial:
+                    payload['partial'] = True
+                _attach_tool_payload_meta(payload, memory_actions, tool_actions, tool_audit, recalled_ids)
+                return payload, merge_usage(results)
+            logger.info('工具循环第 %s 轮返回空正文且无工具调用，转 tool_choice=none 收尾', round_idx + 1)
+            break
 
-        if round_idx >= max_rounds:
+        # 全部工具参数与已执行过的完全一致：模型在原地打转，直接收尾，不再重复执行
+        batch = tool_calls[:4]
+
+        def _tc_key(tc):
+            fn = tc.get('function') or {}
+            raw = fn.get('arguments')
+            arg_text = raw if isinstance(raw, str) else json.dumps(raw or {}, ensure_ascii=False)
+            return (str(fn.get('name') or ''), arg_text.strip())
+
+        all_dup = bool(batch) and all(_tc_key(tc) in executed_keys for tc in batch)
+        if all_dup and batch:
+            logger.info('模型重复请求相同工具，停止工具循环进入最终收尾')
             break
 
         assistant_msg = {
@@ -814,7 +832,7 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         if result.get('reasoning_content'):
             assistant_msg['reasoning_content'] = result['reasoning_content']
         tool_messages = []
-        for idx, tc in enumerate(tool_calls[:4]):
+        for idx, tc in enumerate(batch):
             fn = tc.get('function') or {}
             name = str(fn.get('name') or '')
             args_str = fn.get('arguments') if isinstance(fn.get('arguments'), str) else json.dumps(fn.get('arguments') or {}, ensure_ascii=False)
@@ -842,7 +860,6 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                 out_str = json.dumps(out_str, ensure_ascii=False)
                 summary = _tool_trace_summary(name, out_str, record)
             ok_flag = _tool_out_ok(out_str)
-            executed_any_tool = True
             tool_audit.append({
                 'name': name, 'arguments': args_str[:300], 'ok': ok_flag,
                 'summary': summary,
@@ -882,13 +899,14 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
                 if callable(on_event):
                     on_event({'type': 'status', 'text': f'正在看你提到的 {len(take)} 张图片…'})
 
-    # 工具循环未产出文本或超预算仍要工具：做一次无工具纯文本收尾（优先真流式）
-    if on_delta is not None and executed_any_tool and callable(getattr(provider, 'chat_messages_stream', None)):
+    # 收尾：保留 tools 定义但 tool_choice='none'，模型模板一致且被强制输出正文
+    if on_delta is not None and callable(getattr(provider, 'chat_messages_stream', None)):
         if callable(on_event):
             on_event({'type': 'status', 'text': '正在整理回答…'})
         payload, emitted = _stream_answer_from_messages(
             provider, call_msgs, temperature, max_tokens, thinking_level,
             sections, results, on_delta=on_delta, on_status=on_event,
+            tools=tool_specs, tool_choice='none',
         )
         payload['_streamed_emitted'] = emitted
         return _attach_tool_payload_meta(
@@ -896,8 +914,9 @@ def _run_tool_chat_loop(provider, messages, system_prompt, temperature, max_toke
         ), merge_usage(results)
 
     fallback_result = provider.chat_messages(
-        _direct_answer_messages(call_msgs), temperature=temperature,
-        max_tokens=_boosted_max_tokens(max_tokens), thinking_level='off')
+        call_msgs, temperature=temperature, max_tokens=max_tokens,
+        thinking_level=thinking_level,
+        **_call_tool_kwargs(provider.chat_messages, tool_specs, 'none'))
     results.append(fallback_result)
     raw_fallback = fallback_result.get('text')
     cont_partial = False

@@ -98,10 +98,10 @@ class TestStreamingToolExperience:
         assert delta_joined == res['answer']
         assert '[[sources' not in delta_joined
 
-        # 首轮工具决策走非流式（1 次），工具后收尾走真流式（1 次），没有二次重复生成
-        assert len(prov.nonstream_calls) == 1
+        # 首轮工具后至少再给一轮工具决策确认是否还有后续步骤（同工具重复时 2 次后收尾），收尾走真流式且禁止再调工具
+        assert len(prov.nonstream_calls) == 2
         assert len(prov.stream_calls) == 1
-        assert 'tools' not in prov.stream_calls[0][1]
+        assert prov.stream_calls[0][1].get('tool_choice') == 'none'
 
         last_asst = [m for m in res['messages'] if m['role'] == 'assistant'][-1]
         assert last_asst['meta']['tool_trace'] and last_asst['meta']['tool_trace'][0]['summary']
