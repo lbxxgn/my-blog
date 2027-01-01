@@ -475,22 +475,27 @@ FILE_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 引用判定时视为“图片主文件后缀”的范围（用于反推 HDR 母版所属的主文件）
+_IMAGE_MAIN_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif', '.bmp', '.gif', '.tiff')
 
-def collect_referenced_file_names(conn=None):
+
+def collect_referenced_file_names(conn=None, exclude_tables=None):
     """收集数据库所有表中出现过的图片文件名（覆盖正文、草稿、修订、卡片、批注、设置等）。
 
     不只看 posts.content：草稿和修订历史里也引用着图片，删掉对应文件会导致
-    恢复草稿/回滚修订时图片 404。
+    恢复草稿/回滚修订时图片 404。``exclude_tables`` 可排除某些表（如仅看非
+    optimized_images 的业务引用，用于判断失效优化记录的文件是否仍被正文引用）。
     """
     own = conn is None
     if own:
         conn = get_db_connection()
+    excluded = set(exclude_tables or ())
     try:
         tables = [
             row[0] for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall()
-            if not row[0].startswith('posts_fts')
+            if not row[0].startswith('posts_fts') and row[0] not in excluded
         ]
         names = set()
         for table in tables:
@@ -505,10 +510,26 @@ def collect_referenced_file_names(conn=None):
             conn.close()
 
 
+def is_protected_master_file(filename, referenced_names):
+    """HDR 母版 ``xxx-hdr.heic`` 只在磁盘上按命名约定存在，数据库仅记录兼容版主文件。
+
+    若其主文件（去掉 ``-hdr`` 后缀的任意图片后缀）仍被引用，母版必须一并保留，
+    否则会被误判为无引用孤儿删掉。
+    """
+    name = str(filename or '')
+    dot = name.rfind('.')
+    if dot <= 0:
+        return False
+    stem = name[:dot]
+    if not stem.endswith('-hdr') or len(stem) <= 4:
+        return False
+    base = stem[:-4]
+    return any(f'{base}{ext}' in referenced_names for ext in _IMAGE_MAIN_EXTS)
+
+
 def find_orphan_uploads(conn=None, upload_folder=None):
-    """返回 uploads 下没有任何数据库引用的文件列表与统计。"""
+    """返回 uploads 下没有任何数据库引用的文件列表与统计（保护 HDR 母版）。"""
     from backend.config import UPLOAD_FOLDER
-    from pathlib import Path
 
     names = collect_referenced_file_names(conn)
     root = Path(upload_folder or UPLOAD_FOLDER)
@@ -526,12 +547,15 @@ def find_orphan_uploads(conn=None, upload_folder=None):
             if skip_gitkeep and p.name == '.gitkeep':
                 continue
             total_files += 1
-            if p.name not in names:
-                try:
-                    size = p.stat().st_size
-                except OSError:
-                    size = 0
-                orphans.append({'path': str(p), 'rel': str(p.relative_to(root)), 'size': size})
+            if p.name in names:
+                continue
+            if is_protected_master_file(p.name, names):
+                continue
+            try:
+                size = p.stat().st_size
+            except OSError:
+                size = 0
+            orphans.append({'path': str(p), 'rel': str(p.relative_to(root)), 'size': size})
 
     for sub in dirs:
         _scan(root / sub)
@@ -546,11 +570,9 @@ def find_orphan_uploads(conn=None, upload_folder=None):
     }
 
 
-def cleanup_orphan_uploads(dry_run=True, upload_folder=None):
+def cleanup_orphan_uploads(dry_run=True, upload_folder=None, conn=None):
     """清理 uploads 下无引用的孤儿文件；dry_run=True 时只返回清单不删除。"""
-    from pathlib import Path
-
-    report = find_orphan_uploads(upload_folder=upload_folder)
+    report = find_orphan_uploads(conn=conn, upload_folder=upload_folder)
     deleted = []
     if not dry_run:
         for item in report['orphans']:

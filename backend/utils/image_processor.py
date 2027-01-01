@@ -6,22 +6,19 @@
 
 import os
 from pathlib import Path
-from PIL import Image, ImageOps
+from PIL import Image
 import hashlib
-from typing import Tuple, Optional
+from typing import Optional
 import logging
 
 logger = logging.getLogger(__name__)
 
 # 配置
-IMAGE_QUALITY = 85  # JPEG/WEBP 质量
-MAX_WIDTH = 2560  # 最大宽度
-MAX_HEIGHT = 1440  # 最大高度
+IMAGE_QUALITY = 85  # WebP 压缩质量
 
-# 图片尺寸定义：按宽度分档（像素）。只限制宽度，高度按原图比例缩放，
-# 避免竖图被固定的高度上限压得过窄（600x400 的外框会把 1170x2532 的
-# 手机截图缩成 185px 宽，高分屏上显示发虚）。thumbnail 额外保留高度上限，
-# 用于需要小方图的场景。
+# 图片尺寸定义：按宽度分档（像素）。只限制宽度，高度按原图比例缩放（不放大），
+# 避免竖图被固定高度上限压窄（旧 600x400 外框曾把 1170x2532 手机截图压成 185px 宽）。
+# thumbnail 额外保留高度上限，仅供灯箱缩略图条等小方图场景。
 IMAGE_SIZES = {
     'thumbnail': (300, 300),
     'medium': (720, None),
@@ -75,59 +72,6 @@ def get_image_hash(image_path: str) -> str:
     return hash_md5.hexdigest()
 
 
-def optimize_image(image_path: str, output_path: Optional[str] = None) -> Tuple[bool, str]:
-    """
-    优化图片：压缩并转换为WebP格式
-
-    Args:
-        image_path: 原始图片路径
-        output_path: 输出路径（如果为None，则覆盖原文件）
-
-    Returns:
-        (成功状态, 消息)
-    """
-    try:
-        # 如果没有指定输出路径，生成新路径
-        if output_path is None:
-            path = Path(image_path)
-            output_path = str(path.parent / f"{path.stem}_optimized{path.suffix}")
-
-        # 打开图片
-        with Image.open(image_path) as img:
-            # 转换为RGB（如果需要）
-            if img.mode in ('RGBA', 'P', 'LA', 'LA'):
-                # 创建白色背景
-                background = Image.new('RGB', img.size, (255, 255, 255))
-                if img.mode == 'P':
-                    img = img.convert('RGBA')
-                background.paste(img, mask=img.split()[-1] if img.mode in ('RGBA', 'LA') else None)
-                img = background
-                img = img.convert('RGB')
-            elif img.mode != 'RGB':
-                img = img.convert('RGB')
-
-            # 调整大小（如果需要）
-            if img.width > MAX_WIDTH or img.height > MAX_HEIGHT:
-                img.thumbnail((MAX_WIDTH, MAX_HEIGHT), Image.Resampling.LANCZOS)
-
-            # 保存为WebP格式
-            img.save(output_path, 'WEBP', quality=IMAGE_QUALITY, method=6)
-
-            # 计算压缩率
-            original_size = os.path.getsize(image_path)
-            optimized_size = os.path.getsize(output_path)
-            compression_ratio = (1 - optimized_size / original_size) * 100
-
-            logger.info(f'Image optimized: {image_path} -> {output_path}')
-            logger.info(f'Size: {original_size} -> {optimized_size} ({compression_ratio:.1f}% reduction)')
-
-            return True, output_path
-
-    except Exception as e:
-        logger.error(f'Error optimizing image {image_path}: {e}')
-        return False, str(e)
-
-
 def generate_image_sizes(image_path: str, output_dir: str) -> dict:
     """
     生成多种尺寸的图片
@@ -139,10 +83,11 @@ def generate_image_sizes(image_path: str, output_dir: str) -> dict:
     Returns:
         dict: 各尺寸图片的路径
         {
-            'thumbnail': 'path/to/thumbnail.webp',
-            'medium': 'path/to/medium.webp',
-            'large': 'path/to/large.webp',
-            'original': 'path/to/original.webp'
+            'original': '原图路径',
+            'thumbnail': 'path/to/thumbnail.webp',   # 最大 300x300
+            'medium': 'path/to/medium.webp',         # 最大宽 720
+            'large': 'path/to/large.webp',           # 最大宽 1280
+            'feed': 'path/to/feed.webp',             # 最大宽 1920
         }
     """
     try:
@@ -208,41 +153,6 @@ def generate_image_sizes(image_path: str, output_dir: str) -> dict:
             'large': None,
             'feed': None,
         }
-
-
-def create_thumbnail(image_path: str, size: Tuple[int, int] = (150, 150)) -> str:
-    """
-    创建缩略图
-
-    Args:
-        image_path: 原始图片路径
-        size: 缩略图尺寸 (宽, 高)
-
-    Returns:
-        str: 缩略图路径
-    """
-    try:
-        path = Path(image_path)
-        thumbnail_path = path.parent / f"{path.stem}_thumb.webp"
-
-        with Image.open(image_path) as img:
-            # 转换为RGB
-            if img.mode != 'RGB':
-                img = img.convert('RGB')
-
-            # 创建缩略图（使用智能裁剪）
-            img.thumbnail(size, Image.Resampling.LANCZOS)
-
-            # 如果图片是方形的，居中裁剪
-            if img.width == img.height:
-                img = ImageOps.fit(img, size, Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-
-            img.save(thumbnail_path, 'WEBP', quality=IMAGE_QUALITY)
-            return str(thumbnail_path)
-
-    except Exception as e:
-        logger.error(f'Error creating thumbnail: {e}')
-        return image_path  # 失败时返回原路径
 
 
 def get_image_info(image_path: str) -> dict:
