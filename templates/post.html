@@ -168,9 +168,9 @@
     </div>
     {% endif %}
     {% if kb_tree %}
-    <!-- 沉淀到知识库（仅登录用户） -->
+    <!-- 沉淀到知识库（仅登录用户且公开文章；非公开内容进入共享知识库会绕过访问控制） -->
     <div class="precipitate-section post-ai-actions"{% if post.type == 'note' %} style="display:none;"{% endif %}>
-        <button type="button" class="btn btn-sm precipitate-btn" id="precipitate-btn" aria-label="沉淀到知识库" title="沉淀到知识库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M8.5 8.5L12 12l3.5-3.5"/><path d="M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"/></svg><span class="action-btn-label">沉淀到知识库</span></button>
+        <button type="button" class="btn btn-sm precipitate-btn" id="precipitate-btn" aria-label="沉淀到知识库" title="沉淀到知识库"{% if (post.access_level or 'public') != 'public' %} style="display:none;"{% endif %}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M8.5 8.5L12 12l3.5-3.5"/><path d="M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"/></svg><span class="action-btn-label">沉淀到知识库</span></button>
         <button type="button" class="btn btn-sm mentor-btn" id="mentor-btn" aria-label="导师点评" title="导师点评"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-1.9 4.6-4.1 1.4 1.9-4.6z"/></svg><span class="action-btn-label">导师点评</span></button>
         <div class="precipitate-modal u-hidden" id="mentor-modal" role="dialog" aria-modal="true" aria-labelledby="mentor-modal-title">
             <div class="precipitate-modal-content mentor-modal-content">

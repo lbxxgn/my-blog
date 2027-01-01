@@ -24,18 +24,30 @@ def _allow_private():
     return os.environ.get('AI_ALLOW_PRIVATE_BASE_URLS', '').lower() in ('true', '1', 'yes')
 
 
+# RFC 6598 运营商级 NAT 共享地址段：常被 Tailscale 组网及云厂商内部服务/元数据使用。
+# Python 的 ipaddress 对其 is_private=False、is_global=False，单纯黑名单 is_private 会漏放。
+_CGNAT_NETWORK = ipaddress.ip_network('100.64.0.0/10')
+
+
 def _is_blocked_ip(ip, allow_private):
-    # 链路本地（含云元数据 169.254.169.254）与未指定地址始终禁止
-    if ip.is_link_local or ip.is_unspecified:
+    # IPv4 映射的 IPv6 地址（如 ::ffff:127.0.0.1）统一按内嵌 IPv4 复查
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    if mapped is not None:
+        ip = mapped
+
+    # 链路本地（含云元数据 169.254.169.254）、未指定地址、组播、CGNAT 共享地址段始终禁止
+    if (
+        ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or (ip.version == 4 and ip in _CGNAT_NETWORK)
+    ):
         return True
     if allow_private:
-        return False
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_reserved
-        or ip.is_multicast
-    )
+        # 仅放开 RFC1918 私网与回环（自建内网模型场景），其余保留地址仍拒绝
+        return not (ip.is_private or ip.is_loopback)
+    # 默认仅允许全球单播可达地址（同时排除私网、回环、保留文档段、基准测试段等非公网地址）
+    return not ip.is_global
 
 
 def validate_ai_base_url(base_url, allow_private=None):

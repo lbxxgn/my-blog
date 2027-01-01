@@ -4,14 +4,18 @@
 """
 from functools import wraps
 from flask import session, flash, redirect, url_for, request
-from backend.models import get_user_by_username, get_user_by_id, get_post_by_id
+from backend.models import get_user_by_id, get_post_by_id
 
 
 def _load_session_user():
-    """从数据库加载当前 session 用户，并把角色等可变字段同步回 session。"""
+    """从数据库按 user_id 加载当前 session 用户，并把角色等可变字段同步回 session。
+
+    只按不可变的 user_id 定位账号：若用户改名后旧 username 被新账号占用，
+    旧 session 绝不能被映射到新账号上。
+    """
     if session.get('user_id') is None:
         return None
-    user = get_user_by_username(session.get('username')) or get_user_by_id(session.get('user_id'))
+    user = get_user_by_id(session.get('user_id'))
     if user:
         session['user_id'] = user['id']
         session['username'] = user['username']
@@ -42,33 +46,58 @@ def login_required(f):
 
 def api_key_required(f):
     """
-    API密钥认证装饰器（适用于无CSRF保护的API端点）
+    API 密钥认证装饰器（用于在全局豁免 CSRF 的跨端 API）。
 
-    优先使用已登录的session，否则校验 X-API-Key 请求头。
-    认证失败返回401 JSON。
+    - 显式携带 X-API-Key：只按 API Key 认证（不被 session 覆盖，也不回退 session），
+      同时校验 Key 所属用户存在且未被停用；
+    - 未携带 X-API-Key：回退已登录 session，但必须通过 CSRF 校验
+      （这些路由本身豁免了全局 CSRF，不能允许无 token 的跨站 session 写入）。
+
+    认证失败返回 401/403 JSON。
     """
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        from flask import g, jsonify
+        from flask import current_app, g, jsonify
 
-        if 'user_id' in session:
+        api_key = request.headers.get('X-API-Key')
+        if api_key:
+            from backend.models import get_user_by_id, validate_api_key
+
+            user_id = validate_api_key(api_key)
+            if not user_id:
+                return jsonify({'success': False, 'error': 'Invalid or missing API key'}), 401
+            user = get_user_by_id(user_id)
+            if not user or not user.get('is_active', 1):
+                return jsonify({'success': False, 'error': 'Invalid or missing API key'}), 401
+            g.user_id = user['id']
+            return f(*args, **kwargs)
+
+        if session.get('user_id') is not None:
             user = _load_session_user()
             if not user or not user.get('is_active', 1):
                 session.clear()
                 return jsonify({'success': False, 'error': '登录已过期，请重新登录'}), 401
+
+            csrf_methods = current_app.config.get('WTF_CSRF_METHODS', {'POST', 'PUT', 'PATCH', 'DELETE'})
+            if current_app.config.get('WTF_CSRF_ENABLED', True) and request.method in csrf_methods:
+                from flask_wtf.csrf import validate_csrf
+                from wtforms.validators import ValidationError
+
+                csrf = current_app.extensions.get('csrf')
+                token = csrf._get_csrf_token() if csrf is not None else (
+                    request.form.get('csrf_token')
+                    or request.headers.get('X-CSRFToken')
+                    or request.headers.get('X-CSRF-Token')
+                )
+                try:
+                    validate_csrf(token)
+                except ValidationError:
+                    return jsonify({'success': False, 'error': 'CSRF token missing or invalid'}), 403
+
             g.user_id = user['id']
             return f(*args, **kwargs)
 
-        from backend.models import validate_api_key
-
-        api_key = request.headers.get('X-API-Key')
-        user_id = validate_api_key(api_key)
-
-        if not user_id:
-            return jsonify({'success': False, 'error': 'Invalid or missing API key'}), 401
-
-        g.user_id = user_id
-        return f(*args, **kwargs)
+        return jsonify({'success': False, 'error': 'Invalid or missing API key'}), 401
 
     return decorated_function
 

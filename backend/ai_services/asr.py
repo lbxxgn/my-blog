@@ -12,12 +12,20 @@ DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1'
 
 
 def get_asr_config(user_id):
-    """获取用户的 ASR 配置：优先专用 asr_base_url / asr_model，回落当前 AI 供应商配置。"""
-    from backend.models import get_companion_settings, get_user_ai_config
+    """获取用户的 ASR 配置：优先专用 asr_base_url / asr_model，回落当前 AI 供应商配置。
+
+    注意 ``asr_base_url`` / ``asr_model`` 由智能体偏好（``get_agent_preferences``）读写，
+    此前误用不含这两列的 ``get_companion_settings`` 读取，导致自定义 ASR 设置从未生效。
+    """
+    from backend.models import get_user_ai_config
+    from backend.models.agent_platform import get_agent_preferences
 
     config = get_user_ai_config(user_id) or {}
-    prefs = get_companion_settings(user_id) or {}
-    base_url = (prefs.get('asr_base_url') or '').strip() or (config.get('ai_base_url') or '').strip()
+    prefs = get_agent_preferences(user_id) or {}
+    # 个人 asr_base_url 仅在持有本人个人密钥时生效；使用全局共享密钥时必须走官方供应商地址
+    allow_personal_url = config.get('ai_api_key_source') == 'personal'
+    personal_asr_url = (prefs.get('asr_base_url') or '').strip() if allow_personal_url else ''
+    base_url = personal_asr_url or (config.get('ai_base_url') or '').strip()
     provider_id = (config.get('ai_provider') or '').strip().lower()
     if not base_url:
         if provider_id == 'dashscope':

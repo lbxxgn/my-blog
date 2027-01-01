@@ -264,11 +264,15 @@ def delete_user(user_id):
 
 def get_user_ai_config(user_id):
     """
-    获取用户当前生效的 AI 配置。
+    获取用户当前生效的运行期 AI 配置。
 
-    模型与 Base URL 来自 ``users`` 表的选择；API 密钥优先使用个人覆盖密钥，
-    个人未配置时自动使用供应商目录（``ai_providers.api_key``）上的密钥。
-    返回的 ``ai_api_key`` 为解密后的运行期密钥，禁止直接渲染到页面。
+    API 密钥优先使用个人覆盖密钥，个人未配置时自动使用供应商目录
+    （``ai_providers.api_key``）上的共享密钥。返回的 ``ai_api_key`` 为解密后的
+    运行期密钥，禁止直接渲染到页面。
+
+    安全约束：个人 ``ai_base_url`` 只在使用本人个人密钥时生效；使用系统共享密钥时
+    ``ai_base_url`` 固定为 None（回退供应商目录官方地址），防止把全局密钥随 Authorization
+    头发往用户自定义地址（凭证外泄）。界面回填请使用 ``ai_saved_base_url``。
     """
     with get_db_context() as conn:
         row = conn.execute(
@@ -306,8 +310,10 @@ def get_user_ai_config(user_id):
         ),
         'ai_provider': provider_slug,
         'ai_api_key': effective_key,
+        'ai_api_key_source': 'personal' if personal_key else ('provider' if effective_key else ''),
         'ai_model': row['ai_model'] or 'qwen-turbo',
-        'ai_base_url': row['ai_base_url'],
+        'ai_base_url': (row['ai_base_url'] if personal_key else None),
+        'ai_saved_base_url': row['ai_base_url'],
     }
 
 

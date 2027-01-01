@@ -43,10 +43,12 @@ def api_posts_cursor():
     返回:
         JSON 格式，包含 posts, next_cursor, has_more
     """
-    # 构建缓存key
+    # 先规范化参数再构建缓存 key，避免任意非法 per_page 生成无限缓存键绕过缓存直查 DB
     cursor_time = request.args.get('cursor', '')
     per_page = request.args.get('per_page', 20, type=int)
     category_id = request.args.get('category_id', '')
+    if per_page not in [10, 20, 40, 80]:
+        per_page = 20
     cache_key = f"api_posts_{cursor_time}_{per_page}_{category_id}"
 
     # 尝试从缓存获取
@@ -54,10 +56,6 @@ def api_posts_cursor():
     cached_result = cache.get(cache_key)
     if cached_result is not None:
         return jsonify(cached_result)
-
-    # 验证 per_page
-    if per_page not in [10, 20, 40, 80]:
-        per_page = 20
 
     # 使用游标分页
     posts_data = get_all_posts_cursor(

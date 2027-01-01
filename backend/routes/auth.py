@@ -235,9 +235,9 @@ def change_password():
             flash(error_msg, 'error')
             return render_template('change_password.html', passkeys=[_serialize_passkey(item) for item in get_user_passkeys(session['user_id'])], passkey_context=_passkey_context())
 
-        # 验证当前密码
-        user = get_user_by_username(session['username'])
-        if not check_password_hash(user['password_hash'], current_password):
+        # 验证当前密码（按 session user_id 定位账号，避免用户名变更/重用导致串号）
+        user = get_user_by_id(session['user_id'])
+        if not user or not check_password_hash(user['password_hash'], current_password):
             flash('当前密码错误', 'error')
             return render_template('change_password.html')
 

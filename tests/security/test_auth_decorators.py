@@ -297,12 +297,18 @@ class TestApiKeyRequired:
         assert response.status_code == 401
         assert response.get_json()['success'] is False
 
-    def test_session_takes_precedence_over_header(self, client, test_admin_user):
+    def test_explicit_api_key_takes_precedence_over_session(self, client, test_admin_user):
+        from backend.models import generate_api_key
+
         _login_as(client, test_admin_user)
+        # 显式携带无效 Key 时不回退 session，直接拒绝
+        bad = client.get('/_t/api-key', headers={'X-API-Key': 'irrelevant'})
+        assert bad.status_code == 401
 
-        response = client.get('/_t/api-key', headers={'X-API-Key': 'irrelevant'})
-
-        assert response.status_code == 200
+        # 显式携带有效 Key 时按 Key 所属身份放行
+        api_key = generate_api_key(test_admin_user['id'])
+        ok = client.get('/_t/api-key', headers={'X-API-Key': api_key})
+        assert ok.status_code == 200
 
 
 class TestGetCurrentUser:

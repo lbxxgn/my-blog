@@ -55,7 +55,7 @@ def ai_settings():
             'ai_tag_generation_enabled': bool(runtime_config.get('ai_tag_generation_enabled', True)),
             'ai_provider': runtime_config.get('ai_provider') or 'dashscope',
             'ai_model': runtime_config.get('ai_model') or '',
-            'ai_base_url': runtime_config.get('ai_base_url') or '',
+            'ai_base_url': runtime_config.get('ai_saved_base_url') or '',
         }
         current_provider = get_provider(ai_config_public['ai_provider']) or {}
         embedding_config = get_embedding_config(user_id)
@@ -143,7 +143,7 @@ def ai_settings():
             if base_url_supplied:
                 base_url = (data.get('ai_base_url') or '').strip()
             else:
-                base_url = (current_config.get('ai_base_url') or '').strip()
+                base_url = (current_config.get('ai_saved_base_url') or '').strip()
 
             if base_url:
                 try:
@@ -223,42 +223,38 @@ def test_ai_config():
         user_id = session.get('user_id')
         form_config = request.get_json(silent=True) or {}
         form_base_url = (form_config.get('ai_base_url') or '').strip()
-
-        if form_base_url:
-            try:
-                validate_ai_base_url(form_base_url)
-            except UnsafeBaseUrlError as e:
-                return jsonify({'success': False, 'message': str(e)}), 400
+        explicit_api_key = (form_config.get('ai_api_key') or '').strip()
 
         saved_config = get_user_ai_config(user_id) or {}
+        provider_slug = form_config.get('ai_provider') or saved_config.get('ai_provider') or 'dashscope'
+        ai_config = {
+            'ai_tag_generation_enabled': True,
+            'ai_provider': provider_slug,
+            'ai_model': (form_config.get('ai_model') or '').strip() or (
+                saved_config.get('ai_model') if provider_slug == saved_config.get('ai_provider') else None
+            ),
+            'ai_api_key': explicit_api_key,
+            'ai_base_url': None,
+        }
 
-        if form_config.get('ai_api_key') or form_config.get('ai_provider'):
-            provider_slug = form_config.get('ai_provider') or saved_config.get('ai_provider') or 'dashscope'
-            api_key = (form_config.get('ai_api_key') or '').strip()
-            if not api_key:
-                if provider_slug == saved_config.get('ai_provider'):
-                    # 同一供应商下用户可能有个人覆盖密钥（非空即已保存在 users）
-                    with get_db_context() as conn:
-                        prow = conn.execute(
-                            'SELECT ai_api_key FROM users WHERE id = ?', (user_id,)
-                        ).fetchone()
-                    from backend.utils.secret_box import decrypt_secret
-                    if prow and prow['ai_api_key']:
-                        api_key = decrypt_secret(prow['ai_api_key'])
-                if not api_key:
-                    api_key = get_provider_api_key(provider_slug) or ''
-            ai_config = {
-                'ai_tag_generation_enabled': True,
-                'ai_provider': provider_slug,
-                'ai_api_key': api_key,
-                'ai_model': form_config.get('ai_model') or (
-                    saved_config.get('ai_model') if provider_slug == saved_config.get('ai_provider') else None
-                ),
-                'ai_base_url': form_base_url or None,
-            }
+        if explicit_api_key:
+            # 安全约束：仅在本次显式提供新 API Key 时，才允许搭配本次请求指定的 Base URL
+            # （密钥由调用方本人提供，不存在把系统密钥外发给陌生地址的问题）。
+            if form_base_url:
+                try:
+                    validate_ai_base_url(form_base_url)
+                except UnsafeBaseUrlError as e:
+                    return jsonify({'success': False, 'message': str(e)}), 400
+            ai_config['ai_base_url'] = form_base_url or None
+        elif provider_slug == saved_config.get('ai_provider') and saved_config.get('ai_api_key_source') == 'personal':
+            # 回退到本人已保存的个人密钥：仅使用已保存的个人 Base URL，忽略本次临时改动的地址
+            ai_config['ai_api_key'] = saved_config.get('ai_api_key')
+            ai_config['ai_base_url'] = saved_config.get('ai_base_url')
         else:
-            ai_config = saved_config
-            ai_config['ai_tag_generation_enabled'] = True
+            # 回退到供应商目录共享密钥：强制使用目录官方地址（ai_base_url=None 由 create_provider 回退），
+            # 绝不发往本次请求临时传入的 form_base_url。
+            ai_config['ai_api_key'] = get_provider_api_key(provider_slug) or ''
+            ai_config['ai_base_url'] = None
 
         if not ai_config.get('ai_api_key'):
             return jsonify({
