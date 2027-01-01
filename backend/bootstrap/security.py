@@ -21,12 +21,11 @@ CSRF_EXEMPT_ENDPOINTS = (
     'knowledge_base.plugin_submit',
     'knowledge_base.plugin_validate',
     'mobile.mobile_upload_image',
-    'ai.test_ai_config',
     # 全量备份恢复需要接收超过全局上限的 ZIP：先豁免，视图内提高 body 上限后手动校验 CSRF
     'admin.restore_backup',
     'legacy.plugin_submit',
     'legacy.plugin_validate',
-    # 个人智能体外部速记与语音入口：X-API-Key 或已登录 session（api_key_required 装饰器）
+    # 个人智能体外部速记与语音入口：X-API-Key 免 CSRF；回退 session 时由装饰器强制校验 CSRF
     'agent.api_agent_journal_create',
     'agent.api_agent_voice_upload',
 )

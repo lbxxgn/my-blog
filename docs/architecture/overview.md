@@ -160,7 +160,7 @@ CREATE TABLE users (
     ai_base_url TEXT
 );
 ```
-> `users.ai_provider / ai_api_key / ai_model / ai_base_url` 记录当前用户选择的供应商、模型、Base URL 以及可选的「个人覆盖密钥」（密文存储）。API 密钥默认统一配置在供应商表 `ai_providers.api_key` 上（每个供应商一份），`get_user_ai_config` 在个人密钥为空时自动回退使用供应商密钥。
+> `users.ai_provider / ai_api_key / ai_model / ai_base_url` 记录当前用户选择的供应商、模型、Base URL 以及可选的「个人覆盖密钥」（密文存储）。API 密钥默认统一配置在供应商表 `ai_providers.api_key` 上（每个供应商一份），`get_user_ai_config` 在个人密钥为空时自动回退使用供应商密钥；为防止全局共享密钥随 `Authorization` 头外泄，个人 `ai_base_url` 仅在使用本人个人密钥时作为运行请求地址，使用共享密钥时固定回退供应商目录官方 `base_url`。
 
 #### 文章表 (posts)
 ```sql

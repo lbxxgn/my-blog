@@ -68,7 +68,7 @@ def upload_image():
 @mobile_bp.route('/upload', methods=['POST'])
 @api_key_required
 def mobile_upload_image():
-    """移动端图片上传：session 或 X-API-Key 认证，跳过 CSRF，返回绝对 URL。"""
+    """移动端图片上传：X-API-Key 认证免 CSRF；回退 session 时须校验 CSRF，返回绝对 URL。"""
     try:
         stored = store_image_upload(request.files.get('file'))
     except ImageUploadError as exc:

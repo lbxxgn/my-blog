@@ -428,9 +428,9 @@ GET /admin/export/markdown
 POST /post/{post_id}/precipitate
 ```
 
-**需要认证**: 是
+**需要认证**: 是（仅允许沉淀 `access_level='public'` 的文章；非公开文章返回 403）
 
-将博客文章沉淀为知识库文档，返回新文档的跳转地址。
+将公开博客文章沉淀为当前用户自己的知识库文档（按当前用户 + 来源幂等更新本人副本，不覆盖他人沉淀结果），返回文档 ID 与跳转地址。
 
 **响应示例：**
 ```json
@@ -1400,9 +1400,9 @@ POST /mobile/upload
 Content-Type: multipart/form-data
 ```
 
-**需要认证**: 是（Session 或 `X-API-Key` 请求头）
+**需要认证**: 是（优先 `X-API-Key` 请求头；未带 Key 时回退 Session）
 
-> 注意：此端点已豁免 CSRF 保护，使用 API Key 认证时不受 CSRF 影响
+> 注意：此端点豁免全局自动 CSRF，但使用 `X-API-Key` 认证时免 CSRF；回退 Session 认证时仍需携带有效 CSRF token，且校验 Key 所属用户未被停用。
 
 > 用法约定：返回的 `url` 是相对路径（如 `/static/uploads/images/20260316-abc123.jpg`）。
 > 在 Markdown 正文中引用图片时，必须用图片语法包裹：`![说明](../<完整地址>)`，
@@ -1634,10 +1634,10 @@ GET /api/image/original-url?hash={abc123}
 |---|---|---|
 | GET | `/api/agent/overview` | 登录 session。返回 `{prefs, fast_model, reason_model, asr, goals, reminders, scheduled_tasks, companion:{enabled, proactive_enabled, persona_prompt, chat_model, preferred_name, about_user, vision_enabled(PR #66)}, run_summary, recent_runs, companion_enabled, migration_pending}` |
 | GET | `/api/agent/journal` | `@api_key_required`（session 或 `X-API-Key`）。query：`date` 或 `start_date`/`end_date`、`limit`（≤500）、`desc`（`0/1`）。返回统一合并后的 `entries`（含 `origin: post/journal`、`entry_key`、`clean_text`、`mood`、`tags`、`url`、`has_audio` 等） |
-| POST | `/api/agent/journal` | `@api_key_required` **且 CSRF 豁免**。body `{content, kind, mood, energy, tags, entry_date, access_level(private 默认), source}`；写入统一私密笔记（`posts` `type='note'`），201 返回 `entry` |
+| POST | `/api/agent/journal` | `@api_key_required`（`X-API-Key` 免 CSRF；回退 session 须校验 CSRF）。body `{content, kind, mood, energy, tags, entry_date, access_level(private 默认), source}`；写入统一私密笔记（`posts` `type='note'`），201 返回 `entry` |
 | PATCH | `/api/agent/journal/<entry_id>` | 登录 session。body 可带 `origin`（`'post'`/`'journal'`，省略时若存在同名旧 journal id 则优先按 journal 更新，前端建议总是传 `origin`），以及 `content`/`clean_text`、`mood`、`tags` |
 | POST | `/api/agent/transcribe` | 登录 session（CSRF 保护）。`multipart/form-data` 字段 `audio` 或 `file`（扩展名限常见音频，≤25MB），表单 `structure` 默认 `'0'`（只返回原文不调用整理模型）。**不写任何数据库表**，临时文件用完即删。返回 `{raw_text, clean_text, mood, energy, tags}` |
-| POST | `/api/agent/voice` | `@api_key_required` **且 CSRF 豁免**。`multipart/form-data` 音频（≤25MB）+ `kind`、`entry_date`、`structure`（默认 `'1'` 整理文字）。写入私密随记并保存音频文件到 `static/uploads/journal_audio/`，201 返回 `entry` 与 `raw_text` |
+| POST | `/api/agent/voice` | `@api_key_required`（`X-API-Key` 免 CSRF；回退 session 须校验 CSRF）。`multipart/form-data` 音频（≤25MB）+ `kind`、`entry_date`、`structure`（默认 `'1'` 整理文字）。写入私密随记并保存音频文件到 `static/uploads/journal_audio/`，201 返回 `entry` 与 `raw_text` |
 | GET | `/api/agent/note-audio/<post_id>` | 登录 session。严格校验 `posts.author_id == 当前用户` 与 metadata 中的文件名合法性后流式返回音频文件 |
 
 ### 2. 目标与提醒
@@ -1757,14 +1757,15 @@ GET /api/image/original-url?hash={abc123}
 
 ## 🔐 CSRF 豁免端点
 
-CSRF 豁免列表在 `backend/bootstrap/security.py` 的 `CSRF_EXEMPT_ENDPOINTS` 中显式维护（按端点名单独豁免，绝不整蓝图豁免）。当前真实豁免的 POST 端点共 10 个：
+CSRF 豁免列表在 `backend/bootstrap/security.py` 的 `CSRF_EXEMPT_ENDPOINTS` 中显式维护（按端点名单独豁免，绝不整蓝图豁免）。当前豁免全局自动 CSRF 的端点如下（其中所有 `@api_key_required` 端点在回退 session 认证时仍会由装饰器手动校验 CSRF）：
 
-- `/knowledge_base/api/plugin/submit`、`/knowledge_base/api/plugin/sync-annotations`、`/knowledge_base/api/plugin/validate` — 浏览器扩展采集与校验（使用 API Key）
-- `/api/plugin/submit`、`/api/plugin/sync-annotations` — 旧版兼容路径插件接口
-- `/mobile/upload` — 移动端图片上传
-- `/admin/ai/test` — AI 配置测试
+- `/knowledge_base/api/plugin/submit`、`/knowledge_base/api/plugin/validate` — 浏览器扩展采集与校验（`X-API-Key` 免 CSRF，回退 session 须 CSRF）
+- `/api/plugin/submit`、`/api/plugin/validate` — 旧版兼容路径插件接口（同上）
+- `/mobile/upload` — 移动端图片上传（同上）
 - `/admin/backup/restore` — 备份恢复（因为 ZIP 超过全局 body 上限需要先跳过全局拦截，**视图内部自己手动校验 CSRF**，并非无 CSRF 保护）
-- `/api/agent/journal`（POST 创建随记）与 `/api/agent/voice`（POST 语音上传）— 使用 `@api_key_required`（支持 `X-API-Key` 或已登录 session）
+- `/api/agent/journal`（POST 创建随记）与 `/api/agent/voice`（POST 语音上传）— 使用 `@api_key_required`（`X-API-Key` 免 CSRF，回退 session 须 CSRF）
+
+`/admin/ai/test` 已移出豁免列表，按普通后台接口要求 CSRF token；且只有显式传入新 `ai_api_key` 时才允许搭配本次请求的 `ai_base_url` 测试。
 
 其余 `/api/agent/*`、`/api/companion/*` 的写接口**均需要 `X-CSRFToken`**。
 

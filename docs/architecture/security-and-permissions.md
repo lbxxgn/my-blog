@@ -18,12 +18,12 @@
   - 每次请求通过 `_load_session_user()` 重新读库核对用户存在且 `is_active` 未停用（停用用户的 session 会被清除）；
   - 未登录时：若 `request.is_json`、路径以 `/api/` 开头、带 `X-Requested-With: XMLHttpRequest` 或 Accept 优先 `application/json`，返回 **401 JSON** `{success: False, error: '登录已过期，请重新登录'}`；普通页面跳转 `/login?next=...`。
 - `@api_key_required`：
-  - **优先**看已登录 session（若 session 用户有效，直接写入 `g.user_id` 放行）；
-  - 否则校验请求头 **`X-API-Key`**（调 `validate_api_key`，查 `api_keys` 表中 `api_key` 匹配且 `is_active=1` 的行，得到 `g.user_id`）；失败返回 401 JSON。
-  - 适用于无 CSRF 的外部调用接口（如随记创建 `/api/agent/journal`、语音上传 `/api/agent/voice`、插件采集 API）。注意浏览器内部页面调用这些接口时走 session 与全局 CSRF。
+  - **显式携带 `X-API-Key` 请求头时只按 API Key 认证**（不被浏览器 session 覆盖，也不回退 session）：调 `validate_api_key` 后还要核对 Key 所属用户存在且 `is_active` 未停用；无效 Key 或已停用用户直接返回 401 JSON。
+  - 未携带 `X-API-Key` 时回退已登录 session：校验用户有效后，**强制手动校验 CSRF token**（缺失或不合法返回 403 JSON）。
+  - 适用于豁免全局 CSRF 的外部调用接口（如随记创建 `/api/agent/journal`、语音上传 `/api/agent/voice`、插件采集 API）。扩展携带 `X-API-Key` 时免 CSRF；浏览器内部页面走 session 时仍需携带有效 CSRF token，且两种身份不会再互相串号。
 - `@role_required(*roles)` / `@admin_required` / `@can_edit_post`：按角色拦截（`admin_required` 即 `role_required('admin')`），页面无权限返回 403 或重定向提示。
 
-> `api_keys` 表存扩展/API 用 Key 原文（`api_key UNIQUE` + `is_active`），应由管理员妥善生成保管；而**模型供应商密钥** `ai_providers.api_key` 是加密存储字段，两者不要混淆。
+> `api_keys` 表存扩展/API 用 Key 的 SHA-256 哈希（兼容历史明文命中后自动升级）与 `is_active`，应由管理员妥善生成保管；而**模型供应商密钥** `ai_providers.api_key` 是加密存储字段，两者不要混淆。
 
 ## 二、内容可见性模型（列表与搜索脱敏）
 
@@ -94,8 +94,10 @@
 
 1. **模型 / Embedding / ASR Base URL（`backend/ai_services/url_guard.py` 的 `validate_ai_base_url`）**：
    - 只允许 `http`/`https` 且必须有 hostname；
-   - 解析 IP（字面量 IP 直接校验，域名 `socket.getaddrinfo` 解析后逐个 IP 检查），默认拒绝私网、回环、保留、组播地址；**链路本地（含云元数据 `169.254.169.254`）和未指定地址 `0.0.0.0` 即使开了 `AI_ALLOW_PRIVATE_BASE_URLS` 也始终禁止**。
-   - 仅在自建本地模型时显式设 `AI_ALLOW_PRIVATE_BASE_URLS=true` 放开私网/回环（注意：在云服务器上开放会导致云内网元数据以外的内网服务暴露给配置者，谨慎开启）。
+   - 解析 IP（字面量 IP 直接校验，域名 `socket.getaddrinfo` 解析后逐个 IP 检查；IPv4-mapped IPv6 归一化后复查），默认仅放行全球单播地址（`is_global`），拒绝私网、回环、保留、组播及 CGNAT `100.64.0.0/10` 共享地址段（Tailscale/云内部服务常用）；**链路本地（含云元数据 `169.254.169.254`）、未指定地址、组播及 CGNAT 段即使开了 `AI_ALLOW_PRIVATE_BASE_URLS` 也始终禁止**。
+   - 仅在自建本地模型时显式设 `AI_ALLOW_PRIVATE_BASE_URLS=true` 放开 RFC1918 私网/回环（谨慎开启）。
+   - **密钥与 Base URL 绑定**：`get_user_ai_config` 仅在使用本人个人密钥时返回个人 `ai_base_url`；回退使用系统共享密钥（`ai_providers.api_key`）时强制使用供应商目录官方地址，避免全局 API Key 随 `Authorization` 头发往个人自定义地址。`/admin/ai/test` 同理仅在显式传入新 `ai_api_key` 时允许搭配本次 `ai_base_url`。
+   - **离线推送 Webhook（`backend/services/agent/notify.py`）**：禁止自动跟随 HTTP 重定向（30x 视为未发出）、默认仅允许公网地址（需内网推送可显式设 `AGENT_NOTIFY_ALLOW_PRIVATE=true` 放开 RFC1918，仍禁元数据/CGNAT），响应最多读取 64KB 且不向前端回显响应正文。
    - 本地代理 Fake-IP 环境说明：某些代理把域名解析到 `198.18.0.0/15` 保留段（macOS 保留测试段，部分库判为保留 IP），在本机直连测 `validate_ai_base_url` 相关测试时若抛 `UnsafeBaseUrlError` 属于本机 DNS/代理环境问题而非代码 bug（GitHub Actions 公网 DNS 下正常通过）。
 
 2. **智能体网页读取工具 `fetch_url`（`backend/services/agent/webfetch.py`）**：

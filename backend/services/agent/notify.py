@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+import urllib.error
 import urllib.request
 
 from backend.ai_services.url_guard import validate_ai_base_url
@@ -13,17 +15,47 @@ from backend.models.agent_platform import (
 
 logger = logging.getLogger(__name__)
 
+MAX_NOTIFY_RESPONSE_BYTES = 65536
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """禁止自动跟随重定向，避免 30x 跳向内网/云元数据或泄露 Telegram Bot Token。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _notify_allow_private():
+    """默认禁止推送至私网/回环/CGNAT 等内网地址；私有化部署可显式环境变量开启 RFC1918 私网推送。"""
+    return os.environ.get('AGENT_NOTIFY_ALLOW_PRIVATE', '').lower() in ('true', '1', 'yes')
+
+
+def _validate_notify_url(url):
+    return validate_ai_base_url(url, allow_private=_notify_allow_private())
+
 
 def _http_post(url, body_bytes, headers):
     req = urllib.request.Request(url, data=body_bytes, headers=headers, method='POST')
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        raw = resp.read().decode('utf-8', errors='replace')
-        status = getattr(resp, 'status', 200) or 200
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        parsed = json.loads(raw) if raw else {}
-    except json.JSONDecodeError:
-        parsed = {}
-    return status, raw, parsed
+        resp = opener.open(req, timeout=12)
+    except urllib.error.HTTPError as exc:
+        # 30x 因禁跳转也会以 HTTPError 形式返回：按非 2xx 失败处理，绝不访问 Location
+        raw = exc.read(MAX_NOTIFY_RESPONSE_BYTES).decode('utf-8', errors='replace') if exc.fp else ''
+        return exc.code, raw, _safe_json(raw)
+
+    with resp:
+        raw = resp.read(MAX_NOTIFY_RESPONSE_BYTES).decode('utf-8', errors='replace')
+        status = getattr(resp, 'status', 200) or 200
+    return status, raw, _safe_json(raw)
+
+
+def _safe_json(raw):
+    try:
+        data = json.loads(raw) if raw else {}
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def send_user_notification(user_id, title, text, url=''):
@@ -43,12 +75,15 @@ def send_user_notification(user_id, title, text, url=''):
             endpoint = webhook
             if not endpoint.startswith(('http://', 'https://')):
                 endpoint = f'https://sctapi.ftqq.com/{endpoint.strip()}.send'
-            validate_ai_base_url(endpoint)
+            _validate_notify_url(endpoint)
             from urllib.parse import urlencode
             body = urlencode({'title': title, 'desp': text}).encode('utf-8')
             status, raw, parsed = _http_post(endpoint, body, {'Content-Type': 'application/x-www-form-urlencoded'})
             ok = 200 <= status < 300 and (not parsed or parsed.get('code') in (0, None) or parsed.get('errno') == 0)
-            return {'sent': ok, 'provider': provider, 'status': status, 'response': str(raw)[:200]}
+            result = {'sent': ok, 'provider': provider, 'status': status}
+            if not ok:
+                result['error'] = f'推送服务返回 HTTP {status}'
+            return result
 
         if provider == 'telegram':
             token = webhook
@@ -58,7 +93,7 @@ def send_user_notification(user_id, title, text, url=''):
                 if not token or ':' not in token:
                     return {'sent': False, 'provider': provider, 'error': 'Telegram Bot Token 格式不正确（应为 数字:字母串，或完整 API 地址）'}
                 endpoint = f'https://api.telegram.org/bot{token.strip()}/sendMessage'
-            validate_ai_base_url(endpoint)
+            _validate_notify_url(endpoint)
             chat_id = (prefs.get('notify_telegram_chat_id') or '').strip()
             if not chat_id:
                 return {'sent': False, 'provider': provider, 'error': '未填写 Telegram chat_id'}
@@ -69,15 +104,22 @@ def send_user_notification(user_id, title, text, url=''):
             }, ensure_ascii=False).encode('utf-8')
             status, raw, parsed = _http_post(endpoint, body, {'Content-Type': 'application/json'})
             ok = 200 <= status < 300 and parsed.get('ok', True) is not False
-            return {'sent': ok, 'provider': provider, 'status': status, 'response': str(raw)[:200]}
+            result = {'sent': ok, 'provider': provider, 'status': status}
+            if not ok:
+                result['error'] = f'Telegram 返回 HTTP {status}'
+            return result
 
         # generic webhook
-        validate_ai_base_url(webhook)
+        _validate_notify_url(webhook)
         body = json.dumps({
             'title': title, 'text': text, 'content': text, 'url': url,
         }, ensure_ascii=False).encode('utf-8')
         status, raw, _parsed = _http_post(webhook, body, {'Content-Type': 'application/json'})
-        return {'sent': 200 <= status < 300, 'provider': provider, 'status': status, 'response': str(raw)[:200]}
+        ok = 200 <= status < 300
+        result = {'sent': ok, 'provider': provider, 'status': status}
+        if not ok:
+            result['error'] = f'Webhook 返回 HTTP {status}（未跟随重定向）' if 300 <= status < 400 else f'Webhook 返回 HTTP {status}'
+        return result
     except Exception as exc:
         logger.warning('发送离线通知失败 user=%s provider=%s: %s', user_id, provider, exc)
         return {'sent': False, 'provider': provider, 'error': str(exc)[:200]}

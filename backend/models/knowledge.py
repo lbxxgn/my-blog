@@ -538,8 +538,12 @@ def get_blog_post_by_source_doc_id(doc_id):
         return dict(row) if row else None
 
 
-def precipitate_post_to_knowledge(post_id, category_id, tag_names=None):
-    """将博客文章沉淀为知识库文档（HTML→Markdown 转换，按来源幂等更新）。"""
+def precipitate_post_to_knowledge(post_id, category_id, tag_names=None, author_id=None):
+    """将博客文章沉淀为知识库文档（HTML→Markdown 转换，按作者+来源幂等更新）。
+
+    ``author_id`` 为发起沉淀的用户：只更新该用户自己沉淀的文档，不覆盖他人
+    基于同一来源文章沉淀的文档；未传时兼容历史行为（按来源取最新一篇）。
+    """
     post = get_post_by_id(post_id)
     if not post:
         return None
@@ -549,7 +553,16 @@ def precipitate_post_to_knowledge(post_id, category_id, tag_names=None):
         original_tags = get_post_tags(post_id)
         tag_names = [t['name'] for t in original_tags]
 
-    existing = get_knowledge_doc_by_source_post_id(post_id)
+    if author_id is not None:
+        with get_db_context() as conn:
+            row = conn.execute('''
+                SELECT * FROM posts
+                WHERE source_post_id = ? AND author_id = ? AND post_type = 'knowledge' AND deleted_at IS NULL
+                ORDER BY id DESC LIMIT 1
+            ''', (post_id, author_id)).fetchone()
+            existing = dict(row) if row else None
+    else:
+        existing = get_knowledge_doc_by_source_post_id(post_id)
     if existing:
         with get_db_context() as conn:
             conn.execute('''
@@ -567,7 +580,7 @@ def precipitate_post_to_knowledge(post_id, category_id, tag_names=None):
         category_id=category_id,
         tag_names=tag_names,
         source_post_id=post_id,
-        author_id=post.get('author_id')
+        author_id=author_id or post.get('author_id')
     )
     return new_doc_id
 

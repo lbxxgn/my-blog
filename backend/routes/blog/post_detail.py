@@ -157,6 +157,13 @@ def precipitate_to_knowledge(post_id):
     if not access_check.get('allowed'):
         return jsonify({'success': False, 'error': '无权访问该文章'}), 403
 
+    # 知识库文档对已登录用户共享阅读且不做密码校验，非公开博客沉淀后会绕过原访问控制
+    if (post.get('access_level') or 'public') != 'public':
+        return jsonify({
+            'success': False,
+            'error': '仅公开文章可沉淀到知识库（非公开内容进入知识库后将对所有登录用户可见）',
+        }), 403
+
     data = request.get_json(silent=True) or request.form
     category_id_raw = data.get('category_id')
     try:
@@ -166,7 +173,7 @@ def precipitate_to_knowledge(post_id):
     category = get_category_by_id(category_id)
     if not category or category.get('space') != 'knowledge':
         return jsonify({'success': False, 'error': '目标目录不存在'}), 400
-    doc_id = precipitate_post_to_knowledge(post_id, category_id)
+    doc_id = precipitate_post_to_knowledge(post_id, category_id, None, user_id)
     if doc_id:
         return jsonify({'success': True, 'doc_id': doc_id,
                         'redirect': url_for('knowledge.view_doc', doc_id=doc_id)})
