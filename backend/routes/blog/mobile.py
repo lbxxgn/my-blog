@@ -24,7 +24,10 @@ def mobile_my_posts():
         per_page = 10
 
     if tab == 'drafts':
-        all_posts = get_posts_by_author(user_id, include_drafts=True, page=1, per_page=10000)
+        all_posts = get_posts_by_author(
+            user_id, include_drafts=True, page=1, per_page=10000,
+            viewer_user_id=user_id, viewer_role=session.get('role'),
+        )
         draft_posts = [post for post in all_posts['posts'] if not post.get('is_published')]
         total = len(draft_posts)
         start = (page - 1) * per_page
@@ -32,7 +35,10 @@ def mobile_my_posts():
         posts = draft_posts[start:end]
         total_pages = (total + per_page - 1) // per_page if total > 0 else 1
     else:
-        posts_data = get_posts_by_author(user_id, include_drafts=False, page=page, per_page=per_page)
+        posts_data = get_posts_by_author(
+            user_id, include_drafts=False, page=page, per_page=per_page,
+            viewer_user_id=user_id, viewer_role=session.get('role'),
+        )
         posts = posts_data['posts']
         total = posts_data['total']
         total_pages = posts_data['total_pages']

@@ -95,7 +95,7 @@ class TestHdrUpload:
 class TestPostImageMarkup:
     def test_adds_srcset_and_sizes(self, monkeypatch):
         monkeypatch.setattr(post_media, 'get_optimized_image_url',
-                            lambda url, size='medium': '/static/uploads/optimized/aaa111_large.webp')
+                            lambda url, size='medium', min_width=0: '/static/uploads/optimized/aaa111_large.webp')
         monkeypatch.setattr(
             post_media, 'get_optimized_srcset',
             lambda url: '/static/uploads/optimized/aaa111_medium.webp 600w, '
@@ -107,7 +107,7 @@ class TestPostImageMarkup:
             '<p><img src="/static/uploads/images/aaa111.jpg" alt="demo"></p>')
 
         assert 'srcset="/static/uploads/optimized/aaa111_medium.webp 600w' in html
-        assert 'sizes="min(680px, calc(100vw - 32px), 1200px)"' in html
+        assert 'sizes="(min-width: 1400px) 760px, (min-width: 769px) 680px, calc(100vw - 40px)"' in html
         assert 'width="600"' in html and 'height="400"' in html
         assert 'decoding="async"' in html
         assert 'class="post-media-block"' in html
@@ -127,11 +127,12 @@ class TestPostImageMarkup:
 
         assert ' 185w' in html and ' 370w' in html and ' 591w' in html
         assert ' 600w' not in html and ' 1200w' not in html
-        assert 'sizes="min(680px, calc(100vw - 32px), 591px)"' in html
+        # sizes 只描述布局显示宽度，不能被候选最大像素宽 591px 钳制
+        assert 'sizes="(min-width: 1400px) 760px, (min-width: 769px) 680px, calc(100vw - 40px)"' in html
 
     def test_hdr_source_wrapped_in_picture(self, monkeypatch):
         monkeypatch.setattr(post_media, 'get_optimized_image_url',
-                            lambda url, size='medium': '/static/uploads/optimized/aaa222_medium.webp')
+                            lambda url, size='medium', min_width=0: '/static/uploads/optimized/aaa222_medium.webp')
         monkeypatch.setattr(post_media, 'get_optimized_srcset', lambda url: '')
         monkeypatch.setattr(
             post_media, 'get_hdr_source_url',
@@ -147,7 +148,7 @@ class TestPostImageMarkup:
 
     def test_panorama_gets_controls(self, monkeypatch):
         monkeypatch.setattr(post_media, 'get_optimized_image_url',
-                            lambda url, size='medium': '/static/uploads/optimized/aaa333_medium.webp')
+                            lambda url, size='medium', min_width=0: '/static/uploads/optimized/aaa333_medium.webp')
         monkeypatch.setattr(post_media, 'get_optimized_srcset', lambda url: '')
         monkeypatch.setattr(post_media, 'get_hdr_source_url', lambda url: None)
         monkeypatch.setattr(post_media, 'is_panorama_image', lambda url: True)

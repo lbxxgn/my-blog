@@ -66,8 +66,30 @@ def _optimized_abs_to_url(abs_path, project_root):
         return None
     return None
 
-def _pick_existing_optimized(row, project_root, preferred):
-    """按 preferred -> large -> feed -> medium -> thumbnail 返回第一个存在的优化图 URL。"""
+def _pick_best_width_url(urls, min_width):
+    """从已存在候选 URL 里挑选正文展示用的地址。
+
+    min_width <= 0 时保持原顺序首选；min_width > 0 时优先返回首个像素宽 >= min_width
+    的档位，全都不足则返回像素宽最大者（供调用方与原图比较，避免放大发糊）。
+    """
+    if not urls:
+        return None
+    if min_width <= 0:
+        return urls[0]
+    first_ok = None
+    widest_url, widest_w = None, -1
+    for u in urls:
+        dims = get_image_dimensions(u)
+        w = dims[0] if dims and dims[0] else 0
+        if w >= min_width and first_ok is None:
+            first_ok = u
+        if w > widest_w:
+            widest_url, widest_w = u, w
+    return first_ok or widest_url or urls[0]
+
+
+def _pick_existing_optimized(row, project_root, preferred, min_width=0):
+    """按 preferred -> large -> feed -> medium -> thumbnail 返回优化图 URL（支持最小宽度偏好）。"""
     if row is None:
         return None
     try:
@@ -80,15 +102,18 @@ def _pick_existing_optimized(row, project_root, preferred):
         if size and size not in order:
             order.append(size)
 
+    urls = []
     for size in order:
+        if min_width > 0 and size == 'thumbnail':
+            continue
         col = f'{size}_path'
         if col in keys:
             url = _optimized_abs_to_url(row[col], project_root)
-            if url:
-                return url
-    return None
+            if url and url not in urls:
+                urls.append(url)
+    return _pick_best_width_url(urls, min_width)
 
-def get_optimized_image_url(original_url, size='medium'):
+def get_optimized_image_url(original_url, size='medium', min_width=0):
     """
     将原图URL转换为优化后的URL
 
@@ -116,11 +141,17 @@ def get_optimized_image_url(original_url, size='medium'):
             if match:
                 image_hash = match.group(1)
                 # 依次尝试请求尺寸及其回退尺寸，返回第一个真实存在的文件
+                candidates = []
                 for cand in (resolved_size,) + OPTIMIZED_SIZE_FALLBACK:
+                    if min_width > 0 and cand == 'thumbnail':
+                        continue
                     new_url = f"/static/uploads/optimized/{image_hash}_{cand}.webp"
-                    if (project_root / new_url.lstrip('/')).exists():
-                        logger.debug(f"Converted optimized image {original_url} -> {new_url}")
-                        return new_url
+                    if (project_root / new_url.lstrip('/')).exists() and new_url not in candidates:
+                        candidates.append(new_url)
+                picked = _pick_best_width_url(candidates, min_width)
+                if picked:
+                    logger.debug(f"Converted optimized image {original_url} -> {picked}")
+                    return picked
             return original_url
 
         # 处理原始图片路径
@@ -148,8 +179,19 @@ def get_optimized_image_url(original_url, size='medium'):
 
             result = cursor.fetchone()
 
-        optimized_url = _pick_existing_optimized(result, project_root, resolved_size)
+        optimized_url = _pick_existing_optimized(result, project_root, resolved_size, min_width=min_width)
         if optimized_url:
+            # 正文场景（min_width>0）：若命中的历史优化图过窄（如早期 185px 宽的竖图 medium），
+            # 而磁盘上的原图存在且像素更宽，直接回退原图以保证铺满屏幕后清晰不发糊。
+            if min_width > 0:
+                dims = get_image_dimensions(optimized_url)
+                cur_w = dims[0] if dims and dims[0] else 0
+                if cur_w < min_width:
+                    orig_dims = get_image_dimensions(original_url)
+                    orig_w = orig_dims[0] if orig_dims and orig_dims[0] else 0
+                    orig_abs = project_root / original_url.split('?', 1)[0].lstrip('/')
+                    if orig_w > cur_w and orig_abs.exists():
+                        return original_url
             logger.debug(f"Converted {original_url} -> {optimized_url}")
             return optimized_url
 
@@ -388,16 +430,11 @@ def _upgrade_img_tag(tag):
     srcset = get_optimized_srcset(src)
     if srcset and ' srcset=' not in tag.lower():
         attrs.append(f'srcset="{srcset}"')
-        # 不能用 sizes="auto"：图片在 CSS 里是 width:auto，没有确定宽度，
-        # Chrome 会先用占位尺寸 300px 解析 auto 并锁死，图片就缩成一半。
-        # 这里按 CSS 断点 + srcset 里最大的真实宽度给出精确的 sizes，
-        # 避免小图被拉伸，也避免竖图按 medium 档的宽度把显示尺寸压小。
-        widths = [int(m.group(1)) for m in re.finditer(r'\s(\d+)w\b', srcset)]
-        cap_width = max(widths) if widths else (dims[0] if dims else None)
-        if cap_width:
-            sizes = f'min(680px, calc(100vw - 32px), {cap_width}px)'
-        else:
-            sizes = '(min-width: 769px) 680px, calc(100vw - 32px)'
+        # sizes 只描述图片在页面中的「布局显示宽度」（对应正文容器宽度），
+        # 不能拿 srcset 候选的最大像素宽 cap_width 去钳制——竖图候选若只有 185w/270w，
+        # sizes 会被锁成 164~270px，图片在手机上也只显示四成宽。
+        # 源文件实际像素宽由 srcset 的 w 描述符匹配（高分屏挑清晰大图），与布局宽度解耦。
+        sizes = '(min-width: 1400px) 760px, (min-width: 769px) 680px, calc(100vw - 40px)'
         attrs.append(f'sizes="{sizes}"')
 
     # 补上宽高属性，加载前就能占位，避免图片撑开导致布局跳动
@@ -436,7 +473,8 @@ def rewrite_post_image_sources(content_html, size='medium'):
 
     def replace_src(match):
         prefix, original_url, suffix = match.groups()
-        optimized_url = get_optimized_image_url(original_url, size)
+        # 正文配图最小期望宽 600px：避开历史遗留的窄 medium 缩略图，优先清晰源图
+        optimized_url = get_optimized_image_url(original_url, size, min_width=600)
         return f'{prefix}{optimized_url}{suffix}'
 
     html = IMG_TAG_SRC_REWRITE_PATTERN.sub(replace_src, html)
