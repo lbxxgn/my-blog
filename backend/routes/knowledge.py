@@ -52,10 +52,6 @@ def _flatten_tree(tree, depth=0):
     return result
 
 
-def _is_logged_in():
-    return session.get('user_id') is not None
-
-
 def _is_manager():
     """目录管理权限：管理员/编辑。"""
     return session.get('role') in ('admin', 'editor')

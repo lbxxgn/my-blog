@@ -259,7 +259,7 @@ class TestSessionSecurity:
         assert first_session_cookie is not None
 
         # 退出登录
-        client.get('/logout')
+        client.post('/logout')
 
         # 第二次登录
         second_response = client.post('/login', data={
@@ -424,3 +424,21 @@ class TestObjectLevelAccess:
         response = client.post(f'/post/{post_id}/precipitate', json={'category_id': 1})
         assert response.status_code == 403
 
+
+def test_get_logout_does_not_clear_session(client, test_admin_user):
+    """GET /logout 仅提示不登出（防跨站 GET 强制登出），只有带 CSRF 的 POST 才清理会话。"""
+    client.post('/login', data={
+        'username': test_admin_user['username'],
+        'password': test_admin_user['password'],
+    })
+    response = client.get('/logout', follow_redirects=True)
+    assert response.status_code == 200
+    assert '请点击页面上的「退出登录」按钮退出'.encode('utf-8') in response.data
+    # 会话仍然有效
+    admin_page = client.get('/admin/')
+    assert admin_page.status_code == 200
+    # POST 才真正登出
+    client.post('/logout')
+    protected = client.get('/admin/')
+    assert protected.status_code in (301, 302)
+    assert '/login' in protected.headers.get('Location', '')

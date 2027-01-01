@@ -52,7 +52,7 @@ class TestAuthRoutes:
         })
         
         # 再退出
-        response = client.get('/logout', follow_redirects=True)
+        response = client.post('/logout', follow_redirects=True)
         assert response.status_code == 200
 
     def test_change_password_page_shows_passkey_section(self, client, test_admin_user):

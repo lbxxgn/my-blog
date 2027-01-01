@@ -11,7 +11,6 @@ from backend.models import (
     get_companion_conversation,
     list_companion_messages,
     save_ai_tag_history,
-    list_companion_decisions_for_context,
     build_companion_scope,
 )
 from backend.utils.text import strip_html_tags, truncate_text
@@ -204,23 +203,6 @@ def general_conversation_payload(user_id, limit=100, conversation_id=None):
         'conversation_id': conversation['id'],
         'messages': list_companion_messages(conversation['id'], limit=safe_limit),
     }
-
-
-def _decision_history_context(user_id, limit=6):
-    lines = []
-    for item in list_companion_decisions_for_context(user_id, limit=limit):
-        line = (
-            f"- 情境：{item['situation'][:300]}；当时选择：{item['final_choice'][:120]}；"
-            f"理由：{item['choice_reason'][:240] or '未记录'}；"
-            f"预期：{item['expected_outcome'][:240] or '未记录'}"
-        )
-        if item.get('outcome'):
-            line += (
-                f"；实际结果：{item['outcome'][:350]}；"
-                f"回看启发：{item.get('outcome_insight') or '未归纳'}"
-            )
-        lines.append(line)
-    return '\n'.join(lines)
 
 
 def chat_general(user_id, message, mode='understand', provider=None, compact=False, blind=False, on_event=None,

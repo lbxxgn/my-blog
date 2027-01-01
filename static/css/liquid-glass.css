@@ -590,11 +590,13 @@ body.liquid-glass.dark-theme::before {
     background: rgba(19, 30, 47, 0.86);
 }
 
-.liquid-glass .dropdown-menu li a {
+.liquid-glass .dropdown-menu li a,
+.liquid-glass .dropdown-menu li form button {
     border-radius: 12px;
 }
 
 .liquid-glass .dropdown-menu li a:hover,
+.liquid-glass .dropdown-menu li form button:hover,
 .liquid-glass .cmdk-item.is-active {
     background: rgba(255, 255, 255, 0.46);
 }

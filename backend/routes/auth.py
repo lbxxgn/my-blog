@@ -197,11 +197,18 @@ def login():
     return render_template('login.html', passkey_context=_passkey_context())
 
 
-@auth_bp.route('/logout')
+@auth_bp.route('/logout', methods=['GET', 'POST'])
 def logout():
-    """退出登录"""
-    session.clear()
-    flash('已退出登录', 'info')
+    """退出登录。
+
+    仅 POST（受全局 CSRF 保护）真正清理会话；GET 只提示并回首页，
+    避免第三方站点用 <img src="/logout"> 之类的跨站 GET 强制用户登出。
+    """
+    if request.method == 'POST':
+        session.clear()
+        flash('已退出登录', 'info')
+        return redirect(url_for('blog.index'))
+    flash('请点击页面上的「退出登录」按钮退出', 'info')
     return redirect(url_for('blog.index'))
 
 

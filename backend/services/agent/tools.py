@@ -225,8 +225,6 @@ _AGENT_TOOL_DEFS = [
     ),
 ]
 
-# 合并 4 个记忆工具（放在最前方便模型优先识别）
-_MERGED_SPECS = {d['name']: d for d in _AGENT_TOOL_DEFS}
 TOOL_REGISTRY = {}
 
 for _spec in MEMORY_TOOL_SPECS:
@@ -238,22 +236,6 @@ for _spec in MEMORY_TOOL_SPECS:
     }
 for _d in _AGENT_TOOL_DEFS:
     TOOL_REGISTRY[_d['name']] = _d
-
-AGENT_TOOL_SPECS = [entry['spec'] for entry in TOOL_REGISTRY.values()]
-AGENT_TOOL_SPECS_ORDER = list(TOOL_REGISTRY.keys())
-
-_WRITE_ACTION_LABELS = {
-    'save': '已保存长期记忆',
-    'update': '已更新长期记忆',
-    'forget': '已忘掉记忆',
-    'journal': '已记下日常随记',
-    'goal_progress': '已记录目标进展',
-    'propose_goal': '已提出目标提案（待确认）',
-    'reminder': '已设置定时提醒',
-    'draft': '已创建未发布草稿',
-    'update_doc': '已更新文档内容',
-    'organize': '已整理标签/分类',
-}
 
 TOOL_STATUS_LABELS = {
     'look_at_images': '正在加载图片准备看图…',
@@ -282,11 +264,6 @@ TOOL_STATUS_LABELS = {
 
 def tool_label_for(name):
     return TOOL_STATUS_LABELS.get(name, '正在处理…')
-
-
-def tool_specs_for_groups(groups=None):
-    allowed = set(groups or ALL_TOOL_GROUPS)
-    return [entry['spec'] for entry in TOOL_REGISTRY.values() if entry['group'] in allowed]
 
 
 _BASE_TURN_TOOL_NAMES = (

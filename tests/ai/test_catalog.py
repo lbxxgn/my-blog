@@ -280,7 +280,7 @@ class TestCatalogRoutes:
         assert '新增模型' not in html
         assert '.catalog-name-link {' not in html
 
-        client.get('/logout')
+        client.post('/logout')
         self._login(client, test_user)
         response = client.get('/admin/ai/catalog')
         assert response.status_code in (302, 403)

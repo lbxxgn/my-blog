@@ -4,7 +4,10 @@ API路由
 提供 RESTful API 接口，支持游标分页等功能。
 """
 
+import re
+
 from flask import Blueprint, request, jsonify, url_for, current_app, session
+from backend.utils.text import escape_like
 
 from backend.auth_decorators import login_required
 from backend.models import get_all_posts_cursor, sanitize_posts_for_viewer
@@ -86,6 +89,8 @@ def generate_qrcode():
     import base64
 
     url = request.args.get('url', url_for('blog.index', _external=True))
+    if not url or len(url) > 1024:
+        return jsonify({'success': False, 'error': 'URL 不能为空且长度不能超过 1024 字符'}), 400
 
     # 生成二维码
     qr = qrcode.QRCode(version=1, box_size=10, border=2)
@@ -118,9 +123,11 @@ def get_original_image_url():
             'exists': true/false
         }
     """
-    hash = request.args.get('hash')
+    hash = (request.args.get('hash') or '').strip()
     if not hash:
         return jsonify({'success': False, 'error': '缺少hash参数'}), 400
+    if not re.fullmatch(r'[A-Za-z0-9_-]{4,64}', hash):
+        return jsonify({'success': False, 'error': '无效的hash参数'}), 400
 
     # 构建缓存key
     cache_key = f"original_image_url_{hash}"
@@ -153,17 +160,18 @@ def get_original_image_url():
             # 2) 回退：优化文件名通常取原图文件名末尾的短哈希（时间戳_随机串.ext），
             #    与内容哈希 original_hash 不一致，改为按优化文件路径反查原图
             if not result:
+                escaped_hash = escape_like(hash)
                 cursor.execute('''
                     SELECT original_path
                     FROM optimized_images
-                    WHERE thumbnail_path LIKE ?
-                       OR medium_path LIKE ?
-                       OR large_path LIKE ?
+                    WHERE thumbnail_path LIKE ? ESCAPE '\\'
+                       OR medium_path LIKE ? ESCAPE '\\'
+                       OR large_path LIKE ? ESCAPE '\\'
                     LIMIT 1
                 ''', (
-                    f'%/{hash}_thumbnail.webp',
-                    f'%/{hash}_medium.webp',
-                    f'%/{hash}_large.webp',
+                    f'%/{escaped_hash}_thumbnail.webp',
+                    f'%/{escaped_hash}_medium.webp',
+                    f'%/{escaped_hash}_large.webp',
                 ))
                 result = cursor.fetchone()
 

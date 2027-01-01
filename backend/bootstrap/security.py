@@ -37,6 +37,9 @@ ROUTE_LIMITS = {
     'api.api_posts_cursor': '100 per hour',
     'api.generate_qrcode': '10 per minute',
     'api.get_original_image_url': '30 per hour',
+    # 评论提交与密码文章校验：公网匿名可调，限制频率防刷评与暴力猜密码
+    'blog.add_comment': '20 per minute',
+    'blog.verify_post_password_route': '20 per minute',
     # 认证相关端点：登录 POST 限 20 次/5 分钟防暴力破解，但允许真人输错几次不锁定，
     # 也不限制 GET 登录页本身；遵循此前产品要求保留低频次错误容忍度。
     'auth.login': {'limit': '20 per 5 minutes', 'methods': ['POST']},

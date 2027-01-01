@@ -97,13 +97,6 @@ class AssetVersionManager:
             json.dump(manifest, f, indent=2, ensure_ascii=False)
         logger.info(f'Manifest已保存到 {self.manifest_file}')
 
-    def get_versioned_path(self, relative_path: str) -> str:
-        """获取版本化的文件路径"""
-        if relative_path in self.manifest:
-            return self.manifest[relative_path]['versioned']
-        logger.warning(f'未找到资源版本信息: {relative_path}')
-        return relative_path
-
     def get_integrity(self, relative_path: str) -> Optional[str]:
         """获取SRI哈希"""
         if relative_path in self.manifest:

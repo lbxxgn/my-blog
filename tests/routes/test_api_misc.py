@@ -78,6 +78,14 @@ class TestOriginalImageUrl:
         assert response.status_code == 400
         assert response.get_json()['error'] == '缺少hash参数'
 
+    @pytest.mark.parametrize('bad_hash', ['ab', 'has%20space', '../etc/passwd', 'a' * 80, '%25', 'abc_def%'])
+    def test_invalid_hash_format_returns_400(self, client, bad_hash):
+        """hash 仅允许字母数字与 _-，防止 LIKE 通配符放大匹配或非法输入。"""
+        response = client.get('/api/image/original-url', query_string={'hash': bad_hash})
+
+        assert response.status_code == 400
+        assert response.get_json()['error'] == '无效的hash参数'
+
     @pytest.mark.parametrize('stored, expected', [
         ('static/uploads/images/a.jpg', '/static/uploads/images/a.jpg'),
         ('uploads/images/a.jpg', '/static/uploads/images/a.jpg'),
@@ -161,3 +169,8 @@ class TestSearchLimitFallback:
         assert response.status_code == 200
         body = response.get_json()
         assert 'posts' in body and 'docs' in body
+
+
+def test_qrcode_rejects_too_long_url(client):
+    response = client.get('/api/share/qrcode?url=' + 'a' * 1025)
+    assert response.status_code == 400

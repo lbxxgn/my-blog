@@ -93,7 +93,7 @@ class TestAccountSafety:
         })
         assert response.status_code == 302
 
-        client.get('/logout')
+        client.post('/logout')
         response = client.post('/login', data={
             'username': 'resetme',
             'password': 'NewPassword123!',
