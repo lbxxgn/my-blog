@@ -28,15 +28,14 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PIL import Image  # noqa: E402
 
-from backend.utils.image_processor import IMAGE_SIZES  # noqa: F401
-from backend.utils.image_processor import generate_image_sizes  # noqa: F401
-from backend.utils.image_processor import resize_to_size  # noqa: F401
+from backend.utils.image_processor import IMAGE_SIZES, generate_image_sizes, resize_to_size  # noqa: E402
+from backend.utils.media_paths import storage_path_to_abs  # noqa: E402
 from backend.models import get_db_context  # noqa: E402
 
 UPLOADS_DIR = PROJECT_ROOT / 'static' / 'uploads'
 OUTPUT_DIR = UPLOADS_DIR / 'optimized'
-# 数据库只跟踪这三档（旧库没有 feed_path 列），feed 文件仍会生成但不入库
-TRACKED_SIZES = ('thumbnail', 'medium', 'large')
+# 与 IMAGE_SIZES 保持同源，新增档位自动纳入检查与数据库更新（含 feed_path）
+TRACKED_SIZES = tuple(IMAGE_SIZES.keys())
 
 
 def load_rows():
@@ -71,15 +70,15 @@ def file_size(path: str | None) -> int:
 def resolve_original(original_path: str | None) -> Path | None:
     """把库里的原图路径解析成当前机器上真实存在的文件。
 
-    库里存的是绝对路径；如果站点迁过目录（例如从 A 机器搬到 B 机器），
-    旧路径会失效。此时按文件名回落到当前 uploads/images 目录。
+    支持 017 迁移后的相对路径（相对 BASE_DIR）和历史绝对路径；若站点迁过目录
+    导致旧路径失效，按文件名回落到当前 uploads/images 目录。
     """
     if not original_path:
         return None
-    path = Path(original_path)
-    if path.exists():
-        return path
-    fallback = UPLOADS_DIR / 'images' / path.name
+    for candidate in (Path(original_path), storage_path_to_abs(original_path)):
+        if candidate is not None and candidate.exists():
+            return candidate
+    fallback = UPLOADS_DIR / 'images' / Path(original_path).name
     return fallback if fallback.exists() else None
 
 
@@ -100,27 +99,26 @@ def is_outdated(row: dict, expected: dict[str, tuple[int, int]]) -> bool:
 
 def regenerate(row: dict, original: Path) -> bool:
     result = generate_image_sizes(str(original), str(OUTPUT_DIR))
-    thumbnail = result.get('thumbnail')
-    medium = result.get('medium')
-    large = result.get('large')
-    if not any((thumbnail, medium, large)):
+    values = [result.get(size) for size in TRACKED_SIZES]
+    if not any(values):
         print('  跳过（未生成任何尺寸）')
         return False
 
     original_size = file_size(str(original))
-    optimized_size = sum(file_size(p) for p in (thumbnail, medium, large))
+    optimized_size = sum(file_size(p) for p in values)
+    assignments = ', '.join(f'{size}_path = ?' for size in TRACKED_SIZES)
 
     with get_db_context() as conn:
         conn.execute(
-            '''
+            f'''
             UPDATE optimized_images
-            SET thumbnail_path = ?, medium_path = ?, large_path = ?,
+            SET {assignments},
                 original_size = ?, optimized_size = ?,
                 status = 'completed', error_message = NULL,
                 completed_at = CURRENT_TIMESTAMP
             WHERE id = ?
             ''',
-            (thumbnail, medium, large, original_size, optimized_size, row['id']),
+            (*values, original_size, optimized_size, row['id']),
         )
         conn.commit()
     return True

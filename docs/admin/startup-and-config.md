@@ -192,7 +192,7 @@ python3 -m backend.migrations status  # 查看已应用版本
 - **上传目录**: `static/uploads/`
 - **允许格式**: PNG, JPG, JPEG, GIF, WEBP, HEIC, HEIF
 - **单次请求上限**: 100MB（全局 `MAX_CONTENT_LENGTH`）；图片上传单文件 50MB
-- **图片尺寸**: 原图超过 2560×1440 会等比缩小；生成 thumbnail 150 / medium 600 / large 1200 / feed 1920 多尺寸 WebP
+- **图片尺寸**: 上传原图不压缩尺寸（校验上限 8192×8192、单文件 50MB；HEIC 转 JPEG，带 HDR 增益图时额外保留 HDR 母版）；后台异步生成多档 WebP（质量 85，只限宽按比例、不放大）：thumbnail 300×300、medium 720、large 1280、feed 1920
 
 ### 日志系统
 

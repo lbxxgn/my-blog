@@ -44,7 +44,8 @@
 |---|---|
 | `scripts/backup.sh` | 命令行手动执行全量备份（配合后台「自动备份」机制，产物默认在 `backups/`） |
 | `scripts/deploy_image_optimization.sh` | 部署图片优化相关变更（服务与依赖检查） |
-| `scripts/regenerate_optimized_images.py` | 重新生成历史图片的多尺寸 WebP 优化版本 |
+| `scripts/regenerate_optimized_images.py` | 按当前按宽分档规则（thumbnail/medium/large/feed）重生成历史图片的多尺寸 WebP 优化版本，默认只更新尺寸不符的记录；支持 `--dry-run` / `--limit N` / `--all` |
+| `scripts/cleanup_image_residue.py` | 清理图片优化体系历史残留：旧单文件产物（`*_optimized.webp` / `*_thumb.webp`）、`optimized/` 孤儿与中断 `.tmp` 文件；`--prune-dangling-records` 清理原图丢失的失效记录（删前自动备份数据库）、`--check-stale` 检测旧版过窄优化图并提示重生成。默认试运行，加 `--apply` 实际删除，支持 `--json` |
 | `python -m backend.services.media_cleanup`（兼容入口 `backend/image_cleanup_tool.py`） | 检查/清理失效或无引用图片记录；强烈建议先 `--dry-run` 预览（内置数据库备份），逻辑位于 `backend/services/media_cleanup.py`，见 [backend/README.md](../../backend/README.md) |
 
 ## 六、HTTPS 与证书运维
