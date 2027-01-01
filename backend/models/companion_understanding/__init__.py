@@ -22,7 +22,6 @@ from .exclusions import (
 )
 from .assertions import (
     _all_hypothesis_evidence_allowed as _all_hypothesis_evidence_allowed,
-    _has_allowed_hypothesis_evidence as _has_allowed_hypothesis_evidence,
     add_companion_user_assertion as add_companion_user_assertion,
     list_active_suppression_texts as list_active_suppression_texts,
     list_companion_assertions_for_ai as list_companion_assertions_for_ai,
@@ -41,7 +40,6 @@ from .hypotheses import (
     _date_span_days as _date_span_days,
     get_companion_hypothesis as get_companion_hypothesis,
     link_companion_hypothesis_evidence as link_companion_hypothesis_evidence,
-    list_all_linked_observation_ids as list_all_linked_observation_ids,
     list_companion_hypotheses as list_companion_hypotheses,
     merge_companion_hypotheses as merge_companion_hypotheses,
     recalculate_companion_hypothesis as recalculate_companion_hypothesis,
@@ -94,5 +92,4 @@ __all__ = [
     'update_companion_conversation_summary',
     'count_companion_messages',
     'merge_companion_hypotheses',
-    'list_all_linked_observation_ids',
 ]

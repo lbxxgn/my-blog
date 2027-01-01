@@ -211,16 +211,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return None
 
     @staticmethod
-    def _is_temperature_restricted_error(exc) -> bool:
-        """模型对 temperature 有固定值限制（如火山 Kimi 思考开仅允许 1、思考关仅允许 0.6）。"""
-        message = str(exc).lower()
-        if 'temperature' not in message:
-            return False
-        if OpenAICompatibleProvider._required_temperature_from_error(exc) is not None:
-            return True
-        return 'temperature' in message and ('not support' in message or 'unsupported' in message)
-
-    @staticmethod
     def _is_response_format_unsupported_error(exc) -> bool:
         """仅当错误明确指向 response_format/json 模式时才降级，避免把其他 400 误判。"""
         message = str(exc).lower()

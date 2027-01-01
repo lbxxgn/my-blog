@@ -149,8 +149,7 @@ def get_agent_run_summary(user_id, days=7):
 
 def add_journal_entry(user_id, content, entry_date=None, kind='moment', raw_text=None,
                       source='web', mood='', energy=None, tags=None, audio_path='',
-                      duration_sec=None, visibility='private', transcript_status='done',
-                      recorded_at=None):
+                      visibility='private'):
     """兼容旧调用的日常速记写入：统一落库到 posts(type='note')（默认私密）。返回 (post_id, created)。"""
     from backend.services.agent.notes import create_quick_note
 

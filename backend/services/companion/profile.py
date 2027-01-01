@@ -60,23 +60,6 @@ def profile_payload(user_id):
     return profile
 
 
-def get_profile_ai_context(user_id):
-    """兼容保留：校验画像来源签名与权限是否仍有效。对话与决策提示词均不再读取完整画像。"""
-    profile = get_companion_profile(user_id)
-    if not profile.get('content') or profile.get('is_stale'):
-        return ''
-    settings = get_companion_settings(user_id)
-    if not settings.get('enabled'):
-        return ''
-    try:
-        material = _material(user_id, settings)
-    except Exception:
-        return ''
-    if material['signature'] == profile.get('source_signature'):
-        return profile['content']
-    return ''
-
-
 def _material(user_id, settings):
     assertions = sorted(
         list_companion_assertions_for_ai(user_id, settings, limit=80), key=lambda item: item['id'])

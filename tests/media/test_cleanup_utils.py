@@ -6,7 +6,6 @@
 
 import datetime
 import json
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -260,15 +259,14 @@ class TestCachedUrlChecks:
         assert results == {'/a.png': (True, None)}
         assert '缓存' not in capsys.readouterr().out
 
-    def test_progress_falls_back_when_tqdm_missing(self, monkeypatch, capsys):
-        monkeypatch.setitem(sys.modules, 'tqdm', None)
+    def test_progress_enabled_summarizes_results(self, monkeypatch, capsys):
         monkeypatch.setattr(image_cleanup, 'check_image_urls_with_cache',
                             lambda urls, timeout, max_workers, use_cache: {'/a.png': (True, None)})
 
         results = image_cleanup.check_image_urls_with_progress(['/a.png'])
 
         assert results == {'/a.png': (True, None)}
-        assert '未安装tqdm' in capsys.readouterr().out
+        assert '图片检查完成' in capsys.readouterr().out
 
     def test_progress_disabled_delegates(self, monkeypatch):
         calls = {}

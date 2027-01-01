@@ -30,7 +30,6 @@ from backend.services.companion.understanding.observation import start_backfill_
 from backend.services.companion.understanding.observation import understanding_status_payload as understanding_status_payload
 from backend.services.companion.understanding.hypothesis import apply_hypothesis_feedback as apply_hypothesis_feedback
 from backend.services.companion.understanding.hypothesis import consolidate_hypotheses as consolidate_hypotheses
-from backend.services.companion.understanding.hypothesis import submit_hypothesis_correction_to_queue as submit_hypothesis_correction_to_queue
 from backend.services.companion.understanding.deep_chat import CORRECTION_RE as CORRECTION_RE
 from backend.services.companion.understanding.deep_chat import DECISION_CUE_RE as DECISION_CUE_RE
 from backend.services.companion.understanding.deep_chat import PAST_CUE_RE as PAST_CUE_RE
@@ -65,6 +64,5 @@ __all__ = [
     'run_deep_chat',
     'schedule_consolidation',
     'start_backfill_run',
-    'submit_hypothesis_correction_to_queue',
     'understanding_status_payload',
 ]

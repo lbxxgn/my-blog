@@ -102,7 +102,7 @@ class TestUnifiedTimelineAndTools:
         from backend.services.agent.notes import update_quick_note
         uid = test_user['id']
         pid, _ = create_quick_note(uid, '笔记初稿', entry_date='2026-12-28')
-        u1 = update_quick_note(uid, pid, origin='post', content='只改这一条随记')
+        u1 = update_quick_note(uid, pid, content='只改这一条随记')
         assert u1['clean_text'] == '只改这一条随记'
         assert u1['origin'] == 'post'
 

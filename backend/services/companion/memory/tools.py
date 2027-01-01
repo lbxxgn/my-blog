@@ -108,13 +108,6 @@ MEMORY_TOOL_SPECS = [
 CHAT_MEMORY_TOOL_SPECS = list(MEMORY_TOOL_SPECS)
 
 
-_SECRET_SKIP_RE = re.compile(
-    r'(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}'
-    r'|(?:密码|password)\s*[=:：]\s*\S{4,})',
-    re.IGNORECASE,
-)
-
-
 _REMEMBER_RE = re.compile(
     r'^(?:请)?(?:帮我)?(?:你)?(永远|给我|帮我)?记住[：:，,\s]*(.{2,300}?)\s*$'
 )
@@ -233,14 +226,6 @@ def save_style_lesson(user_id, lesson, condition='', salience=8, source='feedbac
     return mem_id, created
 
 
-def _find_near_duplicate(user_id, content):
-    content_terms = _bigrams(content)
-    for item in _safe_list_active(user_id, limit=400):
-        if _lexical_overlap(content_terms, item['content']) >= 0.88:
-            return item
-    return None
-
-
 def execute_memory_tool(user_id, name, arguments, conversation_id=None):
     """执行一次记忆工具调用，返回 (JSON结果字符串, 供前端展示的meta动作或None)。
 
@@ -355,15 +340,6 @@ def execute_memory_tool(user_id, name, arguments, conversation_id=None):
     except (ValueError, TypeError, sqlite3.OperationalError) as exc:
         logger.info('伴侣记忆工具执行失败 %s: %s', name, exc)
         return serialize_tool_result({'ok': False, 'error': str(exc)}), None
-
-
-def build_memory_tool_executor(user_id, conversation_id=None):
-    """生成供 generate_deep_chat_response 使用的工具执行回调。"""
-
-    def executor(name, arguments):
-        return execute_memory_tool(user_id, name, arguments, conversation_id=conversation_id)
-
-    return executor
 
 
 def classify_memory_category(text):

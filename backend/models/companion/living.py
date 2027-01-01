@@ -20,7 +20,6 @@ __all__ = [
     'update_companion_thread',
     'get_companion_nudge_settings',
     'get_companion_nudge_topic',
-    'list_companion_nudge_topics',
     'record_companion_nudge_sent',
     'snooze_companion_nudge_topic',
     'set_companion_nudge_topic_feedback',
@@ -385,15 +384,6 @@ def get_companion_nudge_topic(user_id, topic_key):
             (user_id, _clean(topic_key, 200)),
         ).fetchone()
     return dict(row) if row else None
-
-
-def list_companion_nudge_topics(user_id, limit=100):
-    with get_db_context() as conn:
-        rows = conn.execute(
-            'SELECT * FROM companion_nudge_topics WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?',
-            (user_id, min(max(int(limit), 1), 300)),
-        ).fetchall()
-    return [dict(row) for row in rows]
 
 
 def _upsert_topic(conn, user_id, topic_key, topic_label=''):

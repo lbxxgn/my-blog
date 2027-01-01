@@ -22,7 +22,6 @@ from backend.services.companion.living.context import build_open_inquiries_text 
 from backend.services.companion.living.context import list_living_context as list_living_context
 from backend.services.companion.living.context import list_open_loop_notes as list_open_loop_notes
 from backend.services.companion.living.context import post_companion_milestone as post_companion_milestone
-from backend.services.companion.living.context import record_bubble_feedback as record_bubble_feedback
 from backend.services.companion.living.context import record_misread_from_correction as record_misread_from_correction
 from backend.services.companion.living.proactive import _evidence_sources as _evidence_sources
 from backend.services.companion.living.proactive import _filter_sources_in_scope as _filter_sources_in_scope
@@ -42,7 +41,6 @@ __all__ = [
     'build_interaction_rules_text',
     'build_open_inquiries_text',
     'record_misread_from_correction',
-    'record_bubble_feedback',
     'build_blind_context',
     'post_companion_milestone',
     'pre_check_proactive_gate',

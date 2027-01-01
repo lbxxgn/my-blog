@@ -160,7 +160,7 @@ def api_agent_journal_create():
         )
     except ValueError as exc:
         return jsonify({'success': False, 'error': str(exc)}), 400
-    entry = get_unified_note_item(user_id, entry_id, origin='post')
+    entry = get_unified_note_item(user_id, entry_id)
     return jsonify({'success': True, 'created': True, 'entry': entry}), 201
 
 
@@ -275,7 +275,7 @@ def api_agent_voice_upload():
         except ValueError as exc:
             save_path.unlink(missing_ok=True)
             return jsonify({'success': False, 'error': str(exc)}), 400
-        entry = get_unified_note_item(user_id, entry_id, origin='post')
+        entry = get_unified_note_item(user_id, entry_id)
         return jsonify({
             'success': True, 'created': created, 'entry': entry, 'raw_text': raw_text,
         }), 201
@@ -605,7 +605,7 @@ def api_agent_confirmation_execute(token):
                 "UPDATE posts SET is_published = 1, access_level = ?, publish_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (access, post_id),
             )
-            _safe_replace_post_fts(cur, post_id, post['title'], post['content'])
+            _safe_replace_post_fts(cur, post_id)
     if not already:
         try:
             from backend.models.posts import _enqueue_post_embedding

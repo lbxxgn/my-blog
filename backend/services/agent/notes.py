@@ -215,7 +215,7 @@ def list_unified_notes(user_id, start_date=None, end_date=None, limit=100, desc=
     return items
 
 
-def get_unified_note_item(user_id, item_id, origin='post'):
+def get_unified_note_item(user_id, item_id):
     with get_db_context() as conn:
         row = conn.execute(
             "SELECT * FROM posts WHERE id = ? AND author_id = ? AND type = 'note' AND post_type = 'blog' AND deleted_at IS NULL",
@@ -224,7 +224,7 @@ def get_unified_note_item(user_id, item_id, origin='post'):
     return _post_to_item(row) if row else None
 
 
-def update_quick_note(user_id, item_id, origin='post', content=None, mood=None, tags=None,
+def update_quick_note(user_id, item_id, content=None, mood=None, tags=None,
                       title=None, access_level=None, is_published=None, clear_publish_at=False):
     existing = get_unified_note_item(user_id, item_id)
     if not existing:

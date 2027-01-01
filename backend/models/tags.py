@@ -13,7 +13,6 @@ __all__ = [
     'get_all_tags',
     'get_tag_by_id',
     'get_popular_tags',
-    'get_tag_by_name',
     'update_tag',
     'delete_tag',
     'set_post_tags',
@@ -107,13 +106,6 @@ def get_popular_tags(limit=10, post_type='blog', published_only=True):
         tags = [dict(row) for row in cursor.fetchall()]
         return tags
 
-def get_tag_by_name(name):
-    """Get a tag by name"""
-    with get_db_context() as conn:
-        cursor = conn.cursor()
-        cursor.execute('SELECT * FROM tags WHERE name = ?', (name,))
-        tag = cursor.fetchone()
-        return dict(tag) if tag else None
 
 def update_tag(tag_id, name):
     """Update a tag - refactored to use context manager"""

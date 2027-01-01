@@ -64,7 +64,6 @@ from .rollback import (
     _rollback_batch_in_conn as _rollback_batch_in_conn,
     list_agent_memory_logs as list_agent_memory_logs,
     rollback_agent_memory_log as rollback_agent_memory_log,
-    rollback_memory_batch as rollback_memory_batch,
 )
 from .feedback import (
     set_companion_message_feedback as set_companion_message_feedback,
@@ -84,7 +83,6 @@ __all__ = [
     'list_style_rules',
     'add_related_links',
     'rollback_agent_memory_log',
-    'rollback_memory_batch',
     'get_memory_state',
     'set_memory_state',
     'add_memory_audit_entry',

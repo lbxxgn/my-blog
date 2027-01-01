@@ -1,6 +1,5 @@
 import os
 import sys
-import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -201,31 +200,8 @@ else:
     SESSION_COOKIE_SAMESITE = 'Lax'  # CSRF protection for cookies
 
 # =============================================================================
-# 静态资源优化配置
-# =============================================================================
-
-# 是否启用资源压缩
-USE_MINIFIED_ASSETS = os.environ.get('USE_MINIFIED_ASSETS', 'True').lower() in ('true', '1', 'yes')
-
-# 静态资源构建版本号
-ASSET_BUILD_VERSION = os.environ.get('ASSET_BUILD_VERSION', str(int(time.time())))
-
-# =============================================================================
 # AI功能配置
 # =============================================================================
-
-# AI默认配置
-AI_DEFAULT_PROVIDER = os.environ.get('AI_DEFAULT_PROVIDER') or 'dashscope'
-AI_DEFAULT_MODEL = os.environ.get('AI_DEFAULT_MODEL') or 'qwen-turbo'
-
-# AI功能限流（每小时最大请求次数）
-AI_RATE_LIMIT_PER_HOUR = int(os.environ.get('AI_RATE_LIMIT_PER_HOUR', 10))
-
-# AI内容截断长度（字符数）
-AI_CONTENT_MAX_LENGTH = int(os.environ.get('AI_CONTENT_MAX_LENGTH', 500))
-
-# 是否启用AI历史记录（默认启用）
-AI_HISTORY_ENABLED = os.environ.get('AI_HISTORY_ENABLED', 'True').lower() in ('true', '1', 'yes')
 
 # AI 请求超时（秒）与重试次数，避免单个请求长期占用 worker
 AI_REQUEST_TIMEOUT = float(os.environ.get('AI_REQUEST_TIMEOUT', 60))

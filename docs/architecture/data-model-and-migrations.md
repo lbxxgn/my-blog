@@ -179,7 +179,7 @@ WHERE dedupe_key IS NOT NULL AND status IN ('pending', 'running');
 
 系统里有两个独立的 FTS 体系，用途不同：
 
-1. **`posts_fts`**（外部内容表 `content='posts'`）：服务博客传统全文搜索与模型层 `search_posts`。迁移 `037` 恢复 `posts_ai / posts_ad / posts_au` 标准外部内容触发器。注意外部内容 FTS5 **不支持普通 `DELETE FROM posts_fts WHERE rowid=?`**（会触发 `malformed`），删除必须走特殊 `INSERT INTO posts_fts(posts_fts, rowid, ...) VALUES('delete', ...)` 指令（由触发器代劳）或 `rebuild` 命令。
+1. **`posts_fts`**（外部内容表 `content='posts'`）：服务全文搜索索引（FTS 触发器维护）。迁移 `037` 恢复 `posts_ai / posts_ad / posts_au` 标准外部内容触发器。注意外部内容 FTS5 **不支持普通 `DELETE FROM posts_fts WHERE rowid=?`**（会触发 `malformed`），删除必须走特殊 `INSERT INTO posts_fts(posts_fts, rowid, ...) VALUES('delete', ...)` 指令（由触发器代劳）或 `rebuild` 命令。
 2. **`agent_search_fts`**（普通独立 FTS5 表 `fts5(title, body, tokenize=...)`）：服务智能体统一检索 `search_records`。分词器由迁移 `036` 探测（`trigram` → `unicode61` → 不建表）。
 
 `agent_search_fts` 的 **rowid 偏移分配**（因为不同表的主键 ID 会重叠，必须编码进一个整数 rowid）：

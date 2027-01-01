@@ -24,7 +24,6 @@
 | `TRUST_PROXY_HEADERS` | `False` | 在 Nginx 等反代后设为 `True` 恢复真实 IP/协议；应用端口不可直接暴露公网 |
 | `PASSKEY_RP_NAME` / `PASSKEY_RP_ID` / `PASSKEY_ALLOWED_ORIGINS` | 自动推导 | Passkey 域名配置（RP ID 不能是 IP） |
 | `REMEMBER_DEVICE_DAYS` | `90` | 受信任设备保持登录天数 |
-| `AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL` | `dashscope` / `qwen-turbo` | 仅用户未在后台单独配置时使用的全局兜底默认值；API Key 仍在 `/admin/ai/configure` 填 |
 | `AI_REQUEST_TIMEOUT` / `AI_REQUEST_MAX_RETRIES` | `60` / `1` | 模型 HTTP 请求超时秒数与最大重试次数 |
 | `AI_ALLOW_PRIVATE_BASE_URLS` | `False` | 是否允许模型 Base URL 指向私网/回环（自建本地模型用；防 SSRF） |
 | `MAX_IMAGE_BYTES` / `MAX_IMAGE_DIMENSION` | 50MB / 8192px | 单图上传字节上限与最大边长（防解压炸弹）；全局请求上限另为 100MB |
@@ -96,15 +95,9 @@ export PASSKEY_ALLOWED_ORIGINS="https://your-domain.com"
 # 设备记住时长
 export REMEMBER_DEVICE_DAYS="90"
 
-# 静态资源
-export USE_MINIFIED_ASSETS="True"
-# export ASSET_BUILD_VERSION=""
-
-# AI 默认配置
-export AI_DEFAULT_PROVIDER="dashscope"
-export AI_DEFAULT_MODEL="qwen-turbo"
-export AI_RATE_LIMIT_PER_HOUR="10"
-export AI_CONTENT_MAX_LENGTH="500"
+# AI 请求超时与重试（可选）
+export AI_REQUEST_TIMEOUT="60"
+export AI_REQUEST_MAX_RETRIES="1"
 ```
 
 完整环境变量请参见 `.env.example`。
@@ -699,13 +692,9 @@ python3 scripts/generate_manifest.py
 编辑 `.env` 文件：
 
 ```bash
-# AI 默认提供商和模型
-AI_DEFAULT_PROVIDER=dashscope
-AI_DEFAULT_MODEL=qwen-turbo
-
-# 限流与长度限制
-AI_RATE_LIMIT_PER_HOUR=10
-AI_CONTENT_MAX_LENGTH=500
+# AI 请求超时（秒）与最大重试次数（可选）
+AI_REQUEST_TIMEOUT=60
+AI_REQUEST_MAX_RETRIES=1
 ```
 
 ### AI 功能说明
