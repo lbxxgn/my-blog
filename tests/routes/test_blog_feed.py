@@ -243,3 +243,34 @@ class TestUnifiedExcerpts:
 
         kb_html = client.get('/knowledge/').get_data(as_text=True)
         assert '重点知识 和 code 内容' in kb_html
+
+    def test_mobile_my_posts_shows_own_private_posts_and_drafts(self, client, test_user, temp_db):
+        """回归：移动端「我的文章」曾漏传 viewer_user_id，把本人 private 文章/随记/草稿当匿名过滤掉。"""
+        article_id = create_post('我的私密普通文章', '<p>私密文章正文</p>', True,
+                                 None, test_user['id'], access_level='private', type='post')
+        note_id = create_post('移动端私密随记', '<p><img src="/static/uploads/x.jpg"></p>', True,
+                              None, test_user['id'], access_level='private', type='note')
+        draft_id = create_post('我的私密草稿', '<p>没写完</p>', False,
+                               None, test_user['id'], access_level='private', type='post')
+        create_post('我的公开文章', '<p>公开</p>', True, None, test_user['id'],
+                    access_level='public', type='post')
+
+        # 匿名仍拒绝访问
+        anon = client.get('/mobile/my-posts')
+        assert anon.status_code == 401
+
+        login = client.post('/login', data={
+            'username': test_user['username'],
+            'password': test_user['password'],
+        })
+        assert login.status_code in (200, 302)
+
+        published = client.get('/mobile/my-posts?tab=published').get_json()
+        pub_ids = {p['id'] for p in published['posts']}
+        assert {article_id, note_id} <= pub_ids
+        assert draft_id not in pub_ids
+
+        drafts = client.get('/mobile/my-posts?tab=drafts&per_page=40').get_json()
+        draft_ids = {p['id'] for p in drafts['posts']}
+        assert draft_id in draft_ids
+        assert article_id not in draft_ids
