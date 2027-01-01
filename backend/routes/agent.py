@@ -1,7 +1,6 @@
 """个人智能体页面与 API：日常速记事件流、语音转写、目标、提醒、定时简报、推送与运行审计。"""
 
 import logging
-import os
 from pathlib import Path
 import uuid
 
@@ -48,17 +47,6 @@ def _audio_dir():
     return p
 
 
-def _public_journal(entry):
-    if not entry:
-        return None
-    item = dict(entry)
-    has_audio = bool(item.get('audio_path'))
-    item.pop('audio_path', None)
-    item['has_audio'] = has_audio
-    item['audio_url'] = f"/api/agent/voice/{item['id']}/audio" if has_audio else ''
-    return item
-
-
 def _migration_warning():
     from backend.migrations import pending_versions
     return pending_versions()
@@ -72,7 +60,7 @@ def agent_page():
     asr_cfg_safe = _safe_asr_info(user_id)
     return render_template(
         'agent.html',
-        today=os.environ.get('_AGENT_TEST_DATE') or _today_local_str(),
+        today=_today_local_str(),
         prefs=prefs,
         companion_enabled=get_companion_settings(user_id).get('enabled', False),
         asr_model_name=asr_cfg_safe['model'],

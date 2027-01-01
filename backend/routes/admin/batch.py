@@ -95,11 +95,9 @@ def batch_update_category():
         })
 
     except sqlite3.Error as e:
-        pass
         log_error(e, context='批量操作数据库错误')
         return jsonify({'success': False, 'message': '数据库操作失败，请稍后重试'}), 500
     except Exception as e:
-        pass
         return api_internal_error(e)
     finally:
         pass
@@ -158,7 +156,6 @@ def batch_delete():
         })
 
     except Exception as e:
-        pass
         log_error(e, context='批量删除文章', user_id=user_id)
         return api_internal_error(e)
     finally:
@@ -232,11 +229,9 @@ def batch_publish():
         })
 
     except sqlite3.Error as e:
-        pass
         log_error(e, context='批量操作数据库错误')
         return jsonify({'success': False, 'message': '数据库操作失败，请稍后重试'}), 500
     except Exception as e:
-        pass
         return api_internal_error(e)
     finally:
         pass
@@ -330,11 +325,9 @@ def batch_add_tags():
         })
 
     except sqlite3.Error as e:
-        pass
         log_error(e, context='批量操作数据库错误')
         return jsonify({'success': False, 'message': '数据库操作失败，请稍后重试'}), 500
     except Exception as e:
-        pass
         return api_internal_error(e)
     finally:
         pass
@@ -413,11 +406,9 @@ def batch_update_access():
         })
 
     except sqlite3.Error as e:
-        pass
         log_error(e, context='批量操作数据库错误')
         return jsonify({'success': False, 'message': '数据库操作失败，请稍后重试'}), 500
     except Exception as e:
-        pass
         return api_internal_error(e)
     finally:
         pass

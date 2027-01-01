@@ -164,7 +164,12 @@
                             <li><a href="{{ url_for('agent.agent_page') }}">日常随记</a></li>
                             <li><a href="{{ url_for('companion.companion_page') }}">和{{ companion_name }}聊聊</a></li>
                             <li><a href="{{ url_for('auth.change_password') }}">修改密码</a></li>
-                            <li><a href="{{ url_for('auth.logout') }}">退出</a></li>
+                            <li>
+                                <form method="post" action="{{ url_for('auth.logout') }}" class="dropdown-logout-form">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit">退出</button>
+                                </form>
+                            </li>
                         </ul>
                     </li>
                 {% else %}
@@ -379,11 +384,13 @@
                         <span class="profile-link-label">修改密码</span>
                         <span>→</span>
                     </a>
-                    <a href="{{ url_for('auth.logout') }}" class="profile-link-danger">
-                        
-                        <span class="profile-link-label">退出登录</span>
-                        <span>→</span>
-                    </a>
+                    <form method="post" action="{{ url_for('auth.logout') }}" class="profile-link-danger">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="profile-link-btn">
+                            <span class="profile-link-label">退出登录</span>
+                            <span>→</span>
+                        </button>
+                    </form>
                 </div>
                 {% else %}
                 <div class="profile-logged-out">

@@ -93,7 +93,7 @@ class TestSiteAndEditEntry:
         page = client.get(f'/post/{post_id}').get_data(as_text=True)
         assert f'/admin/edit/{post_id}' in page
 
-        client.get('/logout')
+        client.post('/logout')
         page = client.get(f'/post/{post_id}').get_data(as_text=True)
         assert f'/admin/edit/{post_id}' not in page
 
