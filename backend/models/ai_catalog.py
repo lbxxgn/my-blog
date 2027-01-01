@@ -49,7 +49,6 @@ CURRENCY_PATTERN = re.compile(r'^[A-Z]{3}$')
 
 ALLOWED_DRIVERS = {'dashscope', 'deepseek', 'openai_compatible'}
 CREATABLE_DRIVERS = {'openai_compatible'}
-_BUILTIN_CURRENCIES = {'CNY', 'USD'}
 
 _ensured_databases = set()
 

@@ -19,7 +19,6 @@ from backend.config import BASE_DIR
 
 logger = logging.getLogger(__name__)
 
-VISION_MODES = ('auto', 'on', 'off')
 MAX_IMAGES_PER_TURN = 4
 MAX_IMAGE_SIDE = 1280
 MAX_RAW_IMAGE_BYTES = 850_000

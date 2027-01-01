@@ -759,18 +759,6 @@ def create_agent_confirmation(user_id, action, target_id, ttl_minutes=30):
     return token
 
 
-def get_agent_confirmation(user_id, token):
-    clean = str(token or '').strip()
-    if not clean or len(clean) > 120:
-        return None
-    with get_db_context() as conn:
-        row = conn.execute(
-            'SELECT * FROM agent_confirmations WHERE user_id = ? AND token = ?',
-            (user_id, clean),
-        ).fetchone()
-    return dict(row) if row else None
-
-
 def consume_agent_confirmation(user_id, token):
     """原子把 pending 且未过期的令牌标为 consumed；成功返回令牌行，否则返回 None。"""
     clean = str(token or '').strip()

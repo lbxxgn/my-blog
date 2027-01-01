@@ -28,10 +28,6 @@ MEDIA_PARAGRAPH_PATTERN = re.compile(
     re.IGNORECASE
 )
 
-HTML_TAG_PATTERN = re.compile(r'<[^>]+>')
-
-WHITESPACE_PATTERN = re.compile(r'\s+')
-
 OPTIMIZED_URL_RE = re.compile(
     r'/uploads/optimized/([a-f0-9]{6,})_(?:thumbnail|medium|large|feed)\.webp',
     re.IGNORECASE

@@ -123,8 +123,3 @@ def _parse_json_block(content: str):
         if match:
             return json.loads(match.group(0))
         raise
-
-
-def run_structured_prompt(*args, **kwargs):
-    """_run_structured_prompt 的公开调用别名（委托给模块内当前实现）。"""
-    return _run_structured_prompt(*args, **kwargs)

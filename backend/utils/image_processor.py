@@ -5,7 +5,6 @@
 """
 
 import os
-from pathlib import Path
 from PIL import Image
 import hashlib
 from typing import Optional
@@ -153,68 +152,3 @@ def generate_image_sizes(image_path: str, output_dir: str) -> dict:
             'large': None,
             'feed': None,
         }
-
-
-def get_image_info(image_path: str) -> dict:
-    """
-    获取图片信息
-
-    Args:
-        image_path: 图片路径
-
-    Returns:
-        dict: 图片信息
-    """
-    try:
-        with Image.open(image_path) as img:
-            return {
-                'width': img.width,
-                'height': img.height,
-                'format': img.format,
-                'mode': img.mode,
-                'size_bytes': os.path.getsize(image_path),
-                'size_mb': os.path.getsize(image_path) / (1024 * 1024)
-            }
-    except Exception as e:
-        logger.error(f'Error getting image info: {e}')
-        return None
-
-
-def is_image_file(filename: str) -> bool:
-    """
-    检查是否为图片文件
-
-    Args:
-        filename: 文件名
-
-    Returns:
-        bool: 是否为图片
-    """
-    image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.avif', '.heic', '.heif', '.svg'}
-    return Path(filename).suffix.lower() in image_extensions
-
-
-def get_image_url(image_path: str, size: Optional[str] = None) -> str:
-    """
-    获取图片URL（用于响应式图片）
-
-    Args:
-        image_path: 图片路径
-        size: 尺寸类型 (thumbnail/medium/large)
-
-    Returns:
-        str: 图片URL
-    """
-    path = Path(image_path)
-
-    # 如果是WebP图片且有不同尺寸
-    if path.suffix == '.webp':
-        if size and f'_{size}' in path.stem:
-            # 返回指定尺寸的图片
-            return f"/static/uploads/{path.name}"
-        else:
-            # 返回原图片或默认尺寸
-            return f"/static/uploads/{path.name}"
-
-    # 非WebP图片，返回原路径
-    return f"/static/uploads/{path.name}"

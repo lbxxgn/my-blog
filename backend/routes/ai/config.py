@@ -27,7 +27,7 @@ from backend.logger import log_operation, log_error
 
 
 
-from . import ai_bp, logger, _heuristic_title, _heuristic_summary, _heuristic_type, _heuristic_tags, _pick_category, _run_structured_prompt, _parse_json_block  # noqa: F401
+from . import ai_bp, logger
 
 
 @ai_bp.route('/configure', methods=['GET', 'POST'])

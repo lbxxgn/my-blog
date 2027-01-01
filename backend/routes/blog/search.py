@@ -5,8 +5,8 @@ from backend.models import (
     search_knowledge_docs,
 )
 
-from . import blog_bp, logger  # noqa: F401
-from backend.services.post_media import get_optimized_image_url, get_optimized_image_url_cached, extract_post_image_urls, extract_post_excerpt, attach_post_excerpts, rewrite_post_image_sources, determine_mobile_image_layout, build_post_card_payload, build_post_card_payloads, serialize_post_for_json  # noqa: F401
+from . import blog_bp
+from backend.services.post_media import attach_post_excerpts
 
 
 @blog_bp.route('/search')
