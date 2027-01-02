@@ -381,6 +381,7 @@ document.addEventListener('DOMContentLoaded', function () {
         let closeMarkdownHelp = null;
         let contentFormat = contentFormatSelect ? contentFormatSelect.value : 'html';
         let previewTimer = null;
+        let sourcePreviewVisible = false;
 
         // 仅在“富文本可视化”状态下把 Quill 内容写回 textarea（提交/草稿用）
         function syncTextareaFromQuill() {
@@ -454,20 +455,46 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         window.insertEditorContent = insertIntoActiveEditor;
 
+        function renderEditorPreviewBlocks(blocks) {
+            if (!markdownPreview) return;
+            markdownPreview.textContent = '';
+            (blocks || []).forEach(function (b) {
+                var wrap = document.createElement('div');
+                wrap.className = 'preview-block';
+                wrap.setAttribute('data-block-index', String(b.index));
+                wrap.innerHTML = b.html || '';
+                markdownPreview.appendChild(wrap);
+            });
+            window.dispatchEvent(new CustomEvent('editor:preview-blocks-rendered', {
+                detail: { blocks: blocks || [] }
+            }));
+        }
+        window.renderEditorPreviewBlocks = renderEditorPreviewBlocks;
+
         function updateMarkdownPreview() {
-            if (!markdownPreview || contentFormat !== 'markdown') return;
+            var wantSourcePreview = contentFormat === 'html' && sourceMode && sourcePreviewVisible;
+            if (!markdownPreview || (contentFormat !== 'markdown' && !wantSourcePreview)) return;
+            var fmt = contentFormat === 'markdown' ? 'markdown' : 'html';
             clearTimeout(previewTimer);
             previewTimer = setTimeout(function () {
-                AppHttp.json('/admin/preview', {
+                AppHttp.json('/admin/preview-blocks', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-                    body: JSON.stringify({ content: textarea.value, content_format: 'markdown' }),
+                    body: JSON.stringify({ content: textarea.value, content_format: fmt }),
                     silent: true
                 }).then(function (data) {
-                    if (data && data.success) markdownPreview.innerHTML = data.html;
+                    if (data && data.success && data.blocks) {
+                        renderEditorPreviewBlocks(data.blocks);
+                    }
                 }).catch(function () { /* 预览失败不影响编辑 */ });
             }, 400);
         }
+
+        window.toggleEditorSourcePreview = function (on) {
+            sourcePreviewVisible = !!on;
+            renderFormatUI();
+            if (sourcePreviewVisible) updateMarkdownPreview();
+        };
 
         function renderFormatUI() {
             if (markdownHelpBar) {
@@ -484,7 +511,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 updateMarkdownPreview();
                 return;
             }
-            if (markdownPreview) markdownPreview.hidden = true;
+            if (markdownPreview) markdownPreview.hidden = !(sourceMode && sourcePreviewVisible);
             textarea.classList.remove('markdown-mode');
             if (toggleSourceBtn) toggleSourceBtn.style.display = '';
             if (sourceMode) {
@@ -612,6 +639,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
             if (sourceMode) {
+                if (sourcePreviewVisible) updateMarkdownPreview();
                 dispatchContentChange();
             }
         });

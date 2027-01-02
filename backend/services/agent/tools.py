@@ -5,6 +5,7 @@
 """
 
 import json
+import re
 import logging
 from datetime import datetime
 
@@ -209,7 +210,7 @@ _AGENT_TOOL_DEFS = [
         '把一段想沉淀的内容整理成未发布、私密的博客或知识库草稿（绝不直接发布）。对方说“整理成草稿/写成一篇存起来”时使用；完成后给出编辑链接，说明只是草稿。返回 ok=true 后才能确认已创建。',
         {
             'title': {'type': 'string', 'description': '草稿标题（≤80字）'},
-            'content': {'type': 'string', 'description': '草稿正文（Markdown 格式，保留对方观点，不擅自扩写编造事实）'},
+            'content': {'type': 'string', 'description': '草稿正文（纯 Markdown，不要用 <p>/<img> 等 HTML 标签；图片用 ![](url) 放在对应正文段落旁边，保留对方观点，不编造事实）'},
             'target': {'type': 'string', 'enum': ['post', 'knowledge'], 'description': 'post=博客草稿（默认），knowledge=知识库草稿'},
         },
         required=['title', 'content'],
@@ -685,6 +686,9 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
             return {'ok': False, 'error': 'title 和 content 都不能为空'}
         if len(content) > 30000:
             content = content[:30000]
+        if re.search(r'<(?:p|div|figure|img|ul|ol|h[1-6])\b', content, re.I):
+            from backend.models.knowledge import html_to_markdown
+            content = html_to_markdown(content).strip()
         if target == 'knowledge':
             doc_id = create_knowledge_doc(
                 title=title, content=content, category_id=None,

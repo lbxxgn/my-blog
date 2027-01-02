@@ -67,6 +67,50 @@ def preview_content():
         return api_internal_error(e)
 
 
+@admin_bp.route('/preview-blocks', methods=['POST'])
+@login_required
+def preview_blocks():
+    """把正文按源文块渲染为安全 HTML，供可视化拖拽图片时精确回映射源文位置。"""
+    try:
+        from backend.utils.source_blocks import render_source_blocks
+        data = request.get_json(silent=True) or {}
+        content = str(data.get('content') or '')[:300000]
+        fmt = _normalize_content_format(data.get('content_format'))
+        blocks = render_source_blocks(content, fmt)
+        return jsonify({
+            'success': True,
+            'blocks': blocks,
+            'html': ''.join(b['html'] for b in blocks),
+        })
+    except Exception as e:
+        return api_internal_error(e)
+
+
+@admin_bp.route('/move-image', methods=['POST'])
+@login_required
+def move_preview_image():
+    """纯源文变换：把指定图片移到目标块前/后（不直接落库，作者保存/自动保存才生效）。"""
+    from backend.utils.source_blocks import move_image_in_source, render_source_blocks
+
+    data = request.get_json(silent=True) or {}
+    content = str(data.get('content') or '')[:300000]
+    fmt = _normalize_content_format(data.get('content_format'))
+    try:
+        new_content = move_image_in_source(
+            content,
+            data.get('block_index'), data.get('image_index'),
+            data.get('target_index'), str(data.get('position') or ''),
+            content_format=fmt,
+        )
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    return jsonify({
+        'success': True,
+        'content': new_content,
+        'blocks': render_source_blocks(new_content, fmt),
+    })
+
+
 @admin_bp.route('/convert-format', methods=['POST'])
 @login_required
 def convert_content_format():
