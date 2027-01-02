@@ -866,8 +866,6 @@ POST /knowledge_base/api/plugin/submit
 | 端点 | 说明 |
 |------|------|
 | `POST /knowledge_base/api/plugin/submit` | 提交捕获内容 |
-| `POST /knowledge_base/api/plugin/sync-annotations` | 同步网页高亮/批注 |
-| `GET /knowledge_base/api/plugin/annotations` | 获取某 URL 的批注 |
 | `GET /knowledge_base/api/plugin/recent` | 获取最近捕获 |
 
 这些端点已豁免 CSRF 保护，使用 `api_keys` 表中的密钥认证。扩展默认连接 `http://localhost:5001/knowledge_base`，可在设置中修改为远程服务器地址。

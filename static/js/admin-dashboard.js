@@ -137,11 +137,6 @@ function updateRowStatus(row, isPublished) {
         : `<span class="status draft" data-type="${typeLabel}" data-category="${categoryLabel}">草稿</span>`;
 }
 
-function removeSelectedRows() {
-    getSelectedPostRows().forEach(row => row.remove());
-    clearSelection();
-}
-
 document.addEventListener('DOMContentLoaded', function() {
     // Batch category form
     document.getElementById('batchCategoryForm').addEventListener('submit', function(e) {
@@ -191,35 +186,6 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-function filterByType() {
-    const type = document.getElementById('typeFilter').value;
-    const url = new URL(window.location.href);
-    if (type) {
-        url.searchParams.set('type', type);
-    } else {
-        url.searchParams.delete('type');
-    }
-    url.searchParams.set('page', '1');
-    window.location.href = url.toString();
-}
-
-function filterByCategory() {
-    const categoryFilter = document.getElementById('categoryFilter');
-    const selectedCategory = categoryFilter.value;
-
-    // Build URL with parameters
-    const url = new URL(window.location);
-    if (selectedCategory === '') {
-        url.searchParams.delete('category_id');
-    } else {
-        url.searchParams.set('category_id', selectedCategory);
-    }
-    url.searchParams.set('page', '1'); // Reset to first page when changing category
-    url.searchParams.set('per_page', document.getElementById('perPageSelect').value);
-
-    window.location = url.toString();
-}
-
 async function toggleSelectAll() {
     const selectAllCheckbox = document.getElementById('selectAll');
     const checkboxes = document.querySelectorAll('.post-checkbox');
@@ -266,22 +232,6 @@ function togglePostSelection(checkbox) {
     // 手工勾选后不再代表"整个筛选结果"
     selectionScope = 'page';
     updateBatchActions();
-}
-
-function changePerPage() {
-    const perPage = document.getElementById('perPageSelect').value;
-    const categoryFilter = document.getElementById('categoryFilter');
-    const url = new URL(window.location);
-    url.searchParams.set('per_page', perPage);
-    url.searchParams.set('page', '1'); // Reset to first page
-
-    // Keep category filter
-    const selectedCategory = categoryFilter.value;
-    if (selectedCategory !== '') {
-        url.searchParams.set('category_id', selectedCategory);
-    }
-
-    window.location = url.toString();
 }
 
 function updateBatchActions() {

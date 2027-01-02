@@ -145,7 +145,6 @@ sudo ./scripts/cleanup-https-sslip.sh
 - `make js-check`：对 `static/js/`（不含 `vendor`）、扩展目录 JS 与 `static/sw.js` 执行 `node --check`。
 - `make extension-check`：校验 Chrome/Safari 共享文件未漂移，并解析扩展与 PWA manifest JSON。
 - `make lint`：除 `compileall` 与 `ruff`（覆盖 `backend tests scripts extensions`）外，还对所有 `.sh` 执行 `bash -n`。
-- `generate_manifest.py` - 生成静态资源版本 manifest
 
 ## 📚 使用文档
 
