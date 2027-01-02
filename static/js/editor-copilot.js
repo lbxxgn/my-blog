@@ -360,5 +360,4 @@
         setStatus: setStatus,
         escapeHtml: escapeHtml
     };
-    window.runEditorCopilot = run;
 })();

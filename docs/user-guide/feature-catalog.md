@@ -198,9 +198,9 @@
 
 | 功能 | 位置 | 说明 |
 |---|---|---|
-| Chrome / Edge 扩展（MV3） | `extensions/browser/` | 一键采集网页（默认存「转载」分类文章，可加标签/笔记）、保存网页高亮与批注；`README.md` 含安装说明 |
+| Chrome / Edge 扩展（MV3） | `extensions/browser/` | 一键采集网页（直接进入知识库「资料卡片（外部收藏素材）」默认分类，可加标签/笔记）；`README.md` 含安装说明 |
 | Safari 扩展 | `extensions/safari/` | 共享代码由 `./scripts/sync-extensions.sh` 从 `extensions/browser/` 同步，请勿直接改 Safari 侧共享文件 |
-| 插件开放 API | `/knowledge_base/api/plugin/submit`、`validate`、`sync-annotations` 等 | 供扩展通过 API Key 校验身份、提交采集与同步批注 |
+| 插件开放 API | `/knowledge_base/api/plugin/submit`、`validate`、`recent` | 供扩展通过 API Key 校验身份、提交采集与查询最近采集 |
 | MCP 工具服务 | `python scripts/mcp_server.py --user-id <uid> [--read-only]` | stdio MCP 协议（initialize / tools/list / tools/call）暴露同一套工具给桌面 AI 客户端；`--read-only` 只开放读与 `recall_memory` |
 | 智能体数据 REST API | `/api/agent/*`、`/api/companion/*` | 支持浏览器会话或 API Key（部分端点 `@api_key_required`），详见 [API 参考](../architecture/api-reference.md) |
 | 外部定时调度与 CLI | `scripts/agent_scheduler.py`、`flask companion-proactive`、`flask weekly-review` | 支持不用 Web 内嵌线程，改由 cron / systemd timer 外部调度 |

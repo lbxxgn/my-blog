@@ -50,12 +50,4 @@ __all__ = [
     'list_open_loop_notes',
     'list_living_context',
     'AGENDA_LABELS',
-    'list_companion_rules',
-    'set_companion_rule_status',
-    'update_companion_rule_text',
-    'record_companion_rule_feedback',
-    'add_companion_rule',
-    'set_companion_misread_status',
-    'create_companion_thread',
-    'merge_usage',
 ]
