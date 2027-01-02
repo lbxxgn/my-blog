@@ -26,10 +26,7 @@ MOCK_VECTOR = [0.25, 0.5, 0.5, 0.25]
 
 @pytest.fixture
 def embedding_db(temp_db):
-    """在 temp_db 基础上应用迁移 009，并重置任务队列的全局启用缓存"""
-    from backend.migrations.migrate_embeddings import migrate
-    assert migrate() is True
-
+    """基于完整 schema 的 temp_db，重置任务队列的全局启用缓存"""
     from backend.tasks.embedding_task import reset_enabled_cache
     reset_enabled_cache()
     yield temp_db
@@ -70,34 +67,8 @@ def _wait_for_embedding(source_type, source_id, timeout=5.0):
     return None
 
 
-class TestMigration009:
-    """迁移 009：embeddings 表 + users 表 ai_embedding_* 列"""
-
-    def test_migrate_creates_table_and_columns(self, temp_db):
-        from backend.migrations.migrate_embeddings import migrate
-        assert migrate() is True
-
-        conn = sqlite3.connect(temp_db)
-        try:
-            tables = {r[0] for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'")}
-            assert 'embeddings' in tables
-
-            columns = {r[1] for r in conn.execute('PRAGMA table_info(embeddings)')}
-            assert {'id', 'source_type', 'source_id', 'model',
-                    'vector', 'content_hash', 'updated_at'} <= columns
-
-            user_columns = {r[1] for r in conn.execute('PRAGMA table_info(users)')}
-            assert {'ai_embedding_enabled', 'ai_embedding_base_url',
-                    'ai_embedding_api_key', 'ai_embedding_model'} <= user_columns
-        finally:
-            conn.close()
-
-    def test_migrate_is_idempotent(self, temp_db):
-        """连续执行两次不报错"""
-        from backend.migrations.migrate_embeddings import migrate
-        assert migrate() is True
-        assert migrate() is True
+class TestEmbeddingsStorage:
+    """embeddings 表与向量存取约束测试"""
 
     def test_unique_constraint(self, embedding_db):
         """(source_type, source_id) 唯一"""

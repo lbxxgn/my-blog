@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -532,36 +531,6 @@ def test_profile_uses_formal_assertions_and_cleans_list_markers(test_user):
     assert len(profile['paragraphs']) == 2
     assert profile['paragraphs'][0]['notes']
     assert str(assertion['id']) in profile['paragraphs'][0]['notes'][0] or '你的直接表达' in profile['paragraphs'][0]['notes'][0]
-
-
-def test_phase3_migration_is_idempotent(tmp_path, monkeypatch):
-    import backend.config as config
-    from backend.migrations.migrate_companion_phase3 import migrate
-
-    db_path = tmp_path / 'phase3.db'
-    conn = sqlite3.connect(db_path)
-    conn.execute('CREATE TABLE users (id INTEGER PRIMARY KEY)')
-    conn.execute('INSERT INTO users (id) VALUES (1)')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    migrate()
-    conn = sqlite3.connect(db_path)
-    conn.execute("INSERT INTO companion_profile (user_id, content) VALUES (1, '旧画像')")
-    conn.execute(
-        "INSERT INTO companion_decisions (user_id, title, situation) VALUES (1, '选择', '情境')")
-    conn.commit()
-    conn.close()
-
-    migrate()
-    conn = sqlite3.connect(db_path)
-    try:
-        assert conn.execute('SELECT content FROM companion_profile WHERE user_id = 1').fetchone()[0] == '旧画像'
-        assert conn.execute('SELECT title FROM companion_decisions WHERE user_id = 1').fetchone()[0] == '选择'
-        assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
-    finally:
-        conn.close()
 
 
 def test_profile_synthesis_includes_profile_card_and_agent_memories(test_user):

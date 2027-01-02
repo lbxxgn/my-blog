@@ -6,8 +6,7 @@ import io
 import pytest
 
 import backend.config as config
-from backend.migrations import apply_migrations
-from backend.migrations import migrate_agent_search_fts as m036
+from backend.migrations import apply_migrations, migrate_baseline
 from backend.models import create_post, create_user, init_db, update_companion_settings
 from backend.models.db import get_db_context
 from backend.services.agent import search as search_mod
@@ -42,8 +41,8 @@ def isolated_db(monkeypatch, tmp_path):
 class TestTokenizerProbeAndFallback:
 
     def test_unicode61_fallback_creates_table_triggers_and_search_works(self, isolated_db, monkeypatch):
-        monkeypatch.setattr(m036, '_probe_tokenizer', lambda tok: tok == 'unicode61')
-        assert m036.migrate() is True
+        with get_db_context() as conn:
+            assert migrate_baseline.rebuild_agent_fts(conn, tokenizer='unicode61') == 'unicode61'
 
         with get_db_context() as conn:
             row = conn.execute("SELECT sql FROM sqlite_master WHERE name='agent_search_fts'").fetchone()
@@ -65,9 +64,9 @@ class TestTokenizerProbeAndFallback:
         assert any('Rust' in (i['title'] + ' ' + i['snippet']) for i in r3)
 
     def test_no_fts5_at_all_succeeds_without_triggers_and_like_still_works(self, isolated_db, monkeypatch):
-        monkeypatch.setattr(m036, '_probe_tokenizer', lambda tok: False)
-        assert m036.migrate() is True
-        assert m036.migrate() is True  # 幂等
+        with get_db_context() as conn:
+            assert migrate_baseline.rebuild_agent_fts(conn, tokenizer='none') == 'none'
+            assert migrate_baseline.rebuild_agent_fts(conn, tokenizer='none') == 'none'  # 幂等
 
         with get_db_context() as conn:
             tbl = conn.execute("SELECT name FROM sqlite_master WHERE name='agent_search_fts'").fetchone()
@@ -83,35 +82,10 @@ class TestTokenizerProbeAndFallback:
         results2 = search_records(uid, '保温水壶', scopes=['blog'], limit=5, companion_scope=True)
         assert any(i['id'] == pid for i in results2)
 
-    def test_resumes_user_failed_036_state_and_applies_037(self, isolated_db, monkeypatch):
-        # 复现服务器现场：034/035 已应用，036 失败回滚（schema_migrations 无 036），037 因 break 未执行
-        monkeypatch.setattr(m036, '_probe_tokenizer', lambda tok: tok == 'unicode61')
-        with get_db_context() as conn:
-            conn.execute("DELETE FROM schema_migrations WHERE version IN ('036_agent_search_fts', '037_fix_posts_fts_triggers')")
-        m036._drop_existing_and_commit_for_test = None
-        # 删除残留的 036 表，模拟失败回滚后表不存在
-        m036.migrate()
-        with get_db_context() as conn:
-            conn.execute('DROP TABLE IF EXISTS agent_search_fts')
-            conn.execute("DELETE FROM schema_migrations WHERE version IN ('036_agent_search_fts', '037_fix_posts_fts_triggers')")
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            done, _skipped, failed = apply_migrations(verbose=False)
-        assert failed == [] and done == 2
-        with get_db_context() as conn:
-            versions = {r[0] for r in conn.execute('SELECT version FROM schema_migrations').fetchall()}
-        assert {'036_agent_search_fts', '037_fix_posts_fts_triggers'} <= versions
-        assert _trigger_count() == 3
-
     @pytest.mark.parametrize('mode', ['trigram', 'unicode61', 'none'])
     def test_retrieval_recall_stays_above_threshold_in_all_modes(self, isolated_db, monkeypatch, mode):
-        if mode == 'trigram':
-            monkeypatch.setattr(m036, '_probe_tokenizer', lambda t: t == 'trigram')
-        elif mode == 'unicode61':
-            monkeypatch.setattr(m036, '_probe_tokenizer', lambda t: t == 'unicode61')
-        else:
-            monkeypatch.setattr(m036, '_probe_tokenizer', lambda t: False)
-        assert m036.migrate() is True
+        with get_db_context() as conn:
+            assert migrate_baseline.rebuild_agent_fts(conn, tokenizer=mode) == mode
         monkeypatch.setattr(search_mod, '_FTS_MODE_CACHE', {'mode': None, 'ts': 0.0})
 
         uid = create_user(username=f'u_rec_{mode}', password_hash='x', role='author')

@@ -3,7 +3,6 @@
 from datetime import timedelta
 import json
 import re
-import sqlite3
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -814,56 +813,6 @@ def test_milestones_proactive_and_threads_routes_permissions(client, test_user):
     client.post('/logout')
     _login(client, {'username': 'living_thief', 'password': 'OtherPassword123!'})
     assert client.patch(f'/api/companion/threads/{tid}', json={'status': 'active'}).status_code == 404
-
-
-def test_022_migration_additive_idempotent_and_preserves_021_data(tmp_path, monkeypatch):
-    import backend.config as config
-    from backend.migrations.migrate_companion_living_map import migrate
-
-    db_path = tmp_path / 'from021.db'
-    conn = sqlite3.connect(db_path)
-    conn.executescript('''
-        PRAGMA foreign_keys = ON;
-        CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT);
-        CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT, author_id INTEGER);
-        CREATE TABLE companion_settings (user_id INTEGER PRIMARY KEY, enabled INTEGER DEFAULT 0);
-        CREATE TABLE companion_conversations (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT);
-        CREATE TABLE companion_messages (
-            id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
-            FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE
-        );
-        CREATE TABLE companion_hypotheses (
-            id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, statement TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'candidate'
-        );
-        CREATE TABLE companion_decisions (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, situation TEXT);
-        INSERT INTO users VALUES (1, 'u021');
-        INSERT INTO companion_settings (user_id, enabled) VALUES (1, 1);
-        INSERT INTO companion_conversations (id, user_id, title) VALUES (5, 1, '旧对话');
-        INSERT INTO companion_messages (id, conversation_id, role, content) VALUES (99, 5, 'assistant', '旧消息内容');
-        INSERT INTO companion_hypotheses (id, user_id, statement, status) VALUES (7, 1, '旧假设保留', 'supported');
-        INSERT INTO companion_decisions (id, user_id, title, situation) VALUES (3, 1, '旧决策', '旧情境');
-    ''')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    migrate()
-    migrate()
-
-    conn = sqlite3.connect(db_path)
-    try:
-        assert conn.execute('SELECT statement FROM companion_hypotheses WHERE id = 7').fetchone()[0] == '旧假设保留'
-        assert conn.execute('SELECT title FROM companion_decisions WHERE id = 3').fetchone()[0] == '旧决策'
-        assert conn.execute('SELECT content FROM companion_messages WHERE id = 99').fetchone()[0] == '旧消息内容'
-        assert conn.execute('SELECT enabled FROM companion_settings WHERE user_id = 1').fetchone()[0] == 1
-        assert conn.execute('SELECT proactive_enabled FROM companion_settings WHERE user_id = 1').fetchone()[0] == 1
-        assert conn.execute('SELECT kind FROM companion_messages WHERE id = 99').fetchone()[0] == 'message'
-        assert conn.execute('SELECT exception_count FROM companion_hypotheses WHERE id = 7').fetchone()[0] == 0
-        for table in ('companion_interaction_rules', 'companion_misreads', 'companion_inquiry_threads', 'companion_nudge_topics'):
-            conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()
-        assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
-    finally:
-        conn.close()
 
 
 def test_companion_proactive_cli_runs(app_with_aliases, test_user, monkeypatch):

@@ -88,4 +88,4 @@
 
 ## 十、迁移、旧清理脚本注意事项
 
-- `backend/migrations/` 目录下还有个别历史回滚脚本（如 `rollback_drafts.py`、`rollback_image_optimization.py`），它们对应特定历史迁移的回滚场景，**不要随意对当前库执行**；正常升级回滚优先走 `scripts/rollback.sh` + 数据库备份恢复。
+- 原历史迁移 `000`–`041` 已合并为基线迁移 `000_baseline`（历史单条迁移脚本、`_utils.py` 与早期 `rollback_*.py` 已移除）；升级回滚请优先走 `scripts/rollback.sh` + 数据库备份恢复。

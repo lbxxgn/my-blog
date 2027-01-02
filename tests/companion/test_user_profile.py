@@ -1,5 +1,4 @@
 """伴侣“关于我”资料卡：称呼/资料保存、固定注入、自动识别与后台改版。"""
-import sqlite3
 
 import pytest
 
@@ -34,31 +33,6 @@ def _enable(user_id, **kwargs):
     values = {'enabled': True}
     values.update(kwargs)
     return update_companion_settings(user_id, **values)
-
-
-def test_migration_026_idempotent_and_preserves_existing_settings(tmp_path, monkeypatch):
-    import backend.config as config
-    from backend.migrations.migrate_companion_user_profile import migrate
-
-    db_path = tmp_path / 'm026.db'
-    conn = sqlite3.connect(db_path)
-    conn.execute('CREATE TABLE companion_settings (user_id INTEGER PRIMARY KEY, enabled INTEGER DEFAULT 0)')
-    conn.execute('INSERT INTO companion_settings VALUES (1, 1)')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    assert migrate() is True
-    assert migrate() is True
-
-    conn = sqlite3.connect(db_path)
-    columns = {row[1] for row in conn.execute('PRAGMA table_info(companion_settings)').fetchall()}
-    row = conn.execute(
-        'SELECT enabled, preferred_name, about_user FROM companion_settings WHERE user_id = 1'
-    ).fetchone()
-    conn.close()
-    assert {'preferred_name', 'about_user'} <= columns
-    assert row == (1, '', '')
 
 
 def test_about_user_fields_validation_and_api(client, test_user):
@@ -200,27 +174,3 @@ def test_admin_page_groups_sections_into_tabs_and_exposes_profile_fields(client,
     assert '在“我是谁”或记忆里写就够了' not in html
 
 
-
-def test_migration_027_profile_source_counts_idempotent(tmp_path, monkeypatch):
-    import backend.config as config
-    from backend.migrations.migrate_companion_profile_sources import migrate
-
-    db_path = tmp_path / 'm027.db'
-    conn = sqlite3.connect(db_path)
-    conn.execute('CREATE TABLE companion_profile (user_id INTEGER PRIMARY KEY)')
-    conn.execute('INSERT INTO companion_profile VALUES (1)')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    assert migrate() is True
-    assert migrate() is True
-
-    conn = sqlite3.connect(db_path)
-    columns = {row[1] for row in conn.execute('PRAGMA table_info(companion_profile)').fetchall()}
-    row = conn.execute(
-        'SELECT memory_count, profile_card_count FROM companion_profile WHERE user_id = 1'
-    ).fetchone()
-    conn.close()
-    assert {'memory_count', 'profile_card_count'} <= columns
-    assert row == (0, 0)

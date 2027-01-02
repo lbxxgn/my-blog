@@ -48,14 +48,6 @@ def _login(client, user):
         sess['username'] = user['username']
 
 
-def test_migration_038_idempotent(temp_db):
-    from backend.migrations.migrate_agent_autonomy import migrate
-    migrate()
-    with get_db_context() as conn:
-        cols = {r['name'] for r in conn.execute('PRAGMA table_info(agent_reminders)').fetchall()}
-        assert {'repeat_type', 'repeat_weekdays', 'last_sent_at'}.issubset(cols)
-
-
 class TestRepeatReminders:
     def test_next_remind_utc_daily_and_weekly(self):
         # 首次本地 2026-12-28 08:00（周一），当前 UTC 2026-12-28 02:00（本地 10:00）

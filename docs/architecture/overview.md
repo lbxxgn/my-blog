@@ -91,7 +91,7 @@ my-blog/
 │   ├── app.py                      # create_app() 工厂、模块级 app 与内嵌 worker 启动判断
 │   ├── config.py / logger.py / auth_decorators.py
 │   ├── bootstrap/                  # 启动装配：admin_user / assets / blueprints / cli / config / errors / filters / health / icons / security
-│   ├── migrations/                 # 版本化迁移 000_baseline～040_unify_content_model、运行器 __init__.py 与 __main__.py
+│   ├── migrations/                 # 基线迁移（baseline_schema.py + migrate_baseline.py）、运行器 __init__.py 与 __main__.py
 │   ├── models/                     # 数据模型层（__init__.py 聚合各模块 __all__）
 │   │   ├── db.py / posts.py / users.py / knowledge.py / draft.py（自动保存快照）/ embeddings.py 等
 │   │   └── companion/              # 伴侣设置/对话/画像/决策/回顾与 living.py（相处规则等）
@@ -969,7 +969,7 @@ python -m flask --app backend/app.py prune-logs             # 实际删除
 
 ### 数据库迁移
 
-迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本），当前注册版本为 `000_baseline` 至 `039_agent_vision_copilot`（共 40 个，`MIGRATIONS` 注册表以代码为准）。各版本详细变更、FTS 与回滚说明统一维护在 [数据库模型与迁移手册](data-model-and-migrations.md)，此处不再重复维护逐版本清单。
+迁移由版本化运行器管理（`schema_migrations` 表记录已应用版本）。历史迁移 `000`–`041` 已合并为单个基线迁移 `000_baseline`（后续新迁移继续追加版本号），注册表以 `backend/migrations/__init__.py` 的 `MIGRATIONS` 代码为准；基线合并后的老库升级规则、FTS 与回滚说明统一维护在 [数据库模型与迁移手册](data-model-and-migrations.md)。
 
 ```bash
 # 应用所有待执行迁移

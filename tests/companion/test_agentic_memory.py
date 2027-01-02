@@ -369,11 +369,7 @@ def test_feedback_up_saves_style_example_and_down_rewrites_message(test_user, cl
     assert bad.status_code == 400
 
 
-def test_agent_memory_admin_api_and_migration_024_idempotent(client, test_user, tmp_path, monkeypatch):
-    import sqlite3
-    import backend.config as config
-    from backend.migrations.migrate_companion_memory import migrate
-
+def test_agent_memory_admin_api(client, test_user):
     client.post('/login', data={'username': test_user['username'], 'password': test_user['password']})
 
     assert client.post('/api/companion/agent-memories', json={'content': 'x', 'category': 'bogus'}).status_code == 400
@@ -409,20 +405,3 @@ def test_agent_memory_admin_api_and_migration_024_idempotent(client, test_user, 
     assert deleted.status_code == 200
     after = client.get('/api/companion/agent-memories').get_json()
     assert all(m['id'] != mid for m in after['memories'])
-
-    # 024 迁移在干净库上可重复执行且幂等（同时建 companion_messages 测试 feedback 列）
-    db_path = tmp_path / 'm024.db'
-    conn = sqlite3.connect(db_path)
-    conn.execute('CREATE TABLE users (id INTEGER PRIMARY KEY)')
-    conn.execute('CREATE TABLE companion_messages (id INTEGER PRIMARY KEY, content TEXT)')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-    assert migrate() is True
-    assert migrate() is True
-    conn = sqlite3.connect(db_path)
-    cols = {r[1] for r in conn.execute('PRAGMA table_info(companion_messages)')}
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    conn.close()
-    assert 'feedback' in cols
-    assert {'companion_agent_memories', 'companion_agent_memory_logs'} <= tables

@@ -14,7 +14,6 @@ from backend.models import (
     create_model,
     create_provider,
     get_catalog,
-    get_provider,
     get_provider_api_key,
     get_user_ai_config,
     update_user_ai_config,
@@ -354,23 +353,6 @@ class TestCleanupAndMigrations:
         assert client.post('/admin/ai/providers', json={}).status_code == 404
         assert client.post('/admin/ai/providers/1/activate', json={}).status_code == 404
 
-    def test_migrations_030_and_031_apply_and_are_idempotent(self, temp_db):
-        from backend.migrations.migrate_ai_provider_api_key import migrate as m030
-        from backend.migrations.migrate_drop_user_ai_providers import migrate as m031
-
-        m030()
-        m030()
-        m031()
-        m031()
-
-        with get_db_context() as conn:
-            cols = {r['name'] for r in conn.execute('PRAGMA table_info(ai_providers)').fetchall()}
-            tables = {r['name'] for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()}
-        assert 'api_key' in cols
-        assert 'user_ai_providers' not in tables
-
     def test_provider_api_key_helper_exported(self):
         from backend import models
         assert callable(models.get_provider_api_key)
@@ -386,29 +368,3 @@ class TestRemoveCustomBuiltinProvider:
         html = client.get('/admin/ai/catalog').get_data(as_text=True)
         assert '自定义 (OpenAI 兼容)' not in html
 
-    def test_migration_032_removes_existing_custom_and_resets_users(self, temp_db, test_user):
-        from backend.migrations.migrate_remove_custom_provider import migrate as m032
-        from backend.migrations.migrate_remove_custom_provider import migrate as m032_again
-        from backend.models import update_user_ai_config
-
-        # 模拟旧库中仍存在 custom 内置供应商
-        pk = create_provider({
-            'slug': 'custom',
-            'name': '自定义 (OpenAI 兼容)',
-            'driver': 'openai_compatible',
-            'base_url': PUBLIC_BASE_URL,
-            'requires_base_url': True,
-        })
-        with get_db_context() as conn:
-            conn.execute('UPDATE ai_providers SET is_builtin = 1 WHERE id = ?', (pk,))
-        update_user_ai_config(test_user['id'], {'ai_provider': 'custom', 'ai_model': 'gpt-x'})
-
-        m032()
-        m032_again()  # 幂等
-
-        assert get_provider('custom') is None
-        with get_db_context() as conn:
-            user_row = conn.execute(
-                'SELECT ai_provider FROM users WHERE id = ?', (test_user['id'],)
-            ).fetchone()
-        assert user_row['ai_provider'] == 'dashscope'

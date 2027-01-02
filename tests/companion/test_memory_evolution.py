@@ -30,16 +30,13 @@ from backend.services.companion.memory import save_memory_with_vector
 from backend.services.companion.memory import submit_message_feedback
 from backend.services.companion.dream import get_core_profile
 from backend.services.companion.dream import run_memory_dream
-from backend.migrations import migrate_companion_memory_evolution as mig025
 
 
 def _enable(uid):
     update_companion_settings(uid, enabled=True)
 
 
-def test_migration_025_idempotent_and_schema_snapshot_synced(test_user):
-    assert mig025.migrate() is True
-    assert mig025.migrate() is True
+def test_memory_state_and_schema_columns_present(test_user):
     with get_db_context() as conn:
         cols = {r['name'] for r in conn.execute('PRAGMA table_info(companion_agent_memories)').fetchall()}
         log_cols = {r['name'] for r in conn.execute('PRAGMA table_info(companion_agent_memory_logs)').fetchall()}

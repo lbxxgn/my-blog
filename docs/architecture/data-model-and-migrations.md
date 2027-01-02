@@ -1,7 +1,6 @@
 # 数据库模型与迁移技术手册
 
-> 本文描述 SQLite 存储结构、迁移运行器、索引与全文检索设计。字段与约束以迁移 `000`–`039` 全部应用后的干净库快照 `tests/schema_snapshot.json` 为准。
-> `038` 随 PR #65 合入 `main`；`039` 随 PR #66（视觉多模态与副驾驶）合入。
+> 本文描述 SQLite 存储结构、迁移运行器、索引与全文检索设计。字段与约束以基线迁移 `000_baseline`（已合并原 `000`–`041` 全部历史迁移）建立的干净库快照 `tests/schema_snapshot.json` 为准。
 
 ## 一、迁移机制
 
@@ -15,57 +14,28 @@
 - **失败语义**：`apply_migrations` 按列表顺序执行，某条抛异常后捕获、回滚该条并在 `schema_migrations` 中**不写入**该版本，`break` 停止后续迁移（防止后续迁移依赖未建好的表），CLI 非零退出。
 - **幂等规范**（新增迁移必须遵守）：
   1. 提供无参幂等 `migrate()`；
-  2. 用 `backend/migrations/_utils.py` 的 `with transaction() as conn:`（内部成功 commit、异常 rollback 再抛出）；
+  2. 用独立连接包事务执行 SQL：成功 `conn.commit()`、异常 `conn.rollback()` 后原样抛出（由运行器捕获并记入失败列表），不使用裸 `except: pass` 吞错；
   3. 加列用 `backend/utils/sqlite_schema.py` 的 `add_columns_if_missing(conn, table, [(col, def), ...])`（先 `PRAGMA table_info` 不盲吞异常）；建表/索引用 `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`；改表前先 `table_exists`；
   4. 只向 `MIGRATIONS` **末尾追加**，不改已发布历史版本号。
 - **测试快照同步**：修改表结构后运行 `.venv/bin/python scripts/generate_schema_snapshot.py` 更新 `tests/schema_snapshot.json`，`tests/migrations/test_schema_snapshot.py` 会与全新建库结果严格比对。`tests/conftest.py` 的 `schema_template` 是 session 级模板库（`init_db()` + `apply_migrations()`），每个测试复制一份成独立临时 SQLite 文件，绝不碰 `db/` 下的真实库。
 
-### 2. 全部迁移清单（000–039）
+### 2. 基线合并（squash baseline）：原 000~041 已整合为 `000_baseline`
 
-| 版本 | 说明 |
+`backend/migrations` 下的历史增量脚本（原 `001`–`041`）、早期 `000_baseline` 调用的旧版 `init_db` 建表 SQL 以及早期单表回滚脚本已移除，合并为：
+
+- **唯一基线迁移**：`MIGRATIONS` 仅含 `('000_baseline', ..., 'backend.migrations.migrate_baseline', 'migrate')`（后续新增迁移从 `042_xxx` 起继续向末尾追加）；
+- **唯一终态 DDL**：`backend/migrations/baseline_schema.py`（由原 `000`–`041` 全部执行后的 `sqlite_master` 导出，带 `IF NOT EXISTS`），与 `tests/schema_snapshot.json` 逐字节一致（136 个对象）；`models.init_db()` 也直接委托同一 `apply_baseline_schema()`，彻底消除两套建表 SQL 漂移；
+- **种子数据**：内置 AI 供应商/模型目录与扩展默认分类「资料卡片（外部收藏素材）」（含 `site_settings.kb_extension_category_id`）在建库同一事务内幂等写入；
+- **FTS 分词器自适应**：`agent_search_fts` 由 `migrate_baseline.rebuild_agent_fts` 按当前 SQLite 能力自动选 `trigram` → `unicode61` → 不建（含降级测试复用此函数）。
+
+**不同存量库的升级行为（重要）**：
+
+| 数据库现状（`schema_migrations` 记录） | 升级到本版本的行为 |
 |---|---|
-| `000_baseline` | 基础 schema（新建空库时使用） |
-| `001_multiauthor` | 用户表多作者字段 |
-| `002_knowledge_base` | 知识库独立空间与树形分类 |
-| `003_drafts` | 草稿同步表 |
-| `004_image_optimization` | 图片优化记录表 |
-| `005_ai_features` | AI 配置与历史表 |
-| `006_access_control` | 文章访问控制字段 |
-| `007_add_post_type` | 文章类型字段 |
-| `008_ai_provider_cleanup` | AI 提供商清理与 ai_base_url 字段 |
-| `009_embeddings` | 向量嵌入表与用户 Embedding 配置 |
-| `010_site_settings` | 站点配置表（自定义站点图标等） |
-| `011_content_format` | 存量文章 content_format 标注纠偏（检测真实格式） |
-| `012_ai_catalog` | AI 提供商与模型目录表 |
-| `013_p1_features` | 定时发布、软删除、修订历史与多草稿设备 |
-| `014_draft_unique_index` | 修正 drafts 唯一索引以支持多设备草稿 |
-| `015_background_tasks` | 持久化后台任务队列 |
-| `016_drop_duplicate_index` | 移除冗余索引 idx_post_type |
-| `017_optimized_image_paths` | 优化图路径规范化（绝对路径改相对路径并回填 feed_path） |
-| `018_companion` | 个人成长伴侣设置、记忆、证据与单篇对话 |
-| `019_companion_phase2` | 伴侣自由对话、历史引用、记忆事件与月度回顾（重建表允许 `post_id NULL` 自由对话，建两个部分唯一索引） |
-| `020_companion_phase3` | 伴侣完整自我画像与决策卡片闭环 |
-| `021_companion_understanding` | 伴侣证据观察、反证假设、正式纠正与来源过滤 |
-| `022_companion_living_map` | 伴侣相处规则、误读笔记、回路例外、长期问题、盲评与主动回看 |
-| `023_companion_voice` | 伴侣人设提示、思考强度档位与伴侣专用对话模型 |
-| `024_companion_agent_memory` | 伴侣 Agentic 记忆、反思审计日志与气泡反馈 |
-| `025_companion_memory_evolution` | 伴侣记忆自进化：playbook计数/时序替代/快照回滚/状态表 |
-| `026_companion_user_profile` | 伴侣用户资料卡：称呼与关于我信息 |
-| `027_companion_profile_sources` | 完整画像来源统计：资料卡与记忆数量 |
-| `028_companion_legacy_cleanup` | 清理旧版候选记忆表、旧断言列与旧队列任务 |
-| `029_user_ai_providers` | 用户多供应商 AI 配置（历史中间表） |
-| `030_ai_provider_api_key` | 供应商目录增加加密 API 密钥字段（`ai_providers.api_key`） |
-| `031_drop_user_ai_providers` | 移除冗余的用户多供应商密钥表，密钥统一挂在供应商上 |
-| `032_remove_custom_provider` | 移除内置自定义 (OpenAI 兼容) 供应商种子 |
-| `033_task_queue_priority` | 后台任务队列优先级列与索引（配合 running 租约回收） |
-| `034_agent_platform` | 个人智能体平台：模型分层/推送配置、`agent_runs` 审计、提醒与定时幂等表 |
-| `035_agent_journal_goals` | 个人智能体日常事件流 `journal_entries`（含 FTS）与目标 `goals` |
-| `036_agent_search_fts` | 个人智能体统一 FTS5 检索索引与同步触发器（按 SQLite 能力自动选 trigram/unicode61/无 FTS5） |
-| `037_fix_posts_fts_triggers` | 恢复 `posts_fts` 标准外部内容同步触发器并重建全文索引 |
-| `038_agent_autonomy` | 智能体自主性：周期任务、周期重复提醒、发布确认令牌、多会话归档（删旧单自由对话唯一索引）与批注检索索引 |
-| `039_agent_vision_copilot` | 伴侣看图开关 `vision_enabled`（`auto/on/off`）与编辑器副驾驶配套 |
-| `040_unify_content_model` | 统一内容模型：文章/日常随记/知识库三类型，废弃卡片表并迁移旧日常速记 |
-| `041_ai_model_temperature` | AI 模型固定温度 `ai_models.temperature`（`NULL` 跟随场景，数值强制固定；回填火山方舟 `kimi-k3.2-*` 为 1） |
+| 已通过迁移器应用过旧迁移且跑完 `041_ai_model_temperature`（常规生产库） | 旧链首项已记录 `000_baseline`，直接**跳过基线**：不执行任何 DDL、不改动任何表与数据文件 |
+| 全新空库（或新基线已建库，只有 `000_baseline`） | 执行一次幂等基线建齐终态 schema 与种子数据；重复运行直接跳过 |
+| **卡在旧链中途**（有 `001_multiauthor` 等记录但**缺** `041_ai_model_temperature`，如曾停在 040 失败状态） | **显式报错并停止启动/迁移**（`pending_versions()` 同步返回 `000_baseline` 触发后台提示），不会静默跳过导致漏列或漏迁旧 `journal_entries` 数据。**处理方法**：先备份数据库，拉取并部署包含 `041_ai_model_temperature` 的上一个版本执行 `python -m backend.migrations` 补完迁移，再升级本版本 |
+| 有 `posts` 表但无迁移记录、且缺少终态列的非受管老库 | 同样报错拒绝盲目执行 `IF NOT EXISTS` 基线，提示先备份并在上一版本跑迁移 |
 
 ---
 
@@ -96,14 +66,14 @@
 - `post_revisions`：文章修订历史快照（含 `tags_json`），`create_post_revision` 每次保存/AI 修改前自动写并只保留最近 100 条。
 - `drafts`：编辑器自动保存暂存快照表（内部防丢稿机制，表保留；仅存绑定已有 `post_id` 的未提交快照，不出现在任何草稿/内容列表中。业务「草稿」只是 `posts.is_published = 0` 的状态）。
 
-### 2. 内容类型与已废弃表清理（迁移 040）
+### 2. 内容类型与已废弃表（统一内容模型，原迁移 040 已并入基线）
 
 统一内容模型收敛为三种类型，全部存于 `posts` 表（`post_type` + `type` 组合锁定）：
 - 正常文章：`post_type='blog' AND type='post'`（对外 `content_kind='article'`）。
 - 日常随记：`post_type='blog' AND type='note'`，默认 `access_level='private'`（`content_kind='note'`）。早期 `journal_entries` 历史速记已由迁移 `040` 无损迁入 `posts(type='note')` 并删除旧表。
 - 知识库文档（含浏览器扩展采集）：`post_type='knowledge' AND type='post'`（`content_kind='knowledge'`），来源网址存独立列 `posts.source_url`，标签走 `post_tags`。扩展采集默认进入知识库分类「资料卡片（外部收藏素材）」（固定 `slug='external-collections'` 定位，同 URL 合并追加）。
 
-迁移 `040` 已物理删除 `cards` 与 `card_annotations` 表（卡片数据不保留，迁移前自动生成 SQLite 整库备份与卡片 JSON 冷备到数据库同级 `backups/` 目录），并清理死列 `posts.source_card_ids`、`posts.parent_note_id`（仅在 SQLite ≥ 3.35.0 物理 `DROP COLUMN`；更低版本如 Debian 11 的 3.34.1、Ubuntu 20.04 的 3.31.1 仅删除 `idx_parent_note` 索引并保留两个不再被任何代码读写的历史空列，避免重建 `posts` 主表风险）。
+基线终态 schema 中不再包含已废弃的 `cards` 与 `card_annotations` 表（升级时由原迁移 040 物理删除并自动备份）（卡片数据不保留，迁移前自动生成 SQLite 整库备份与卡片 JSON 冷备到数据库同级 `backups/` 目录），并清理死列 `posts.source_card_ids`、`posts.parent_note_id`（仅在 SQLite ≥ 3.35.0 物理 `DROP COLUMN`；更低版本如 Debian 11 的 3.34.1、Ubuntu 20.04 的 3.31.1 仅删除 `idx_parent_note` 索引并保留两个不再被任何代码读写的历史空列，避免重建 `posts` 主表风险）。
 
 ### 3. 伴侣与长期理解（`companion_*`）
 
