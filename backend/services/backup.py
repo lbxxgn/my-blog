@@ -841,6 +841,15 @@ def _apply_migrations() -> dict[str, Any]:
         return {'applied': 0, 'skipped': 0, 'failed': [str(exc)]}
 
 
+def _reset_db_pool_after_replace() -> None:
+    """数据库文件被替换后，让所有线程的复用连接下次取用时重建（避免读到旧 inode）。"""
+    try:
+        from backend.models.db import reset_pooled_connections
+        reset_pooled_connections()
+    except Exception as exc:  # noqa: BLE001 - 重置失败只影响池复用，不影响恢复结果
+        logger.warning('重置数据库连接池失败：%s', exc)
+
+
 def restore_backup_archive(
     archive_path: Path,
     *,
@@ -886,6 +895,7 @@ def restore_backup_archive(
         _replace_path(restored_db, db_path)
         db_replaced = True
         _remove_sqlite_sidecars(db_path)
+        _reset_db_pool_after_replace()
 
         # 2) 替换附件目录
         uploads_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -928,6 +938,7 @@ def _rollback_database(safety_backup: Path, db_path: Path, working_dir: Path) ->
         _checkpoint_database(db_path)
         _replace_path(rollback_db, db_path)
         _remove_sqlite_sidecars(db_path)
+        _reset_db_pool_after_replace()
         logger.warning('附件恢复失败，数据库已从安全备份回滚：%s', safety_backup.name)
     except Exception:  # noqa: BLE001 - 回滚失败只能记录
         logger.exception('数据库回滚失败，请手动使用安全备份恢复')

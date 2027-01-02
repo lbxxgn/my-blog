@@ -3,6 +3,7 @@
 {% block title %}评论管理 - 管理后台{% endblock %}
 
 {% block content %}
+{% set csrf_token_value = csrf_token() %}
 <div class="admin-categories">
     <div class="dashboard-header">
         <h2>评论管理</h2>
@@ -45,7 +46,7 @@
                 <td>
                     <div class="actions">
                         <form action="{{ url_for('admin.toggle_comment', comment_id=comment.id) }}" method="post" class="delete-form">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token_value }}"/>
                             <button type="submit" class="btn btn-sm">
                                 {% if comment.is_visible %}隐藏{% else %}显示{% endif %}
                             </button>
@@ -54,7 +55,7 @@
                               data-confirm="确定删除此评论吗？"
                               data-confirm-destructive="true"
                               data-confirm-text="删除">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token_value }}"/>
                             <button type="submit" class="btn btn-sm btn-danger">删除</button>
                         </form>
                     </div>

@@ -55,23 +55,19 @@ def view_post(post_id):
     # 检查访问权限
     session_passwords = session.get('unlocked_posts', {})
 
-    # Debug logging
-    logger.info(f"[Post Access] Viewing post {post_id}, access_level: {post.get('access_level')}, user_id: {session.get('user_id')}")
-    logger.info(f"[Post Access] Session passwords: {list(session_passwords.keys()) if session_passwords else 'None'}")
-
     access_check = check_post_access(
         post_id,
         session.get('user_id'),
         session_passwords
     )
-
-    logger.info(f"[Post Access] Access check result: allowed={access_check['allowed']}, reason={access_check.get('reason')}")
+    logger.debug(
+        '[Post Access] post=%s access=%s allowed=%s reason=%s',
+        post_id, post.get('access_level'), access_check['allowed'], access_check.get('reason'),
+    )
 
     if not access_check['allowed']:
         # 权限不足，显示相应的提示页面
         reason = access_check['reason']
-
-        logger.info(f"[Post Access] Access denied, reason: {reason}")
 
         if reason == 'password_required':
             # 密码保护文章，显示密码输入页面

@@ -7,6 +7,7 @@ Tag Model Functions
 import sqlite3
 
 from .db import get_db_context
+from backend.utils.model_cache import NS_TAGS, cached, invalidate
 
 __all__ = [
     'create_tag',
@@ -31,7 +32,9 @@ def create_tag(name):
                 'INSERT INTO tags (name) VALUES (?)',
                 (name,)
             )
-            return cursor.lastrowid
+            tag_id = cursor.lastrowid
+        invalidate(NS_TAGS)
+        return tag_id
     except sqlite3.IntegrityError:
         return None
 
@@ -43,6 +46,11 @@ def get_all_tags(post_type=None, published_only=False, only_with_posts=False):
         published_only (bool): 仅统计已发布文章
         only_with_posts (bool): 仅返回至少有一篇符合条件文章的标签（过滤空标签）
     """
+    key = (post_type, bool(published_only), bool(only_with_posts))
+    return cached(NS_TAGS, ('all', key), lambda: _load_all_tags(post_type, published_only, only_with_posts))
+
+
+def _load_all_tags(post_type=None, published_only=False, only_with_posts=False):
     conditions = ['p.deleted_at IS NULL']
     params = []
     if post_type:
@@ -81,6 +89,11 @@ def get_popular_tags(limit=10, post_type='blog', published_only=True):
 
     默认只统计已发布的博客文章，因此不会出现「只在知识库使用」的空标签。
     """
+    key = (int(limit), post_type, bool(published_only))
+    return cached(NS_TAGS, ('popular', key), lambda: _load_popular_tags(limit, post_type, published_only))
+
+
+def _load_popular_tags(limit=10, post_type='blog', published_only=True):
     conditions = ['p.deleted_at IS NULL']
     params = []
     if post_type:
@@ -116,7 +129,9 @@ def update_tag(tag_id, name):
                 'UPDATE tags SET name = ? WHERE id = ?',
                 (name, tag_id)
             )
-            return cursor.rowcount > 0
+            changed = cursor.rowcount > 0
+        invalidate(NS_TAGS)
+        return changed
     except sqlite3.IntegrityError:
         return False
 
@@ -127,6 +142,7 @@ def delete_tag(tag_id):
         # 外键未强制级联时，先清掉文章-标签关联，避免残留孤儿 post_tags
         cursor.execute('DELETE FROM post_tags WHERE tag_id = ?', (tag_id,))
         cursor.execute('DELETE FROM tags WHERE id = ?', (tag_id,))
+    invalidate(NS_TAGS)
 
 def merge_tag(source_id, target_id):
     """把源标签的文章关联迁移到目标标签，然后删除源标签。"""
@@ -137,7 +153,9 @@ def merge_tag(source_id, target_id):
         cursor.execute('INSERT OR IGNORE INTO post_tags (post_id, tag_id) SELECT post_id, ? FROM post_tags WHERE tag_id = ?', (target_id, source_id))
         cursor.execute('DELETE FROM post_tags WHERE tag_id = ?', (source_id,))
         cursor.execute('DELETE FROM tags WHERE id = ?', (source_id,))
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    invalidate(NS_TAGS)
+    return changed
 
 
 def set_post_tags(post_id, tag_names):
@@ -180,6 +198,7 @@ def set_post_tags(post_id, tag_names):
                     'INSERT INTO post_tags (post_id, tag_id) VALUES (?, ?)',
                     (post_id, tag_id)
                 )
+    invalidate(NS_TAGS)
 
 def get_post_tags(post_id):
     """Get all tags for a post"""

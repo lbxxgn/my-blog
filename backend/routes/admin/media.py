@@ -2,6 +2,7 @@
 
 from flask import request, jsonify
 import os
+import re
 
 from backend.models import create_optimized_image_record
 from backend.auth_decorators import login_required, role_required, api_key_required
@@ -94,6 +95,30 @@ def mobile_upload_image():
     })
 
 
+# 正文中图片引用的标准 URL 片段：/static/uploads/images/<name> 或 uploads/images/<name>
+_MEDIA_REF_RE = re.compile(r'uploads/images/([^"\'<>\s?#]+)')
+
+
+def _count_image_references(conn, names):
+    """单次扫描未删除文章正文，统计每个图片文件名被多少篇文章引用（每篇去重）。
+
+    旧实现对每张图片各执行一次 LIKE 全表扫描（100 张图约 100 次全表扫描），
+    媒体库打开耗时随图片数量线性增长；这里只扫描一遍正文并提取引用文件名。
+    """
+    wanted = {str(n) for n in names if n}
+    counts = {name: 0 for name in wanted}
+    if not wanted:
+        return counts
+    rows = conn.execute('SELECT content FROM posts WHERE deleted_at IS NULL').fetchall()
+    for row in rows:
+        content = row['content'] or ''
+        if 'uploads/images/' not in content:
+            continue
+        for name in set(_MEDIA_REF_RE.findall(content)) & wanted:
+            counts[name] += 1
+    return counts
+
+
 @admin_bp.route('/media/library', methods=['GET'])
 @login_required
 def media_library():
@@ -124,15 +149,10 @@ def media_library():
     items.sort(key=lambda item: item['mtime'], reverse=True)
     items = items[:100]
     with get_db_context() as conn:
-        try:
-            for item in items:
-                item['references'] = conn.execute(
-                    "SELECT COUNT(*) AS c FROM posts WHERE deleted_at IS NULL AND content LIKE ? ESCAPE '\\'",
-                    (f'%{escape_like(item["name"])}%',),
-                ).fetchone()['c']
-        finally:
-            pass
-        return jsonify({'success': True, 'items': items})
+        counts = _count_image_references(conn, [item['name'] for item in items])
+        for item in items:
+            item['references'] = counts.get(item['name'], 0)
+    return jsonify({'success': True, 'items': items})
 
 
 @admin_bp.route('/media/library/delete', methods=['POST'])

@@ -139,8 +139,8 @@ def image_optimization_status(optimization_id):
 def admin_dashboard():
     """管理仪表板 - 列出所有文章包括草稿"""
     try:
-        from backend.models import publish_due_posts
-        publish_due_posts()
+        from backend.models import publish_due_posts_throttled
+        publish_due_posts_throttled()
     except Exception:
         pass
     page = request.args.get('page', 1, type=int)
