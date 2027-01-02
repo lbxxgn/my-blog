@@ -19,14 +19,15 @@ def category_list():
     """列出所有分类"""
     categories = get_all_categories(space='blog')
     with get_db_context() as conn:
-        for category in categories:
-            row = conn.execute(
-                'SELECT COUNT(*) AS cnt FROM posts WHERE category_id = ? AND deleted_at IS NULL',
-                (category['id'],)
-            ).fetchone()
-            category['total_count'] = row['cnt'] if row else 0
-        return render_template('admin/categories.html', categories=categories,
-                               back_to_admin=admin_list_return_url(session.get('user_id'), session.get('role')))
+        rows = conn.execute(
+            'SELECT category_id, COUNT(*) AS cnt FROM posts '
+            'WHERE category_id IS NOT NULL AND deleted_at IS NULL GROUP BY category_id'
+        ).fetchall()
+    counts = {row['category_id']: row['cnt'] for row in rows}
+    for category in categories:
+        category['total_count'] = counts.get(category['id'], 0)
+    return render_template('admin/categories.html', categories=categories,
+                           back_to_admin=admin_list_return_url(session.get('user_id'), session.get('role')))
 
 @admin_bp.route('/categories/new', methods=['POST'])
 @role_required('admin', 'editor')

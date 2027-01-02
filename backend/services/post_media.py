@@ -199,36 +199,34 @@ def get_optimized_image_url(original_url, size='medium', min_width=0):
         logger.warning(f"Error converting image URL: {e}")
         return original_url
 
-def get_optimized_image_url_cached(original_url, size='medium'):
+def get_optimized_image_url_cached(original_url, size='medium', min_width=0):
     """
     带缓存的图片URL优化函数
 
     Args:
         original_url: 原图URL
-        size: 优化尺寸
+        size: 优化尺寸（thumbnail/medium/large/feed）
+        min_width: 正文最小期望宽度（0 表示列表场景）
 
     Returns:
         优化后的图片URL
     """
     if not has_app_context() or not hasattr(current_app, 'cache'):
-        return get_optimized_image_url(original_url, size)
+        return get_optimized_image_url(original_url, size, min_width=min_width)
 
     cache = current_app.cache
+    cache_key = f"optimized_image_url_{original_url}_{size}_{min_width}"
 
-    # 构建缓存key
-    cache_key = f"optimized_image_url_{original_url}_{size}"
-
-    # 尝试从缓存获取
     cached_result = cache.get(cache_key)
     if cached_result is not None:
         return cached_result
 
-    # 计算结果
-    result = get_optimized_image_url(original_url, size)
+    result = get_optimized_image_url(original_url, size, min_width=min_width)
 
-    # 存入缓存（1小时）
-    cache.set(cache_key, result, timeout=3600)
-
+    # 已命中优化图可缓存较久；仍回退原图的负结果只缓存很短时间，
+    # 避免异步优化任务刚完成时页面长时间仍展示原图。
+    timeout = 3600 if result != original_url else 60
+    cache.set(cache_key, result, timeout=timeout)
     return result
 
 def extract_post_image_urls(content, limit=9, use_optimized=True, size='medium'):
@@ -469,8 +467,9 @@ def rewrite_post_image_sources(content_html, size='medium'):
 
     def replace_src(match):
         prefix, original_url, suffix = match.groups()
-        # 正文配图最小期望宽 600px：避开历史遗留的窄 medium 缩略图，优先清晰源图
-        optimized_url = get_optimized_image_url(original_url, size, min_width=600)
+        # 正文配图最小期望宽 600px：避开历史遗留的窄 medium 缩略图，优先清晰源图；
+        # 走缓存避免每次详情页访问都为每张图重复查库校验文件。
+        optimized_url = get_optimized_image_url_cached(original_url, size, min_width=600)
         return f'{prefix}{optimized_url}{suffix}'
 
     html = IMG_TAG_SRC_REWRITE_PATTERN.sub(replace_src, html)

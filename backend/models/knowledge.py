@@ -8,6 +8,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 from .db import get_db_context, _safe_delete_post_fts
+from backend.utils.model_cache import NS_CATEGORIES, invalidate, invalidate_listing
 from .posts import create_post, get_post_by_id
 from .tags import set_post_tags, get_post_tags
 from .revisions import create_post_revision
@@ -114,7 +115,9 @@ def create_kb_category(name, parent_id=None, space='knowledge', slug=None, icon=
                 INSERT INTO categories (name, parent_id, space, slug, icon, description, sort_order)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             ''', (name, parent_id, space, slug, icon, description, sort_order))
-            return cursor.lastrowid
+            category_id = cursor.lastrowid
+        invalidate(NS_CATEGORIES)
+        return category_id
     except sqlite3.IntegrityError:
         return None
 
@@ -135,7 +138,9 @@ def update_kb_category(category_id, name=None, parent_id=None, slug=None, icon=N
         with get_db_context() as conn:
             cursor = conn.cursor()
             cursor.execute(f'UPDATE categories SET {", ".join(updates)} WHERE id = ?', params)
-            return cursor.rowcount > 0
+            changed = cursor.rowcount > 0
+        invalidate(NS_CATEGORIES)
+        return changed
     except sqlite3.IntegrityError:
         return False
 
@@ -150,7 +155,9 @@ def move_kb_category(category_id, new_parent_id, sort_order=0):
         cursor = conn.cursor()
         cursor.execute('UPDATE categories SET parent_id = ?, sort_order = ? WHERE id = ?',
                        (new_parent_id, sort_order, category_id))
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    invalidate(NS_CATEGORIES)
+    return changed
 
 
 def delete_kb_category(category_id, move_to=None):
@@ -168,7 +175,8 @@ def delete_kb_category(category_id, move_to=None):
         else:
             cursor.execute('UPDATE posts SET category_id = NULL WHERE category_id = ?', (category_id,))
         cursor.execute('DELETE FROM categories WHERE id = ?', (category_id,))
-        return True
+    invalidate(NS_CATEGORIES)
+    return True
 
 
 def get_subcategories(parent_id, space='knowledge'):
@@ -426,6 +434,8 @@ def update_knowledge_doc(doc_id, title, content, category_id, is_published, tag_
             WHERE id = ? AND post_type = 'knowledge' AND deleted_at IS NULL
         ''', (title, content, category_id, is_published, sort_order, doc_id))
         success = cursor.rowcount > 0
+    if success:
+        invalidate_listing()
     if success and tag_names is not None:
         set_post_tags(doc_id, tag_names)
     if success:
@@ -462,6 +472,7 @@ def update_knowledge_doc_if_unchanged(doc_id, title, content, category_id, is_pu
 
     if not changed:
         return None
+    invalidate_listing()
     if tag_names is not None:
         set_post_tags(doc_id, tag_names)
     _enqueue_doc_embedding(doc_id)
@@ -478,7 +489,10 @@ def reorder_knowledge_doc(doc_id, sort_order, category_id=None):
         else:
             cursor.execute('UPDATE posts SET sort_order = ? WHERE id = ? AND post_type = ?',
                            (sort_order, doc_id, 'knowledge'))
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    if changed:
+        invalidate_listing()
+    return changed
 
 
 def delete_knowledge_doc(doc_id):
@@ -492,6 +506,7 @@ def delete_knowledge_doc(doc_id):
         # 先删 posts（测试环境的 AFTER DELETE 触发器会同步删 FTS），再兜底清理 FTS
         _safe_delete_post_fts(cursor, doc_id)
     if success:
+        invalidate_listing()
         _remove_doc_embedding(doc_id)
     return success
 
@@ -570,6 +585,7 @@ def precipitate_post_to_knowledge(post_id, category_id, tag_names=None, author_i
                     category_id = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND post_type = 'knowledge'
             ''', (title, markdown_content, category_id, existing['id']))
+        invalidate_listing()
         set_post_tags(existing['id'], tag_names)
         _enqueue_doc_embedding(existing['id'])
         return existing['id']

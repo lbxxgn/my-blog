@@ -886,9 +886,16 @@ POST /knowledge_base/api/plugin/submit
    - 版本化管理
 
 2. **数据库优化**
-   - SQLite WAL 模式
+   - SQLite WAL 模式（每进程每库只设置一次）
    - FTS5 全文搜索
-   - 连接复用
+   - 线程内连接复用（`get_db_connection`）：SQLite 每个新连接首次访问表都要解析整份
+     schema（100+ 对象，约 0.7ms/次），复用后该成本每线程每库只付一次；嵌套
+     `get_db_context` 仍拿一次性连接保持事务隔离，`close()` 归还线程池（未提交事务回滚），
+     语义与一次性连接一致；备份恢复替换数据库文件后会调用 `reset_pooled_connections()`
+     丢弃旧连接
+   - 标签/分类统计查询（`get_all_tags` / `get_popular_tags` / `get_all_categories`）带
+     20 秒进程内缓存（`backend/utils/model_cache.py`），文章/分类/标签写路径主动失效，
+     测试环境默认禁用（`MODEL_CACHE_IN_TESTS=1` 可显式开启）
 
 3. **图片优化**
    - WebP 格式转换

@@ -1,8 +1,10 @@
 """统一检索与只读查询网关：FTS5 trigram + 词法覆盖 + 向量 RRF，回表时按各业务权限过滤。"""
 
+import html as _html
 import logging
 import re
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 from backend.models import (
     build_companion_scope,
@@ -261,12 +263,72 @@ def _like_candidate_refs(user_id, like_terms, scopes=ALL_SCOPES, per_source=50, 
     return result
 
 
+# 正文清洗正则：属性值里可能包含 '>'（如 title="a > b"），统一用引号感知的标签模式。
+_TAG_ATTR = r'(?:[^>"\']+|"[^"]*"|\'[^\']*\')*'
+_AUTHOR_BLOCK_TAGS = re.compile(
+    r'</?(?:address|article|aside|blockquote|br|caption|center|dd|details|div|dl|dt|'
+    r'figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|nav|ol|p|pre|'
+    r'section|summary|table|tbody|td|tfoot|th|thead|tr|ul)\b' + _TAG_ATTR + r'>',
+    re.IGNORECASE,
+)
+_AUTHOR_STRIP_BLOCKS = re.compile(
+    r'<(script|style|blockquote|pre|code)\b' + _TAG_ATTR + r'>.*?</\1\s*>',
+    re.IGNORECASE | re.DOTALL,
+)
+_AUTHOR_ANY_TAG = re.compile(r'<' + _TAG_ATTR + r'>')
+_AUTHOR_UNSAFE_MARKUP = re.compile(r'<(?:!--|!\[CDATA|!DOCTYPE)', re.IGNORECASE)
+_AUTHOR_BLOCK_TOKEN = re.compile(r'<(/?)(script|style|blockquote|pre|code)\b', re.IGNORECASE)
+_AUTHOR_SPACES = re.compile(r'[ \t\f\v]+')
+
+
+def _author_blocks_balanced(text):
+    opens = {}
+    for closing, tag in _AUTHOR_BLOCK_TOKEN.findall(text):
+        tag = tag.lower()
+        opens[tag] = opens.get(tag, 0) + (-1 if closing else 1)
+    return all(count == 0 for count in opens.values())
+
+
+@lru_cache(maxsize=1024)
+def _fast_author_text(content):
+    """正则快速提取「作者正文」（排除 blockquote / pre / code / script / style）。
+
+    结构与 HTMLParser 版本保持一致（块级标签补换行、压缩每行空白、丢弃空行）；
+    遇到注释、未配对块级标签等不规整标记时返回 None，交由 HTMLParser 精确兜底。
+    """
+    if not content:
+        return ''
+    if _AUTHOR_UNSAFE_MARKUP.search(content) or not _author_blocks_balanced(content):
+        return None
+    text = content
+    for _ in range(3):
+        stripped = _AUTHOR_STRIP_BLOCKS.sub(
+            lambda m: '\n' if m.group(1).lower() == 'blockquote' else '', text
+        )
+        if stripped == text:
+            break
+        text = stripped
+    text = _AUTHOR_BLOCK_TAGS.sub('\n', text)
+    text = _AUTHOR_ANY_TAG.sub('', text)
+    text = _html.unescape(text).replace('\r', '')
+    lines = []
+    for line in text.split('\n'):
+        cleaned = _AUTHOR_SPACES.sub(' ', line).strip()
+        if cleaned:
+            lines.append(cleaned)
+    return '\n'.join(lines)
+
+
 def _author_plain(row):
+    content = row.get('content') or ''
+    fast = _fast_author_text(content)
+    if fast is not None:
+        return fast or strip_html_tags(content)
     from backend.services.companion.understanding.evidence import _AuthorHTMLParser
     parser = _AuthorHTMLParser()
-    parser.feed(row.get('content') or '')
+    parser.feed(content)
     author_text, _ = parser.texts()
-    return author_text or strip_html_tags(row.get('content') or '')
+    return author_text or strip_html_tags(content)
 
 
 def _post_url(post_type, pid):

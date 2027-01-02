@@ -9,6 +9,7 @@ import threading
 import time
 
 from .db import get_db_context, _safe_replace_post_fts, _safe_delete_post_fts
+from backend.utils.model_cache import invalidate_listing
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ def restore_post_revision(revision_id):
                 tag_id = conn.execute('SELECT id FROM tags WHERE name = ?', (name,)).fetchone()['id']
             conn.execute('INSERT OR IGNORE INTO post_tags (post_id, tag_id) VALUES (?, ?)', (post_id, tag_id))
         _safe_replace_post_fts(conn.cursor(), post_id)
+    invalidate_listing()
     return True
 
 
@@ -196,6 +198,7 @@ def soft_delete_post(post_id):
                 (post_id,),
             )
     if changed:
+        invalidate_listing()
         try:
             from .embeddings import invalidate_vector_cache
             invalidate_vector_cache()
@@ -210,6 +213,7 @@ def restore_deleted_post(post_id):
         if not row:
             return False
         conn.execute('UPDATE posts SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?', (post_id,))
+    invalidate_listing()
     # 恢复后重建向量（软删除时已清理）
     try:
         from .posts import _enqueue_post_embedding
@@ -241,7 +245,10 @@ def purge_deleted_post(post_id):
         cleanup_post_relations(conn, post_id)
         cursor = conn.execute('DELETE FROM posts WHERE id = ?', (post_id,))
         _safe_delete_post_fts(conn.cursor(), post_id)
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+    if deleted:
+        invalidate_listing()
+    return deleted
 
 
 def publish_due_posts(limit=100):
@@ -279,6 +286,8 @@ def publish_due_posts(limit=100):
             published.append((row['id'], row['author_id']))
         conn.commit()
 
+    if published:
+        invalidate_listing()
     from .posts import _enqueue_companion_analysis, _enqueue_post_embedding
     for post_id, author_id in published:
         # 提交后 best-effort 触发向量与伴侣分析，单个失败不影响其余文章

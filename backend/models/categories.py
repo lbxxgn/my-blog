@@ -7,6 +7,7 @@ Category Model Functions
 import sqlite3
 
 from .db import get_db_context
+from backend.utils.model_cache import NS_CATEGORIES, cached, invalidate
 
 __all__ = [
     'create_category',
@@ -28,7 +29,9 @@ def create_category(name):
                 'INSERT INTO categories (name) VALUES (?)',
                 (name,)
             )
-            return cursor.lastrowid
+            category_id = cursor.lastrowid
+        invalidate(NS_CATEGORIES)
+        return category_id
     except sqlite3.IntegrityError:
         return None
 
@@ -41,6 +44,11 @@ def get_all_categories(post_type=None, only_with_posts=False, space=None):
         only_with_posts (bool): 仅返回至少有一篇符合条件文章的分类（过滤空分类）
         space (str, optional): 仅返回该空间的分类（'blog'/'knowledge'）；None=全部
     """
+    key = (post_type, bool(only_with_posts), space)
+    return cached(NS_CATEGORIES, ('all', key), lambda: _load_all_categories(post_type, only_with_posts, space))
+
+
+def _load_all_categories(post_type=None, only_with_posts=False, space=None):
     count_where = 'p.is_published = 1 AND p.deleted_at IS NULL'
     params = []
     if post_type:
@@ -102,7 +110,9 @@ def update_category(category_id, name):
                 'UPDATE categories SET name = ? WHERE id = ?',
                 (name, category_id)
             )
-            return cursor.rowcount > 0
+            changed = cursor.rowcount > 0
+        invalidate(NS_CATEGORIES)
+        return changed
     except sqlite3.IntegrityError:
         return False
 
@@ -114,6 +124,7 @@ def delete_category(category_id):
         cursor.execute('UPDATE posts SET category_id = NULL WHERE category_id = ?', (category_id,))
         # Then delete the category
         cursor.execute('DELETE FROM categories WHERE id = ?', (category_id,))
+    invalidate(NS_CATEGORIES)
 
 def merge_category(source_id, target_id):
     """把源分类下的文章迁移到目标分类，然后删除源分类。"""
@@ -123,4 +134,6 @@ def merge_category(source_id, target_id):
         cursor = conn.cursor()
         cursor.execute('UPDATE posts SET category_id = ? WHERE category_id = ?', (target_id, source_id))
         cursor.execute('DELETE FROM categories WHERE id = ?', (source_id,))
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    invalidate(NS_CATEGORIES)
+    return changed

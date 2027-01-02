@@ -9,6 +9,7 @@ import hmac
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from .db import get_db_context, _safe_replace_post_fts, _safe_delete_post_fts
+from backend.utils.model_cache import invalidate_listing
 from backend.utils.text import make_excerpt
 from .revisions import create_post_revision, cleanup_post_relations
 
@@ -155,6 +156,7 @@ def create_post(title, content, is_published=False, category_id=None, author_id=
         _safe_replace_post_fts(cursor, post_id)
 
         conn.commit()
+        invalidate_listing()
         _enqueue_post_embedding(post_id, post_type)
         _enqueue_companion_analysis(post_id, author_id)
         return post_id
@@ -222,6 +224,7 @@ def update_post(post_id, title, content, is_published, category_id=None, access_
         _safe_replace_post_fts(cursor, post_id)
 
         conn.commit()
+        invalidate_listing()
         _enqueue_post_embedding(post_id)
         _enqueue_companion_analysis(post_id)
         return True
@@ -237,6 +240,7 @@ def delete_post(post_id):
         _safe_delete_post_fts(cursor, post_id)
 
         conn.commit()
+        invalidate_listing()
         _remove_post_embedding(post_id)
 
 def _private_visibility_conditions(viewer_user_id=None, viewer_role=None):
