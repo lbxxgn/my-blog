@@ -26,7 +26,7 @@ def _match_html_block_end(src, pos):
     tag = m.group(1).lower()
     open_tag = m.group(0)
     open_end = pos + m.end()
-    if tag == 'hr' or open_tag.rstrip().endswith('/>'):
+    if tag in _VOID_HTML_TAGS or open_tag.rstrip().endswith('/>'):
         return open_end
     pair_re = re.compile(r'</?' + re.escape(tag) + r'\b[^>]*>', re.I)
     depth = 1
@@ -187,3 +187,241 @@ def move_image_in_source(content, block_index, image_index, target_index, positi
     sep_left = '\n\n' if left else ''
     sep_right = '\n\n' if right else ''
     return left + sep_left + unit_text + sep_right + right
+
+
+_PLACEHOLDER_RE = re.compile(r'\[\[(?:image|img):([0-9]+)\]\]', re.I)
+_HINT_MD_LINE_RE = re.compile(r'^[ \t]*>[ \t]*配图建议[:：][^\n]*(?:\n|$)', re.M)
+_HINT_INLINE_RE = re.compile(r'\s*>?\s*配图建议[:：][^。\n]*。')
+
+
+def _valid_image_urls(images):
+    out = []
+    for u in images or []:
+        if not isinstance(u, str):
+            continue
+        s = u.strip()
+        if not s or len(s) > 1200:
+            continue
+        if s.startswith(('/static/uploads/', 'https://', 'http://')) and s not in out:
+            out.append(s)
+    return out[:12]
+
+
+def _remove_hint_lines(text):
+    text = _HINT_MD_LINE_RE.sub('', text)
+    text = _HINT_INLINE_RE.sub('', text)
+    return text
+
+
+def place_images_in_markdown(content, images=None):
+    """把草稿里的 [[image:编号]] 占位替换为真实图片 Markdown，并剥掉“配图建议”提示。
+
+    - 模型未写占位符时：把图片按顺序均匀穿插到正文段落之间，绝不堆在文章开头。
+    - 模型只用了一部分占位符时：剩余图片插到正文剩余段落空隙中，同样不堆顶部。
+    """
+    text = str(content or '').strip()
+    if re.search(r'<(?:p|div|figure|img)\b', text, re.I):
+        from backend.models.knowledge import html_to_markdown
+        text = html_to_markdown(text)
+    text = _remove_hint_lines(text)
+    urls = _valid_image_urls(images)
+    used_indices = set()
+
+    def replace_ph(m):
+        n = int(m.group(1))
+        idx = n - 1
+        if 0 <= idx < len(urls) and idx not in used_indices:
+            used_indices.add(idx)
+            return f'\n\n![]({urls[idx]})\n\n'
+        return ''
+
+    text = _PLACEHOLDER_RE.sub(replace_ph, text)
+    text = re.sub(r'\n{3,}', '\n\n', text).strip()
+
+    unused = [u for i, u in enumerate(urls) if i not in used_indices]
+    if unused:
+        paras = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
+        text_paras = [p for p in paras if not re.fullmatch(r'!\[[^\]]*\]\([^)]+\)', p)]
+        if not text_paras:
+            text = '\n\n'.join(paras + [f'![]({u})' for u in unused])
+            return text
+        # 在原非图片段落之间按均匀比例插入未用图片（映射到 paras 索引中分配）
+        insert_map = {}
+        m_unused = len(unused)
+        n_text_paras = len(text_paras)
+        for k, u in enumerate(unused):
+            # 目标插入在第 t 个文本段落后（0-based 文本段索引）
+            target_text_idx = min(n_text_paras - 1, int((k + 1) * n_text_paras / (m_unused + 1)))
+            # 找到该文本段在 paras 里的下标（遇到图片段跳过其前插点会偏后，统一放到该文本段之后即可）
+            seen = 0
+            pos_idx = 0
+            for pi, p in enumerate(paras):
+                is_only_img = bool(re.fullmatch(r'!\[[^\]]*\]\([^)]+\)', p))
+                if not is_only_img:
+                    if seen == target_text_idx:
+                        pos_idx = pi + 1
+                        break
+                    seen += 1
+            insert_map.setdefault(pos_idx, []).append(f'![]({u})')
+        rebuilt = []
+        for pi, p in enumerate(paras):
+            rebuilt.append(p)
+            for extra in insert_map.get(pi + 1, []):
+                rebuilt.append(extra)
+        for extra in insert_map.get(0, []):
+            rebuilt.insert(0, extra)
+        text = '\n\n'.join(rebuilt)
+    return text.strip()
+
+
+_HINT_HTML_RE = re.compile(r'(?:&gt;|>)?\s*配图建议[:：][^<。]*。[\s]*', re.I)
+_VOID_HTML_TAGS = {'img', 'br', 'hr', 'input', 'meta', 'link'}
+
+
+def _clean_segment_html(seg):
+    inner = re.sub(r'</?(?:p|blockquote)\b[^>]*>', '', seg, flags=re.I)
+    inner = re.sub(r'^(?:\s|<br\s*/?>|&nbsp;|&gt;|>)*', '', inner, flags=re.I)
+    inner = re.sub(r'(?:\s|&nbsp;|<br\s*/?>)+$', '', inner, flags=re.I)
+    from backend.utils.text import strip_html_tags
+    plain = strip_html_tags(inner).replace('&nbsp;', ' ').strip()
+    if not plain and '<img' not in inner.lower():
+        return ''
+    return f'<p>{inner}</p>'
+
+
+def _top_html_blocks(html):
+    out = []
+    pos = 0
+    n = len(html or '')
+    while pos < n:
+        while pos < n and html[pos].isspace():
+            pos += 1
+        if pos >= n:
+            break
+        if html[pos] != '<':
+            nxt = html.find('<', pos)
+            nxt = n if nxt == -1 else nxt
+            out.append(f'<p>{html[pos:nxt]}</p>')
+            pos = nxt
+            continue
+        end = _match_html_block_end(html, pos)
+        if not end:
+            gt = html.find('>', pos)
+            end = gt + 1 if gt != -1 else n
+        out.append(html[pos:end])
+        pos = end
+    return out
+
+
+def normalize_mixed_markdown_to_html(content):
+    """把被误存成 Markdown 的 HTML 混排正文整理成干净 HTML（供 Quill 可视化编辑）。"""
+    parts = []
+    for b in split_source_blocks(content or '', 'markdown'):
+        raw = (content or '')[b['start']:b['end']]
+        if b['is_html']:
+            from backend.models.knowledge import html_to_markdown
+            md_part = html_to_markdown(raw).strip()
+            md_part = re.sub(r'\s+(?=> 配图建议)', '\n\n', md_part)
+            lines_out = []
+            for line in md_part.split('\n'):
+                if re.match(r'^\s*>', line) and '配图建议' in line:
+                    s = line.lstrip()[1:].strip()
+                    dot = s.find('。')
+                    if dot != -1:
+                        hint = s[:dot + 1]
+                        rest = s[dot + 1:].strip()
+                        lines_out.append('> ' + hint)
+                        if rest:
+                            lines_out.extend(['', rest])
+                        continue
+                lines_out.append(line)
+            md_part = '\n'.join(lines_out)
+            md_part = re.sub(
+                r'\s+(?=\*\*[一二三四五六七八九十]+、)',
+                '\n\n', md_part,
+            )
+            md_part = re.sub(
+                r'(\*\*[一二三四五六七八九十]+、[^*\n]*\*\*)[ \t]+',
+                r'\1\n\n', md_part,
+            )
+            md_part = re.sub(r'\n{3,}', '\n\n', md_part).strip()
+        else:
+            md_part = raw
+        if md_part:
+            parts.append(md_part)
+    return render_markdown('\n\n'.join(parts))
+
+
+def prepare_blog_for_visual_editor(post):
+    """编辑博客时：伪 Markdown（内部是 HTML 标签）自动以干净 HTML 富文本展示，不动数据库。"""
+    d = dict(post or {})
+    is_blog = d.get('post_type') in (None, '', 'blog') and d.get('type') != 'note'
+    raw = str(d.get('content') or '')
+    if (is_blog and d.get('content_format') == 'markdown'
+            and re.search(r'<(?:p|div|figure|section)\b', raw, re.I)):
+        return dict(d, content=normalize_mixed_markdown_to_html(raw), content_format='html'), True
+    return d, False
+
+
+def auto_arrange_images_by_hints(content, content_format='html'):
+    """按正文里 `配图建议` 的先后顺序，把图片放到对应提示位置并移除提示文字。
+
+    纯代码规则：第 i 张图对应第 i 处提示，不调用模型；返回 (HTML 正文, 摆放图片数)。
+    """
+    html_in = (
+        normalize_mixed_markdown_to_html(content or '')
+        if str(content_format or '').strip().lower() == 'markdown'
+        else str(content or '')
+    )
+    items = []
+    for block_raw in _top_html_blocks(html_in):
+        imgs = [m.group(0) for m in _IMG_HTML_RE.finditer(block_raw)]
+        from backend.utils.text import strip_html_tags
+        plain = strip_html_tags(block_raw).replace('&nbsp;', ' ').strip()
+
+        if imgs and _is_html_block_image_only(block_raw):
+            for tag in imgs:
+                items.append({'kind': 'image', 'html': tag})
+            continue
+
+        if '配图建议' not in plain:
+            items.append({'kind': 'text', 'html': block_raw})
+            continue
+
+        last = 0
+        for m in _HINT_HTML_RE.finditer(block_raw):
+            seg_html = _clean_segment_html(block_raw[last:m.start()])
+            if seg_html:
+                items.append({'kind': 'text', 'html': seg_html})
+            items.append({'kind': 'anchor'})
+            last = m.end()
+        tail_html = _clean_segment_html(block_raw[last:])
+        if tail_html:
+            items.append({'kind': 'text', 'html': tail_html})
+
+    base_items = [it for it in items if it['kind'] != 'image']
+    all_images = [it['html'] for it in items if it['kind'] == 'image']
+    anchor_count = sum(1 for it in base_items if it['kind'] == 'anchor')
+    if not anchor_count:
+        return render_html(html_in), 0
+
+    out = []
+    img_idx = 0
+    placed = 0
+    for it in base_items:
+        if it['kind'] == 'anchor':
+            if img_idx < len(all_images):
+                out.append(f'<p>{all_images[img_idx]}</p>')
+                img_idx += 1
+                placed += 1
+        else:
+            out.append(it['html'])
+    for extra in all_images[img_idx:]:
+        out.append(f'<p>{extra}</p>')
+    return render_html('\n'.join(out)), placed
+
+
+def _is_html_block_image_only(raw):
+    remainder = _IMG_HTML_RE.sub('', raw)
+    remainder = re.sub(r'</?(?:p|figure|div|br|span)\b[^>]*>', '', remainder, flags=re.I).strip()
+    return remainder == ''

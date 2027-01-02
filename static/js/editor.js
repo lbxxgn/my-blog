@@ -208,104 +208,154 @@ document.addEventListener('DOMContentLoaded', function () {
                 submitWithFetch(submitter, intent);
             });
         }
+        let lastSelectionIndex = Math.max(0, quill.getLength() - 1);
+        quill.on('selection-change', function (range) {
+            if (range && typeof range.index === 'number') lastSelectionIndex = range.index;
+        });
+        quill.on('text-change', function () {
+            lastSelectionIndex = Math.min(lastSelectionIndex, Math.max(0, quill.getLength() - 1));
+        });
+
+        function computeDropInsertIndex(clientX, clientY) {
+            try {
+                var range = document.caretRangeFromPoint && document.caretRangeFromPoint(clientX, clientY);
+                if (range && range.startContainer && quill.root.contains(range.startContainer)) {
+                    var node = range.startContainer;
+                    var blockEl = (node.nodeType === 3 ? node.parentElement : node);
+                    while (blockEl && blockEl.parentNode !== quill.root && blockEl !== quill.root) {
+                        if (blockEl.matches && blockEl.matches('li, blockquote, pre')) break;
+                        blockEl = blockEl.parentElement;
+                    }
+                    if (blockEl && blockEl !== quill.root) {
+                        var blot = Quill.find(blockEl);
+                        if (blot) {
+                            var r = document.createRange();
+                            r.selectNodeContents(blockEl);
+                            r.setEnd(node, range.startOffset);
+                            var charOffset = r.toString().length;
+                            return Math.max(0, Math.min(quill.getIndex(blot) + charOffset, quill.getLength() - 1));
+                        }
+                    }
+                }
+            } catch (err) { /* 回退到块边界 */ }
+            try {
+                var target = document.elementFromPoint && document.elementFromPoint(clientX, clientY);
+                var el = target && target.closest ? target.closest('p, h1, h2, h3, li, blockquote, pre, figure') : null;
+                if (el && quill.root.contains(el) && typeof Quill !== 'undefined') {
+                    var b = Quill.find(el);
+                    if (b) {
+                        var idx = quill.getIndex(b);
+                        var rect = el.getBoundingClientRect();
+                        return (rect.height > 0 && clientY > rect.top + rect.height / 2)
+                            ? Math.min(idx + b.length(), Math.max(0, quill.getLength() - 1)) : idx;
+                    }
+                }
+            } catch (err) { /* 回退到最后光标 */ }
+            return null;
+        }
+
+        async function uploadImagesAtIndex(filesInput, explicitIndex) {
+            const files = Array.from(filesInput || []);
+            if (!files.length) return;
+            const invalid = files.find(file => !file.type.startsWith('image/') || file.size > 50 * 1024 * 1024);
+            if (invalid) {
+                if (saveStatus) {
+                    saveStatus.textContent = invalid.type.startsWith('image/')
+                        ? `图片过大：${invalid.name}（最大 50MB）`
+                        : `不支持的文件类型：${invalid.name}`;
+                    saveStatus.className = 'save-status error';
+                }
+                return;
+            }
+            const totalFiles = files.length;
+            let uploadedCount = 0;
+            let successCount = 0;
+            let failedCount = 0;
+            const failedFiles = [];
+            const range = quill.getSelection();
+            let insertIndex = (typeof explicitIndex === 'number' && isFinite(explicitIndex))
+                ? explicitIndex
+                : (range && typeof range.index === 'number' ? range.index : lastSelectionIndex);
+            insertIndex = Math.max(0, Math.min(insertIndex, quill.getLength()));
+            for (let i = 0; i < totalFiles; i++) {
+                const file = files[i];
+                uploadedCount++;
+                try {
+                    if (saveStatus) {
+                        saveStatus.textContent = `正在上传第 ${uploadedCount}/${totalFiles}张图片...`;
+                        saveStatus.className = 'save-status saving';
+                    }
+                    const formData = new FormData();
+                    formData.append('file', file);
+                    formData.append('csrf_token', csrfToken);
+                    const data = await AppHttp.json('/admin/upload', {
+                        method: 'POST',
+                        headers: { 'X-CSRFToken': csrfToken },
+                        body: formData,
+                        silent: true
+                    });
+                    if (data.success) {
+                        quill.insertEmbed(insertIndex, 'image', data.url);
+                        quill.insertText(insertIndex + 1, '\n');
+                        insertIndex += 2;
+                        successCount++;
+                        window.dispatchEvent(new CustomEvent('editor:images-updated'));
+                        if (data.optimization_id) {
+                            pollImageOptimization(data.optimization_id, data.url, insertIndex - 2);
+                        }
+                    } else {
+                        failedCount++;
+                        failedFiles.push(`${file.name}:${data.error}`);
+                    }
+                    if (saveStatus) {
+                        saveStatus.textContent = `上传中 ${uploadedCount}/${totalFiles}(成功:${successCount},失败:${failedCount})`;
+                    }
+                } catch (error) {
+                    failedCount++;
+                    failedFiles.push(`${file.name}:${error.message}`);
+                    console.error('Upload error:', error);
+                }
+            }
+            lastSelectionIndex = insertIndex;
+            if (saveStatus) {
+                if (failedCount === 0) {
+                    saveStatus.textContent = `✅ 成功上传 ${successCount}张图片！`;
+                    saveStatus.className = 'save-status saved';
+                    setTimeout(() => { saveStatus.textContent = ''; saveStatus.className = 'save-status'; }, 3000);
+                } else if (successCount === 0) {
+                    saveStatus.textContent = `❌ 上传失败:${failedFiles[0]}`;
+                    saveStatus.className = 'save-status error';
+                    setTimeout(() => { saveStatus.textContent = ''; saveStatus.className = 'save-status'; }, 5000);
+                } else {
+                    saveStatus.textContent = `⚠️ 部分成功:${successCount}张成功,${failedCount}张失败`;
+                    saveStatus.className = 'save-status saved';
+                    setTimeout(() => { saveStatus.textContent = ''; saveStatus.className = 'save-status'; }, 4000);
+                }
+            }
+            window.dispatchEvent(new CustomEvent('editor:images-updated'));
+        }
+
         const imageUpload = document.getElementById('imageUpload');
         if (imageUpload) {
             imageUpload.addEventListener('change', async function (e) {
-                const files = Array.from(e.target.files);
-                if (!files.length) return;
-                const invalid = files.find(file => !file.type.startsWith('image/') || file.size > 50 * 1024 * 1024);
-                if (invalid) {
-                    if (saveStatus) {
-                        saveStatus.textContent = invalid.type.startsWith('image/')
-                            ? `图片过大：${invalid.name}（最大 50MB）`
-                            : `不支持的文件类型：${invalid.name}`;
-                        saveStatus.className = 'save-status error';
-                    }
-                    e.target.value = '';
-                    return;
-                }
-                const totalFiles = files.length;
-                let uploadedCount = 0;
-                let successCount = 0;
-                let failedCount = 0;
-                const failedFiles = [];
-                const range = quill.getSelection();
-                let insertIndex = range ? range.index : 0;
-                for (let i = 0; i < totalFiles; i++) {
-                    const file = files[i];
-                    uploadedCount++;
-                    try {
-                        if (saveStatus) {
-                            saveStatus.textContent = `正在上传第 ${uploadedCount}/${totalFiles}张图片...`;
-                            saveStatus.className = 'save-status saving';
-                        }
-                        const formData = new FormData();
-                        formData.append('file', file);
-                        formData.append('csrf_token', csrfToken);
-                        const data = await AppHttp.json('/admin/upload', {
-                            method: 'POST',
-                            headers: { 'X-CSRFToken': csrfToken },
-                            body: formData,
-                            silent: true
-                        });
-                        if (data.success) {
-                            quill.insertEmbed(insertIndex, 'image', data.url);
-                            quill.insertText(insertIndex + 1, '\n');
-                            insertIndex += 2;
-                            successCount++;
-                            window.dispatchEvent(new CustomEvent('editor:images-updated'));
-                            if (data.optimization_id) {
-                                pollImageOptimization(data.optimization_id, data.url, insertIndex - 2);
-                            }
-                        } else {
-                            failedCount++;
-                            failedFiles.push(`${file.name}:${data.error}`);
-                        }
-                        if (saveStatus) {
-                            saveStatus.textContent = `上传中 ${uploadedCount}/${totalFiles}(成功:${successCount},失败:${failedCount})`;
-                        }
-                    } catch (error) {
-                        failedCount++;
-                        failedFiles.push(`${file.name}:${error.message}`);
-                        console.error('Upload error:', error);
-                    }
-                }
-                if (saveStatus) {
-                    if (failedCount === 0) {
-                        saveStatus.textContent = `✅ 成功上传 ${successCount}张图片！`;
-                        saveStatus.className = 'save-status saved';
-                        setTimeout(() => { saveStatus.textContent = ''; saveStatus.className = 'save-status'; }, 3000);
-                    } else if (successCount === 0) {
-                        saveStatus.textContent = `❌ 上传失败:${failedFiles[0]}`;
-                        saveStatus.className = 'save-status error';
-                        setTimeout(() => { saveStatus.textContent = ''; saveStatus.className = 'save-status'; }, 5000);
-                    } else {
-                        saveStatus.textContent = `⚠️ 部分成功:${successCount}张成功,${failedCount}张失败`;
-                        saveStatus.className = 'save-status saved';
-                        setTimeout(() => { saveStatus.textContent = ''; saveStatus.className = 'save-status'; }, 4000);
-                    }
-                }
+                const files = Array.from(e.target.files || []);
                 e.target.value = '';
-                window.dispatchEvent(new CustomEvent('editor:images-updated'));
+                await uploadImagesAtIndex(files, null);
             });
 
-            // 拖拽/粘贴图片也复用同一套上传逻辑
-            const forwardFiles = (files) => {
-                if (!files || !files.length) return;
-                const dt = new DataTransfer();
-                Array.from(files).forEach(file => dt.items.add(file));
-                imageUpload.files = dt.files;
-                imageUpload.dispatchEvent(new Event('change'));
-            };
             quill.root.addEventListener('dragover', function (e) {
                 if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
                     e.preventDefault();
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
                 }
             });
             quill.root.addEventListener('drop', function (e) {
                 if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
                     e.preventDefault();
-                    forwardFiles(e.dataTransfer.files);
+                    e.stopPropagation();
+                    const files = Array.from(e.dataTransfer.files);
+                    const dropIdx = computeDropInsertIndex(e.clientX, e.clientY);
+                    uploadImagesAtIndex(files, dropIdx);
                 }
             });
             quill.root.addEventListener('paste', function (e) {
@@ -313,7 +363,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     .filter(item => item.type && item.type.indexOf('image/') === 0);
                 if (!items.length) return;
                 e.preventDefault();
-                forwardFiles(items.map(item => item.getAsFile()).filter(Boolean));
+                uploadImagesAtIndex(items.map(item => item.getAsFile()).filter(Boolean), null);
             }, true);
         }
         const publishToggle = document.getElementById('publishToggle');

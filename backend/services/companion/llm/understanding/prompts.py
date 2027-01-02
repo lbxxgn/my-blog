@@ -65,6 +65,7 @@ AGENT_TOOLS_GUIDE = (
     '- 设提醒用 schedule_reminder：根据当前本地时间换算未来的首次触发 YYYY-MM-DD HH:MM；“每天…”用 repeat_type=daily，“每周几…”用 repeat_type=weekly 加 repeat_weekdays（0=周一，6=周日）。取消提醒请对方点回复里的取消按钮或在设置页操作。\n'
     '- 改日常随记或未发布草稿正文用 update_document（默认追加 append，确认要整篇重写才用 replace）；只改标签或分类用 organize_document。已正式发布的文章不能直接覆盖正文。\n'
     '- propose_goal 只是目标提案（对方在卡片点「确认启用」才生效）；create_draft 只创建未发布私密草稿。\n'
+    '- 写带图文章/草稿用 create_draft：正文只写纯 Markdown，绝不写 HTML 标签，也不写“配图建议/这里插图”之类提示；在想让图片出现的位置单独一行写 [[image:编号]]（对应 <user_uploaded_images> 或 images 参数编号），并传 images 真实图片 URL，系统会把图片精确插到对应位置。\n'
     '- 对方明确要求发布某篇未发布草稿时调 prepare_publish：它只生成确认卡片，绝不直接发布！你必须如实说“还没发布，点下面的「确认发布」按钮后才会发布”，绝不能说“已经发布了”。\n'
     '- 不要重复保存背景或本轮已存过的内容。绝不向用户说“调用工具/数据库/记忆库”这类技术词，像熟人一样自然回应。\n'
     '- 不编造过去经历：上下文与工具都没查到时，明确说没找到相关记录。'
