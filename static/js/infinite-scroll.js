@@ -274,19 +274,18 @@
         const title = document.createElement('h2');
         if (post.type === 'note') {
             const badge = document.createElement('span');
-            badge.className = 'note-badge';
-            badge.textContent = '笔记';
+            badge.className = 'note-badge note-badge-type';
+            badge.textContent = '随记';
             title.appendChild(badge);
             title.appendChild(document.createTextNode(' '));
         }
+        title.appendChild(document.createTextNode(post.title || ''));
         if (post.access_level === 'private') {
             const privateBadge = document.createElement('span');
-            privateBadge.className = 'note-badge';
-            privateBadge.textContent = '私密';
+            privateBadge.className = 'note-badge note-badge-private';
+            privateBadge.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm-7-3a2 2 0 0 1 4 0v3h-4V7zm2 8.5V19h-2v-3.5a1.5 1.5 0 1 1 2 0z"/></svg>私密';
             title.appendChild(privateBadge);
-            title.appendChild(document.createTextNode(' '));
         }
-        title.appendChild(document.createTextNode(post.title || ''));
         content.appendChild(title);
 
         const meta = document.createElement('div');
