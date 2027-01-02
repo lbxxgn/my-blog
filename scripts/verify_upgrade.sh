@@ -88,7 +88,7 @@ check_files() {
         "backend/services/task_queue.py"
         "backend/tasks/embedding_task.py"
         "backend/migrations/migrate_baseline.py"
-        "backend/migrations/migrate_background_tasks.py"
+        "backend/migrations/baseline_schema.py"
         "scripts/build-frontend.sh"
         "static/manifest.json"
         "scripts/generate_manifest.py"

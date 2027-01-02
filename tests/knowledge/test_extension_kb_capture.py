@@ -1,4 +1,7 @@
 """浏览器扩展采集直接进知识库默认分类的契约测试（替代旧卡片 API）。"""
+import importlib
+import sqlite3
+
 import pytest
 
 from backend.models import generate_api_key, get_category_by_name, get_post_by_id, get_post_tags
@@ -148,3 +151,36 @@ class TestExtensionCaptureToKnowledgeBase:
         assert doc['type'] == 'note' and doc['post_type'] == 'blog' and doc['access_level'] == 'private'
         # 不再自动建「快速记事」分类
         assert get_category_by_name('快速记事') is None
+
+
+def test_extension_category_avoids_blog_same_name_and_survives_rename(temp_db, monkeypatch):
+    from backend.models.knowledge import EXTENSION_CATEGORY_SLUG, get_or_create_extension_category
+    monkeypatch.setattr('backend.config.DATABASE_URL', f'sqlite:///{temp_db}')
+    import backend.config as config
+    importlib.reload(config)
+    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{temp_db}')
+
+    from backend.models.categories import create_category
+    # 清掉迁移预建的同名分类，模拟老库博客空间先占了同名分类的场景
+    conn = sqlite3.connect(temp_db)
+    conn.execute("DELETE FROM categories WHERE slug = ?", (EXTENSION_CATEGORY_SLUG,))
+    conn.execute("DELETE FROM site_settings WHERE key = 'kb_extension_category_id'")
+    conn.commit()
+    conn.close()
+
+    blog_cat_id = create_category(EXTENSION_CATEGORY_NAME)
+    assert blog_cat_id is not None
+
+    cat = get_or_create_extension_category()
+    assert cat['space'] == 'knowledge'
+    assert cat['id'] != blog_cat_id
+    assert cat['slug'] == EXTENSION_CATEGORY_SLUG
+
+    # 改名后仍按 slug 找回同一分类
+    conn = sqlite3.connect(temp_db)
+    conn.execute("UPDATE categories SET name = '我改名的收藏夹' WHERE id = ?", (cat['id'],))
+    conn.commit()
+    conn.close()
+
+    again = get_or_create_extension_category()
+    assert again['id'] == cat['id'] and again['name'] == '我改名的收藏夹'

@@ -257,25 +257,3 @@ def test_settings_new_fields_validation_and_api(client, test_user):
     assert body['settings']['chat_thinking_level'] == 'off'
 
 
-def test_migration_023_is_idempotent(tmp_path, monkeypatch):
-    import sqlite3
-    import backend.config as config
-    from backend.migrations.migrate_companion_voice import migrate
-
-    db_path = tmp_path / 'm023.db'
-    conn = sqlite3.connect(db_path)
-    conn.execute('CREATE TABLE companion_settings (user_id INTEGER PRIMARY KEY, enabled INTEGER DEFAULT 0)')
-    conn.execute('INSERT INTO companion_settings VALUES (1, 1)')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    migrate()
-    migrate()
-
-    conn = sqlite3.connect(db_path)
-    row = conn.execute(
-        "SELECT enabled, persona_prompt, chat_thinking_level, chat_model FROM companion_settings WHERE user_id = 1"
-    ).fetchone()
-    conn.close()
-    assert row == (1, '', 'auto', '')

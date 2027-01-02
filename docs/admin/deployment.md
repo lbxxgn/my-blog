@@ -4,7 +4,7 @@
 
 > **2026-12 现行版本部署必读补充**（下方详细步骤依然适用，先读完这 5 条可避开新功能最常见坑）：
 > 1. **必须构建前端产物**：知识库 React 编辑器（BlockNote）构建产物 `static/frontend/` **不入 git**。代码部署/拉取后务必执行 `./scripts/build-frontend.sh`（需 Node 22+），生成 `static/frontend/.vite/manifest.json` 后知识库编辑器才能打开。
-> 2. **数据库迁移**：代码已更新至迁移 **`039_agent_vision_copilot`**。非 DEBUG 环境默认 `AUTO_MIGRATE=True` 启动自动跑迁移；手动检查/执行：`.venv/bin/python -m backend.migrations status` 和 `.venv/bin/python -m backend.migrations`。生产操作前请先备份数据库。
+> 2. **数据库迁移**：历史迁移 `000`–`041` 已合并为基线 **`000_baseline`**（已完成旧迁移至 `041` 的库自动跳过基线；若旧库卡在 `041` 之前的失败状态，请先在含 `041` 的版本补跑完旧迁移再升级）。非 DEBUG 环境默认 `AUTO_MIGRATE=True` 启动自动跑迁移；手动检查/执行：`.venv/bin/python -m backend.migrations status` 和 `.venv/bin/python -m backend.migrations`。生产操作前请先备份数据库。
 > 3. **SQLite 分词器自动降级**：统一检索索引 `036` 自动检测 `trigram`，不支持时自动降级 `unicode61`（连 FTS5 都没有则退到 LIKE+向量），服务器 SQLite 老也能正常部署迁移。
 > 4. **后台调度与 worker**：Web 进程默认内嵌启动任务队列 worker、自动备份检查线程与**智能体调度器**（每分钟扫描提醒、简报、自定义周期任务与低频主动接话）。若用外部 cron 跑 `scripts/agent_scheduler.py --once --drain`，请设置 `AGENT_SCHEDULER_ENABLED=0`（避免重复扫描，虽然任务本身有原子占位幂等保护）；`BACKGROUND_WORKERS_DISABLED=1` 会关闭全部内嵌后台线程。
 > 5. **AI 密钥在数据库不在 `.env`**：模型 API Key 在后台 `/admin/ai/configure` 配置并加密存到数据库；定时任务要跑起来除了配置 AI，还要确认伴侣功能开关已在 `/admin/companion` 打开。

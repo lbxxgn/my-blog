@@ -316,7 +316,7 @@ class TestEmbeddingAndAuthorScope:
             sess['role'] = test_user['role']
 
         with get_db_context() as conn:
-            conn.execute("DELETE FROM schema_migrations WHERE version = '018_companion'")
+            conn.execute("DELETE FROM schema_migrations WHERE version = '000_baseline'")
             conn.execute('DROP TABLE companion_profile')
 
         page = client.get('/companion')

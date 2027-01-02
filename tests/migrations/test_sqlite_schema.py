@@ -83,23 +83,3 @@ class TestAddColumnsIfMissing:
         )
 
         assert db.execute('SELECT access_level FROM posts').fetchone()[0] == 'public'
-
-
-class TestCreateIndexes:
-
-    def test_creates_indexes_and_is_idempotent(self, db):
-        _create_posts(db)
-        statements = [
-            'CREATE INDEX IF NOT EXISTS idx_posts_title ON posts(title)',
-        ]
-
-        sqlite_schema.create_indexes(db, statements)
-        sqlite_schema.create_indexes(db, statements)
-
-        indexes = {
-            row[0]
-            for row in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_posts_title'"
-            )
-        }
-        assert indexes == {'idx_posts_title'}

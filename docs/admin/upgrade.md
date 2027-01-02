@@ -6,7 +6,7 @@
 > 1. **备份数据库**（后台 `/admin/backup` 或 `cp` 停服后的库文件）；
 > 2. 先手动 `git pull` 拉取最新代码，再执行 `./scripts/upgrade.sh` 安装依赖、构建与迁移（脚本本身**不执行 `git pull`**）；
 > 3. **构建前端**：`./scripts/build-frontend.sh`（只要涉及知识库编辑器源码就必须跑）；
-> 4. **迁移与重启**：`.venv/bin/python -m backend.migrations`（当前最新版本 `039_agent_vision_copilot`），然后重启服务并访问 `/readyz` 验证。
+> 4. **迁移与重启**：`.venv/bin/python -m backend.migrations`（版本记录以 `MIGRATIONS` 注册表为准；基线合并后已跑完 `041` 的库会自动跳过基线，卡在 `041` 前的旧库会明确报错提示先补完旧迁移），然后重启服务并访问 `/readyz` 验证。
 >
 > 智能体迁移（`033`–`039`）特别注意：
 > - 若你从 `035` 以前直接升上来，中间包含 `036` 统一 FTS 索引（已支持 `trigram` 缺失自动降级）和 `037` `posts_fts` 触发器修复重建；

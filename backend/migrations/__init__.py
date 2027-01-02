@@ -33,51 +33,18 @@ except ImportError:
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 import backend.config as config
+from backend.utils.sqlite_schema import table_exists
 
-# (version, 描述, 模块名, 入口函数名) —— 只追加，勿修改已有条目
+# (version, 描述, 模块名, 入口函数名)
+# 历史迁移 000~041 已合并为单个基线迁移（squash baseline）。
+# - 全新空库：执行 000_baseline 直接建立终态 schema 与初始种子数据；
+# - 已跑完旧链（含 041_ai_model_temperature 记录）的现有库：000_baseline 已在其
+#   schema_migrations 中（旧迁移器首项即记录 000_baseline），直接跳过，不执行任何 DDL/写操作；
+# - 卡在 001~040 中途的半成品旧库（有旧迁移记录但缺 041）：显式报错拒绝静默跳过，
+#   提示先备份并先在包含 041 的版本上补完历史迁移后再升级本版本。
+# 后续新迁移照旧在本列表末尾追加，勿改动已发布的基线版本号 '000_baseline'。
 MIGRATIONS = [
-    ('000_baseline', '基础 schema（新建空库时使用）', 'backend.migrations.migrate_baseline', 'migrate'),
-    ('001_multiauthor', '用户表多作者字段', 'backend.migrations.migrate_multiauthor', 'migrate_database'),
-    ('002_knowledge_base', '知识库独立空间与树形分类', 'backend.migrations.migrate_knowledge_base', 'migrate'),
-    ('003_drafts', '草稿同步表', 'backend.migrations.migrate_drafts', 'migrate'),
-    ('004_image_optimization', '图片优化记录表', 'backend.migrations.migrate_image_optimization', 'migrate'),
-    ('005_ai_features', 'AI 配置与历史表', 'backend.migrations.migrate_ai_features', 'migrate_database'),
-    ('006_access_control', '文章访问控制字段', 'backend.migrations.migrate_add_access_control', 'migrate'),
-    ('007_add_post_type', '文章类型字段', 'backend.migrations.migrate_add_post_type', 'migrate'),
-    ('008_ai_provider_cleanup', 'AI 提供商清理与 ai_base_url 字段', 'backend.migrations.migrate_ai_provider_cleanup', 'migrate'),
-    ('009_embeddings', '向量嵌入表与用户 Embedding 配置', 'backend.migrations.migrate_embeddings', 'migrate'),
-    ('010_site_settings', '站点配置表（自定义站点图标等）', 'backend.migrations.migrate_site_settings', 'migrate'),
-    ('011_content_format', '存量文章 content_format 标注纠偏（检测真实格式）', 'backend.migrations.migrate_content_format', 'migrate'),
-    ('012_ai_catalog', 'AI 提供商与模型目录表', 'backend.migrations.migrate_ai_catalog', 'migrate'),
-    ('013_p1_features', '定时发布、软删除、修订历史与多草稿设备', 'backend.migrations.migrate_p1_features', 'migrate'),
-    ('014_draft_unique_index', '修正 drafts 唯一索引以支持多设备草稿', 'backend.migrations.migrate_draft_unique_index', 'migrate'),
-    ('015_background_tasks', '持久化后台任务队列', 'backend.migrations.migrate_background_tasks', 'migrate'),
-    ('016_drop_duplicate_index', '移除冗余索引 idx_post_type', 'backend.migrations.migrate_drop_duplicate_index', 'migrate'),
-    ('017_optimized_image_paths', '优化图路径规范化（绝对路径改相对路径并回填 feed_path）', 'backend.migrations.migrate_optimized_image_paths', 'migrate'),
-    ('018_companion', '个人成长伴侣设置、记忆、证据与单篇对话', 'backend.migrations.migrate_companion', 'migrate'),
-    ('019_companion_phase2', '伴侣自由对话、历史引用、记忆事件与月度回顾', 'backend.migrations.migrate_companion_phase2', 'migrate'),
-    ('020_companion_phase3', '伴侣完整自我画像与决策卡片闭环', 'backend.migrations.migrate_companion_phase3', 'migrate'),
-    ('021_companion_understanding', '伴侣证据观察、反证假设、正式纠正与来源过滤', 'backend.migrations.migrate_companion_understanding', 'migrate'),
-    ('022_companion_living_map', '伴侣相处规则、误读笔记、回路例外、长期问题、盲评与主动回看', 'backend.migrations.migrate_companion_living_map', 'migrate'),
-    ('023_companion_voice', '伴侣人设提示、思考强度档位与伴侣专用对话模型', 'backend.migrations.migrate_companion_voice', 'migrate'),
-    ('024_companion_agent_memory', '伴侣 Agentic 记忆、反思审计日志与气泡反馈', 'backend.migrations.migrate_companion_memory', 'migrate'),
-    ('025_companion_memory_evolution', '伴侣记忆自进化：playbook计数/时序替代/快照回滚/状态表', 'backend.migrations.migrate_companion_memory_evolution', 'migrate'),
-    ('026_companion_user_profile', '伴侣用户资料卡：称呼与关于我信息', 'backend.migrations.migrate_companion_user_profile', 'migrate'),
-    ('027_companion_profile_sources', '完整画像来源统计：资料卡与记忆数量', 'backend.migrations.migrate_companion_profile_sources', 'migrate'),
-    ('028_companion_legacy_cleanup', '清理旧版候选记忆表、旧断言列与旧队列任务', 'backend.migrations.migrate_companion_legacy_cleanup', 'migrate'),
-    ('029_user_ai_providers', '用户多供应商 AI 配置（每用户可保存多个供应商密钥并切换当前模型）', 'backend.migrations.migrate_user_ai_providers', 'migrate'),
-    ('030_ai_provider_api_key', '供应商目录增加加密 API 密钥字段（ai_providers.api_key）', 'backend.migrations.migrate_ai_provider_api_key', 'migrate'),
-    ('031_drop_user_ai_providers', '移除冗余的用户多供应商密钥表，密钥统一挂在供应商上', 'backend.migrations.migrate_drop_user_ai_providers', 'migrate'),
-    ('032_remove_custom_provider', '移除内置自定义 (OpenAI 兼容) 供应商种子', 'backend.migrations.migrate_remove_custom_provider', 'migrate'),
-    ('033_task_queue_priority', '后台任务队列优先级列与索引（配合 running 租约回收）', 'backend.migrations.migrate_task_queue_priority', 'migrate'),
-    ('034_agent_platform', '个人智能体平台：模型分层/推送配置、agent_runs 审计、提醒与定时幂等表', 'backend.migrations.migrate_agent_platform', 'migrate'),
-    ('035_agent_journal_goals', '个人智能体日常事件流 journal_entries（含 FTS）与目标 goals', 'backend.migrations.migrate_agent_journal_goals', 'migrate'),
-    ('036_agent_search_fts', '个人智能体统一 trigram FTS5 检索索引与同步触发器', 'backend.migrations.migrate_agent_search_fts', 'migrate'),
-    ('037_fix_posts_fts_triggers', '恢复 posts_fts 标准外部内容同步触发器并重建全文索引', 'backend.migrations.migrate_fix_posts_fts_triggers', 'migrate'),
-    ('038_agent_autonomy', '智能体自主性：周期任务、周期重复提醒、发布确认令牌、多会话归档与批注检索索引', 'backend.migrations.migrate_agent_autonomy', 'migrate'),
-    ('039_agent_vision_copilot', '智能体视觉多模态开关 vision_enabled（auto/on/off）与编辑器副驾驶', 'backend.migrations.migrate_agent_vision_copilot', 'migrate'),
-    ('040_unify_content_model', '统一内容模型：文章/日常随记/知识库三类型，废弃卡片表并迁移旧日常速记', 'backend.migrations.migrate_unify_content_model', 'migrate'),
-    ('041_ai_model_temperature', 'AI 模型固定温度：ai_models 增加 temperature（NULL=跟随场景，数值=固定温度）', 'backend.migrations.migrate_ai_model_temperature', 'migrate'),
+    ('000_baseline', '合并基线 schema（整合原 000~041 全部历史迁移的终态结构）', 'backend.migrations.migrate_baseline', 'migrate'),
 ]
 
 
@@ -102,6 +69,46 @@ def get_applied_versions(conn):
     return {row[0] for row in rows}
 
 
+
+
+_BASELINE_VERSION = '000_baseline'
+_LEGACY_CHAIN_FIRST = '001_multiauthor'
+_LAST_LEGACY_VERSION = '041_ai_model_temperature'
+_TERMINAL_POSTS_COLUMNS = {'source_url', 'access_level', 'post_type'}
+
+_LEGACY_INCOMPLETE_MSG = (
+    '检测到数据库停在历史迁移中途（缺少 041_ai_model_temperature 完成记录）。'
+    '历史迁移 000~041 已合并为基线迁移 000_baseline，无法对半成品旧库静默跳过。'
+    '请先备份数据库，并在包含 041_ai_model_temperature 的历史版本上运行 '
+    '`python -m backend.migrations` 补完旧迁移后，再升级本版本。'
+)
+_UNTRACKED_LEGACY_MSG = (
+    '检测到库中已存在非终态 posts 表，但 schema_migrations 缺少旧迁移记录，'
+    '无法安全直接套用终态基线。请先备份数据库，通过上一版本迁移器完成迁移后再升级本版本。'
+)
+
+
+def _baseline_action(conn, applied):
+    """决定基线迁移如何执行：返回 'run' 或 'skip'；对不完整旧链抛 RuntimeError。"""
+    legacy_started = _LEGACY_CHAIN_FIRST in applied
+    if _BASELINE_VERSION in applied:
+        if legacy_started and _LAST_LEGACY_VERSION not in applied:
+            raise RuntimeError(_LEGACY_INCOMPLETE_MSG)
+        return 'skip'
+    if legacy_started:
+        if _LAST_LEGACY_VERSION in applied:
+            # 旧链已跑完但漏记基线号：补记跳过，不执行任何 DDL
+            conn.execute('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)', (_BASELINE_VERSION,))
+            conn.commit()
+            return 'skip'
+        raise RuntimeError(_LEGACY_INCOMPLETE_MSG)
+    if table_exists(conn, 'posts'):
+        cols = {r[1] for r in conn.execute('PRAGMA table_info(posts)').fetchall()}
+        if not _TERMINAL_POSTS_COLUMNS.issubset(cols):
+            raise RuntimeError(_UNTRACKED_LEGACY_MSG)
+    return 'run'
+
+
 def apply_migrations(verbose=True):
     """应用所有未执行的迁移，返回 (成功数, 跳过数, 失败列表)"""
     Path(get_db_path()).parent.mkdir(parents=True, exist_ok=True)
@@ -112,7 +119,18 @@ def apply_migrations(verbose=True):
         failed = []
 
         for version, description, module_name, func_name in MIGRATIONS:
-            if version in applied:
+            if version == _BASELINE_VERSION:
+                try:
+                    if _baseline_action(conn, applied) == 'skip':
+                        if verbose:
+                            print(f"⏭️  {version} {description}（已涵盖于基线/已应用，跳过）")
+                        skipped += 1
+                        continue
+                except Exception as e:
+                    failed.append((version, str(e)))
+                    print(f"❌ {version} 迁移失败: {e}")
+                    break
+            elif version in applied:
                 if verbose:
                     print(f"⏭️  {version} {description}（已应用，跳过）")
                 skipped += 1
@@ -156,12 +174,22 @@ def print_status():
 
 
 def pending_versions():
-    """返回尚未应用的迁移版本号；查询失败（如表未创建）时返回空列表，避免误判。"""
+    """返回尚未就绪的迁移版本号；基线无法安全确认（如半成品旧链）时返回基线版本提示升级。
+
+    数据库迁移表尚未创建（全新安装未完成初始化）或查询失败时返回空列表，避免误判。
+    """
     try:
         from backend.models.db import get_db_context
         with get_db_context() as conn:
+            if not table_exists(conn, 'schema_migrations'):
+                return []
             applied = {row[0] for row in conn.execute('SELECT version FROM schema_migrations').fetchall()}
+            try:
+                _baseline_action(conn, applied)
+            except RuntimeError:
+                return [_BASELINE_VERSION] + [m[0] for m in MIGRATIONS if m[0] != _BASELINE_VERSION and m[0] not in applied]
     except Exception as exc:
         logging.getLogger(__name__).warning('查询数据库迁移状态失败: %s', exc)
         return []
+
     return [item[0] for item in MIGRATIONS if item[0] not in applied]

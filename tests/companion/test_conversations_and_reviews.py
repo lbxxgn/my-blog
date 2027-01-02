@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -331,86 +330,6 @@ def test_general_and_review_routes_require_csrf(csrf_client, test_user):
         'message': '没有 CSRF token',
     }).status_code == 400
     assert csrf_client.post('/api/companion/reviews/2026-12/generate', json={}).status_code == 400
-
-
-def test_phase2_migration_preserves_phase1_conversations_and_ai_history(tmp_path, monkeypatch):
-    import backend.config as config
-    from backend.migrations.migrate_companion_phase2 import migrate
-
-    db_path = tmp_path / 'phase1.db'
-    conn = sqlite3.connect(db_path)
-    conn.executescript('''
-        CREATE TABLE users (id INTEGER PRIMARY KEY);
-        CREATE TABLE posts (id INTEGER PRIMARY KEY);
-        CREATE TABLE companion_memories (id INTEGER PRIMARY KEY);
-        INSERT INTO users VALUES (1);
-        INSERT INTO posts VALUES (7);
-        CREATE TABLE ai_tag_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            post_id INTEGER NOT NULL,
-            user_id INTEGER NOT NULL,
-            prompt TEXT,
-            generated_tags TEXT,
-            model_used TEXT,
-            tokens_used INTEGER,
-            cost DECIMAL(10, 6),
-            currency TEXT DEFAULT 'USD',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-        );
-        CREATE TABLE companion_conversations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            post_id INTEGER NOT NULL,
-            title TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-            FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE,
-            UNIQUE(user_id, post_id)
-        );
-        CREATE TABLE companion_messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            conversation_id INTEGER NOT NULL,
-            role TEXT NOT NULL,
-            content TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (conversation_id) REFERENCES companion_conversations(id) ON DELETE CASCADE
-        );
-        INSERT INTO ai_tag_history
-            (id, post_id, user_id, prompt, generated_tags, model_used, tokens_used, currency)
-            VALUES (3, 7, 1, 'companion_chat', '{}', 'old-model', 12, 'CNY');
-        INSERT INTO companion_conversations (id, user_id, post_id, title)
-            VALUES (5, 1, 7, '旧对话');
-        INSERT INTO companion_messages (id, conversation_id, role, content)
-            VALUES (9, 5, 'assistant', '旧回应');
-    ''')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    migrate()
-    migrate()
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        conversation = conn.execute('SELECT * FROM companion_conversations WHERE id = 5').fetchone()
-        message = conn.execute('SELECT * FROM companion_messages WHERE id = 9').fetchone()
-        history = conn.execute('SELECT * FROM ai_tag_history WHERE id = 3').fetchone()
-        assert conversation['post_id'] == 7
-        assert message['content'] == '旧回应'
-        assert message['sources_json'] == '[]'
-        assert history['post_id'] == 7
-        assert history['model_used'] == 'old-model'
-        conn.execute(
-            "INSERT INTO companion_conversations (user_id, post_id, title) VALUES (1, NULL, '和自己聊聊')")
-        conn.execute(
-            "INSERT INTO ai_tag_history (post_id, user_id, prompt) VALUES (NULL, 1, 'companion_general_chat')")
-        conn.commit()
-        assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
-    finally:
-        conn.close()
 
 
 def test_conversation_summary_is_enqueued_not_blocking_chat(app_with_aliases, test_user, monkeypatch):

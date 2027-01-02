@@ -5,7 +5,7 @@
 一起吞掉。改为先读 ``PRAGMA table_info`` 再决定是否执行。
 """
 
-__all__ = ['table_exists', 'table_columns', 'add_columns_if_missing', 'create_indexes']
+__all__ = ['table_exists', 'table_columns', 'add_columns_if_missing']
 
 
 def table_exists(db, table):
@@ -41,9 +41,3 @@ def add_columns_if_missing(db, table, columns):
         existing.add(name)
         added.append(name)
     return added
-
-
-def create_indexes(db, statements):
-    """执行一组 ``CREATE INDEX IF NOT EXISTS`` 语句（语句本身需幂等）。"""
-    for statement in statements:
-        db.execute(statement)

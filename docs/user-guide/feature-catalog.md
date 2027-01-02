@@ -217,7 +217,7 @@
 | AI 供应商与模型目录 | `/admin/ai/configure`（AI 设置）、`/admin/ai/catalog`（目录管理） | 内置阿里百炼（11 个模型目录）与 DeepSeek；支持新增自定义 OpenAI 兼容供应商与模型、保存多份密钥随时切换当前模型 |
 | Embedding 配置与索引重建 | `/admin/ai/configure` Embedding 区块 | 测试连接、重建向量索引 |
 | AI 使用历史 | `/admin/ai/history` | 查看各次调用动作、模型、Token 用量与成本 |
-| 版本化数据库迁移 | `python -m backend.migrations` / `status` | `schema_migrations` 表跟踪版本（当前至 `039_agent_vision_copilot`）；非 DEBUG 默认 `AUTO_MIGRATE=True` 启动自动应用；全部迁移幂等 |
+| 版本化数据库迁移 | `python -m backend.migrations` / `status` | `schema_migrations` 表跟踪版本（历史 `000`–`041` 已合并为基线 `000_baseline`）；非 DEBUG 默认 `AUTO_MIGRATE=True` 启动自动应用；全部迁移幂等 |
 | 后台任务队列 | 自动运行（`background_tasks`） | 优先级 `priority`、部分唯一索引 `dedupe_key` 去重、租约超时回收重排、失败退避重试 |
 | 内嵌定时调度器 | 随 Web 启动线程 | 每分钟扫描提醒/简报/周期任务/主动接话，可用 `AGENT_SCHEDULER_ENABLED=0` 关闭；支持 cron 跑 `scripts/agent_scheduler.py --once --drain` |
 | 健康检查与诊断 | `/healthz`、`/readyz`、`scripts/diagnostics/api_perf_check.py` | 存活探针与含数据库探测的就绪探针 |

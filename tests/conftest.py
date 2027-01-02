@@ -163,23 +163,6 @@ def temp_db(schema_template):
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
 
-        # FTS 同步触发器（init_db 不创建，保留测试中直接 SQL 写入的索引行为）
-        conn.execute('''
-            CREATE TRIGGER IF NOT EXISTS posts_ai AFTER INSERT ON posts BEGIN
-                INSERT INTO posts_fts(rowid, title, content) VALUES (new.id, new.title, new.content);
-            END
-        ''')
-        conn.execute('''
-            CREATE TRIGGER IF NOT EXISTS posts_ad AFTER DELETE ON posts BEGIN
-                INSERT INTO posts_fts(posts_fts, rowid, title, content) VALUES('delete', old.id, old.title, old.content);
-            END
-        ''')
-        conn.execute('''
-            CREATE TRIGGER IF NOT EXISTS posts_au AFTER UPDATE ON posts BEGIN
-                INSERT INTO posts_fts(posts_fts, rowid, title, content) VALUES('delete', old.id, old.title, old.content);
-                INSERT INTO posts_fts(rowid, title, content) VALUES (new.id, new.title, new.content);
-            END
-        ''')
         conn.commit()
         conn.close()
 

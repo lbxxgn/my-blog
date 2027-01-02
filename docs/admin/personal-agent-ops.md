@@ -104,7 +104,7 @@
 
 ### 1. 迁移运行器
 
-- 迁移版本记录在 `schema_migrations` 表，注册表在 `backend/migrations/__init__.py` 的 `MIGRATIONS`（目前到 **`039_agent_vision_copilot`**）。
+- 迁移版本记录在 `schema_migrations` 表，注册表在 `backend/migrations/__init__.py` 的 `MIGRATIONS`（历史 `000`–`041` 已合并为基线 **`000_baseline`**）。
 - 非 DEBUG 默认 `AUTO_MIGRATE=True`：启动 Web 服务会自动执行未应用迁移；失败会记入启动错误并阻止继续按“全部成功”启动（见 `backend/bootstrap/security.py`）。
 - 手动执行与查看状态（先 `cd` 到项目根目录并激活虚拟环境）：
 
@@ -116,7 +116,7 @@
 - **重要版本提示**：
   - `036_agent_search_fts`：统一检索 FTS 表 `agent_search_fts` 与触发器（**已在代码中自动探测分词器能力**）；
   - `038_agent_autonomy`：周期任务表、确认令牌表、提醒重复列、多会话归档列、批注入索引；**删除旧部分唯一索引 `idx_companion_conversation_general`**（支持一个用户多个自由对话，保留单篇记录对话唯一索引 `idx_companion_conversation_post`）。
-  - `039_agent_vision_copilot`：`companion_settings.vision_enabled` 列（默认 `'auto'`）。
+  - `companion_settings.vision_enabled` 列（默认 `'auto'`）已包含在基线 schema 中。
   - 如果 `038` 之前在开发分支上生成过快照，正式代码已同步更新 `tests/schema_snapshot.json`，跑测试时会严格比对快照。
 
 ### 2. 服务器 SQLite 报 `no such tokenizer: trigram` 怎么办？

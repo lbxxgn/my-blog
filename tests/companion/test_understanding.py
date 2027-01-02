@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 
 import pytest
 from werkzeug.security import generate_password_hash
@@ -578,37 +577,3 @@ def test_deep_understanding_csrf(csrf_client, test_user):
     assert csrf_client.post('/api/companion/exclusions', json={'post_id': 1, 'excluded': True}).status_code == 400
 
 
-def test_021_migration_is_additive_and_idempotent(tmp_path, monkeypatch):
-    import backend.config as config
-    from backend.migrations.migrate_companion_understanding import migrate
-
-    db_path = tmp_path / 'old.db'
-    conn = sqlite3.connect(db_path)
-    conn.executescript('''
-        CREATE TABLE users (id INTEGER PRIMARY KEY);
-        CREATE TABLE posts (id INTEGER PRIMARY KEY);
-        CREATE TABLE companion_memories (id INTEGER PRIMARY KEY);
-        CREATE TABLE companion_settings (user_id INTEGER PRIMARY KEY, enabled INTEGER DEFAULT 0);
-        CREATE TABLE companion_profile (user_id INTEGER PRIMARY KEY, content TEXT DEFAULT '');
-        CREATE TABLE companion_conversations (id INTEGER PRIMARY KEY, user_id INTEGER);
-        INSERT INTO users VALUES (1);
-        INSERT INTO companion_settings (user_id, enabled) VALUES (1, 1);
-        INSERT INTO companion_profile (user_id, content) VALUES (1, '原画像');
-        INSERT INTO companion_conversations (id, user_id) VALUES (5, 1);
-    ''')
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(config, 'DATABASE_URL', f'sqlite:///{db_path}')
-
-    migrate()
-    migrate()
-    conn = sqlite3.connect(db_path)
-    try:
-        assert conn.execute('SELECT enabled FROM companion_settings WHERE user_id = 1').fetchone()[0] == 1
-        assert conn.execute('SELECT content FROM companion_profile WHERE user_id = 1').fetchone()[0] == '原画像'
-        assert conn.execute('SELECT summary_text FROM companion_conversations WHERE id = 5').fetchone()[0] == ''
-        conn.execute('INSERT INTO companion_user_assertions (user_id, content) VALUES (1, \'原话\')')
-        conn.commit()
-        assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
-    finally:
-        conn.close()

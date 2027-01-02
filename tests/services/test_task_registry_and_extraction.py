@@ -86,10 +86,10 @@ def test_pending_versions_shared_between_companion_and_agent(temp_db):
 
     assert pending_versions() == []
     with get_db_context() as conn:
-        conn.execute("DELETE FROM schema_migrations WHERE version = '018_companion'")
+        conn.execute("DELETE FROM schema_migrations WHERE version = '000_baseline'")
         conn.commit()
 
-    expected = ['018_companion']
+    expected = ['000_baseline']
     assert pending_versions() == expected
     assert companion_pages._pending_migration_versions() == expected
     assert agent_routes._migration_warning() == expected
