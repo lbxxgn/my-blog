@@ -4232,3 +4232,36 @@ body.reader-mode .reader-exit {
         text-autospace: no-autospace;
     }
 }
+
+/* 私密可见性徽标：统一放在标题后面，普通文章与随记共用（带锁图标胶囊） */
+.post-card h2 .note-badge-private {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 8px;
+    margin-right: 0;
+    vertical-align: middle;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: 0.04em;
+    padding: 1px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    color: #b45309;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.post-card h2 .note-badge-private svg {
+    width: 10px;
+    height: 10px;
+    fill: currentColor;
+    flex-shrink: 0;
+}
+
+.dark-theme .post-card h2 .note-badge-private {
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.15);
+    border-color: rgba(251, 191, 36, 0.34);
+}
