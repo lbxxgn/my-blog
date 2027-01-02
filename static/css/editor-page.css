@@ -1816,3 +1816,91 @@
 .editor-copilot-bubble.is-markdown table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
 .editor-copilot-bubble.is-markdown th,
 .editor-copilot-bubble.is-markdown td { border: 1px solid var(--border-color, #ddd); padding: 4px 7px; }
+
+/* 图片拖拽排版（预览块 + Quill 内拖拽落点） */
+.img-drag-toolbar {
+    margin-top: 0.75rem;
+    padding: 8px 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    border: 1px dashed var(--border-color, #d5d9e0);
+    border-radius: 10px;
+    background: rgba(59, 118, 224, 0.05);
+}
+.img-drag-toolbar.is-inactive {
+    display: none;
+}
+.img-drag-hint {
+    flex: 1 1 260px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-secondary, #555);
+}
+.img-drag-hint.is-attention {
+    color: var(--primary-color, #3498db);
+    font-weight: 600;
+}
+.preview-block {
+    position: relative;
+}
+.preview-block > :first-child {
+    margin-top: 0.2em;
+}
+.img-drag-item {
+    cursor: grab;
+    transition: opacity 0.15s ease, outline-color 0.15s ease;
+}
+.img-drag-item:active {
+    cursor: grabbing;
+}
+.img-drag-item:hover {
+    outline: 2px dashed var(--primary-color, #3498db);
+    outline-offset: 3px;
+}
+.img-drag-item.is-dragging-src {
+    opacity: 0.35;
+}
+.img-drag-item.img-drag-selected {
+    outline: 3px solid var(--primary-color, #3498db) !important;
+    outline-offset: 4px !important;
+}
+.preview-drop-line {
+    display: none;
+    margin: 6px 0;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--primary-color, #3498db);
+    border-radius: 6px;
+    line-height: 1.3;
+}
+.preview-drop-line.is-visible {
+    display: block;
+}
+.quill-draggable-img {
+    cursor: grab;
+}
+.quill-draggable-img:hover {
+    outline: 2px dashed var(--primary-color, #3498db);
+    outline-offset: 3px;
+}
+.quill-img-dragging {
+    opacity: 0.35;
+}
+.quill-img-drop-line {
+    display: none;
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    height: 3px;
+    background: var(--primary-color, #3498db);
+    border-radius: 2px;
+    z-index: 5;
+    pointer-events: none;
+}
+.quill-img-drop-line.is-visible {
+    display: block;
+}
