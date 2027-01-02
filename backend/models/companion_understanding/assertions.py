@@ -71,15 +71,6 @@ def list_companion_user_assertions(user_id, active_only=False, limit=200):
     return [dict(row) for row in rows]
 
 
-def _has_allowed_hypothesis_evidence(conn, user_id, hypothesis_id, settings):
-    conditions, params = build_companion_scope(user_id, settings, longterm=False, prefix='p.')
-    sql = (
-        'SELECT 1 FROM companion_hypothesis_evidence he JOIN posts p ON p.id = he.post_id '
-        f'WHERE he.hypothesis_id = ? AND p.author_id = ? AND {" AND ".join(conditions)} LIMIT 1'
-    )
-    return bool(conn.execute(sql, [hypothesis_id, user_id, *params]).fetchone())
-
-
 def _all_hypothesis_evidence_allowed(conn, user_id, hypothesis_id, settings):
     total = conn.execute(
         'SELECT COUNT(*) FROM companion_hypothesis_evidence WHERE hypothesis_id = ? AND user_id = ?',

@@ -30,7 +30,6 @@ __all__ = [
     'StoredImage',
     'is_allowed_image_filename',
     'prepare_image_upload',
-    'read_image_upload',
     'save_original_image',
     'store_image_upload',
 ]
@@ -154,15 +153,6 @@ def prepare_image_upload(upload):
         return PreparedImage(content=content, file_type=_extension_of(upload.filename))
     except Exception as exc:
         raise ImageUploadError('图片文件损坏或格式错误', code='corrupt') from exc
-
-
-def read_image_upload(upload):
-    """读取并校验上传的图片，返回 (字节内容, 落盘扩展名)。
-
-    保留旧签名以兼容已有调用；需要 HDR 母版时改用 :func:`prepare_image_upload`。
-    """
-    prepared = prepare_image_upload(upload)
-    return prepared.content, prepared.file_type
 
 
 def save_original_image(content, file_type='png', images_dir=None,

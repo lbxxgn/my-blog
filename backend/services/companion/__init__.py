@@ -15,7 +15,6 @@ from .conversation import conversation_payload as conversation_payload
 from .conversation import find_related_records as find_related_records
 from .conversation import general_conversation_payload as general_conversation_payload
 from .conversation import get_companion_post as get_companion_post
-from .conversation import get_owned_conversation as get_owned_conversation
 from .conversation import list_companion_posts as list_companion_posts
 
-__all__ = ['CompanionContentError', '_prepare_post', '_record_usage', '_scope_conditions', '_source_payload', 'chat_about_post', 'chat_general', 'conversation_payload', 'find_related_records', 'general_conversation_payload', 'get_companion_post', 'get_owned_conversation', 'list_companion_posts']
+__all__ = ['CompanionContentError', '_prepare_post', '_record_usage', '_scope_conditions', '_source_payload', 'chat_about_post', 'chat_general', 'conversation_payload', 'find_related_records', 'general_conversation_payload', 'get_companion_post', 'list_companion_posts']

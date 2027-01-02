@@ -115,7 +115,7 @@ my-blog/
 │   │   ├── agent/                  # 智能体平台（autonomy / briefings / context / copilot / eval / models / scheduler / search / tools / vision / webfetch）
 │   │   ├── transfer/               # export.py / import_posts.py / netease.py（导入导出实现）
 │   │   ├── task_queue.py           # TASK_HANDLERS 注册表、租约/重试与 worker
-│   │   └── post_media.py / web_search.py / post_ai.py / weekly_review.py / backup.py / db_maintenance.py / media_cleanup.py / api_keys.py / card_merger.py
+│   │   └── post_media.py / web_search.py / post_ai.py / weekly_review.py / backup.py / db_maintenance.py / media_cleanup.py / api_keys.py
 │   ├── tasks/                      # 后台任务实现（embedding_task / image_optimization_task / companion_*_task）
 │   ├── ai_services/                # 模型与推理适配（base / openai_compatible / dashscope / deepseek / custom、provider_defaults、tag_generator、embeddings、asr、url_guard、structured_prompt）
 │   ├── integrations/               # 外部协议适配（mcp.py：MCP JSON-RPC stdio 实现）

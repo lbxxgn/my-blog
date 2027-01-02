@@ -109,10 +109,10 @@ class TestCategoryTagModelEdgeCases:
     def test_create_category_with_duplicate_name(self, init_database):
         """测试重复分类名：第二次创建返回 None"""
         from backend.models import create_category
-        first_id = create_category(name='Technology', slug='tech')
+        first_id = create_category(name='Technology')
         assert first_id is not None
         # 尝试创建同名分类
-        second_id = create_category(name='Technology', slug='tech-2')
+        second_id = create_category(name='Technology')
         assert second_id is None
 
     def test_create_tag_with_empty_name(self, init_database):

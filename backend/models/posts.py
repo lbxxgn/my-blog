@@ -26,7 +26,6 @@ __all__ = [
     'verify_post_password',
     'hash_access_password',
     'verify_access_password',
-    'search_posts',
     'get_adjacent_posts',
     'post_listing_visibility',
     'sanitize_posts_for_viewer',
@@ -153,7 +152,7 @@ def create_post(title, content, is_published=False, category_id=None, author_id=
         post_id = cursor.lastrowid
 
         # 手动更新FTS全文搜索索引（触发器已禁用以避免SQL逻辑错误）
-        _safe_replace_post_fts(cursor, post_id, title, content)
+        _safe_replace_post_fts(cursor, post_id)
 
         conn.commit()
         _enqueue_post_embedding(post_id, post_type)
@@ -220,7 +219,7 @@ def update_post(post_id, title, content, is_published, category_id=None, access_
             )
 
         # Manually update FTS (triggers are disabled)
-        _safe_replace_post_fts(cursor, post_id, title, content)
+        _safe_replace_post_fts(cursor, post_id)
 
         conn.commit()
         _enqueue_post_embedding(post_id)
@@ -571,83 +570,6 @@ def get_adjacent_posts(post_id):
             'next': dict(next_post) if next_post else None,
         }
 
-def search_posts(query, include_drafts=False, page=1, per_page=20, post_type_filter='all'):
-    """
-    使用LIKE进行文章搜索（对中文支持更好）
-
-    Args:
-        query (str): 搜索关键词
-        include_drafts (bool): 是否包含草稿。默认为False
-        page (int): 页码。默认为1
-        per_page (int): 每页数量。默认为20
-        post_type_filter (str): 内容来源过滤。'all'（全部）/ 'blog'（博客）/ 'knowledge'（知识库）
-
-    Returns:
-        dict: 包含以下键：
-            - 'posts': 文章列表（含 post_type 字段，用于标注来源）
-            - 'total': 总结果数
-            - 'page': 当前页码
-            - 'per_page': 每页数量
-            - 'total_pages': 总页数
-
-    Note:
-        - 使用LIKE而不是MATCH以获得更好的中文分词支持
-        - 搜索范围包括标题和内容
-        - 返回按创建时间倒序排列
-    """
-    with get_db_context() as conn:
-        cursor = conn.cursor()
-
-        # 构建LIKE搜索模式（对中文支持更好）；转义用户输入里的 % _ \ 通配符
-        from backend.utils.text import escape_like
-        search_pattern = f'%{escape_like(query)}%'
-        where_conditions = ['posts.deleted_at IS NULL',
-                             "(posts.title LIKE ? ESCAPE '\\' OR posts.content LIKE ? ESCAPE '\\')"]
-        params = [search_pattern, search_pattern]
-
-        if not include_drafts:
-            where_conditions.append('posts.is_published = 1')
-
-        # 内容来源过滤
-        if post_type_filter in ('blog', 'knowledge'):
-            where_conditions.append('posts.post_type = ?')
-            params.append(post_type_filter)
-
-        where_clause = ' AND '.join(where_conditions)
-
-        # 计算总结果数
-        count_query = f'''
-            SELECT COUNT(*) as count
-            FROM posts
-            LEFT JOIN categories ON posts.category_id = categories.id
-            WHERE {where_clause}
-        '''
-        cursor.execute(count_query, params)
-        total_count = cursor.fetchone()['count']
-
-        # 计算偏移量
-        offset = (page - 1) * per_page
-
-        # 获取当前页结果
-        search_query = f'''
-            SELECT posts.*, categories.name as category_name, categories.id as category_id
-            FROM posts
-            LEFT JOIN categories ON posts.category_id = categories.id
-            WHERE {where_clause}
-            ORDER BY posts.created_at DESC
-            LIMIT ? OFFSET ?
-        '''
-        cursor.execute(search_query, params + [per_page, offset])
-
-        posts = [dict(row) for row in cursor.fetchall()]
-
-        return {
-            'posts': posts,
-            'total': total_count,
-            'page': page,
-            'per_page': per_page,
-            'total_pages': (total_count + per_page - 1) // per_page if total_count > 0 else 1
-        }
 
 def get_posts_by_author(author_id, include_drafts=False, page=1, per_page=20, post_type='blog',
                         viewer_user_id=None, viewer_role=None):

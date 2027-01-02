@@ -329,7 +329,3 @@ def apply_hypothesis_feedback(user_id, hypothesis_id, feedback, correction=''):
     except Exception:
         logger.info('假设反馈后画像已标记待更新，稍后自动归纳')
     return assertion
-
-
-def submit_hypothesis_correction_to_queue(user_id):
-    schedule_consolidation(user_id, delay_seconds=30, expedite=False)

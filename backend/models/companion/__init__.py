@@ -28,7 +28,6 @@ from .profile import (
     get_companion_profile as get_companion_profile,
     list_companion_profile_versions as list_companion_profile_versions,
     mark_companion_profile_running as mark_companion_profile_running,
-    request_companion_profile as request_companion_profile,
 )
 from .reviews import (
     _review_dict as _review_dict,
@@ -70,7 +69,6 @@ __all__ = [
     'complete_companion_review',
     'fail_companion_review',
     'get_companion_profile',
-    'request_companion_profile',
     'mark_companion_profile_running',
     'complete_companion_profile',
     'fail_companion_profile',

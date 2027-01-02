@@ -9,7 +9,6 @@ from backend.models import (
     list_companion_messages,
     list_companion_decisions,
     list_companion_threads,
-    add_companion_rule,
     upsert_companion_misread,
     list_companion_misreads,
 )
@@ -79,25 +78,6 @@ def record_misread_from_correction(user_id, correction_text, mistaken_source='',
         user_correction_quote=correction_text[:360],
         source_type=source_type,
     )
-
-
-def record_bubble_feedback(user_id, content, suppressed_content='', also_rule=False):
-    from backend.models import add_companion_user_assertion
-    assertion = add_companion_user_assertion(
-        user_id, content=content, kind='correction', source='feedback',
-        reason_type='user_feedback', suppressed_content=suppressed_content,
-    )
-    misread = None
-    if suppressed_content:
-        misread = record_misread_from_correction(
-            user_id, content, mistaken_source=suppressed_content, source_type='bubble')
-    rule = None
-    if also_rule:
-        rule = add_companion_rule(
-            user_id, rule=content, condition='之后类似交流情境中',
-            source_type='explicit', evidence_text=content[:300], priority=5,
-        )
-    return assertion, misread, rule
 
 
 def build_blind_context(user_id, message, settings):

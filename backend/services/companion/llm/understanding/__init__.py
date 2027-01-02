@@ -5,7 +5,6 @@ from backend.services.companion.llm.understanding.prompts import DEFAULT_COMPANI
 from backend.services.companion.llm.understanding.prompts import MEMORY_TOOLS_GUIDE as MEMORY_TOOLS_GUIDE
 from backend.services.companion.llm.understanding.prompts import _COMPANION_STYLE_GUIDE as _COMPANION_STYLE_GUIDE
 from backend.services.companion.llm.understanding.prompts import _MODE_GUIDE as _MODE_GUIDE
-from backend.services.companion.llm.understanding.prompts import _VOICE_EXAMPLES as _VOICE_EXAMPLES
 from backend.services.companion.llm.understanding.common import _clean as _clean
 from backend.services.companion.llm.understanding.common import _int_ids as _int_ids
 from backend.services.companion.llm.understanding.common import _json_dict as _json_dict

@@ -117,18 +117,6 @@ def chat_about_post(user_id, post_id, message='', mode='understand', provider=No
         raise CompanionContentError(str(exc)) from exc
 
 
-def get_owned_conversation(user_id, conversation_id):
-    conversation = get_companion_conversation(user_id, conversation_id)
-    if not conversation:
-        raise CompanionContentError('对话不存在')
-    if conversation['post_id'] is not None:
-        get_companion_post(user_id, conversation['post_id'])
-    elif not get_companion_settings(user_id)['enabled']:
-        raise CompanionContentError('请先在伴侣设置中开启功能')
-    return conversation
-
-
-
 def _source_payload(post):
     source = {
         'id': post['id'],

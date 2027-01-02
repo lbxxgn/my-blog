@@ -176,11 +176,3 @@ def _rollback_batch_in_conn(conn, user_id, batch_id, summary_row=None):
     _log_change(conn, user_id, None, 'rollback', 'user', f'回滚整理批次 {batch_id}',
                 '撤销了这一批记忆自动整理的全部改动')
     return True
-
-
-def rollback_memory_batch(user_id, batch_id):
-    batch_id = str(batch_id or '').strip()[:64]
-    if not batch_id:
-        return False
-    with get_db_context() as conn:
-        return _rollback_batch_in_conn(conn, user_id, batch_id)

@@ -349,16 +349,6 @@ def retire_deleted_source_hypotheses(user_id):
     return retired
 
 
-def list_all_linked_observation_ids(user_id):
-    """返回全部被现有假设引用的 observation_id，不受展示条数上限截断。"""
-    with get_db_context() as conn:
-        rows = conn.execute(
-            'SELECT DISTINCT observation_id FROM companion_hypothesis_evidence WHERE user_id = ? AND observation_id IS NOT NULL',
-            (user_id,),
-        ).fetchall()
-    return {row[0] for row in rows if row[0] is not None}
-
-
 def merge_companion_hypotheses(user_id, source_id, target_id):
     """把 source 的证据并入 target（去重），source 标记为 outdated；不删除任何原始证据。"""
     source_id, target_id = int(source_id), int(target_id)

@@ -435,7 +435,7 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
             )
         except ValueError as exc:
             return {'ok': False, 'error': str(exc)}
-        entry = get_unified_note_item(user_id, eid, origin='post')
+        entry = get_unified_note_item(user_id, eid)
         return {
             'ok': True, 'entry_id': eid, 'created': created, 'date': entry['entry_date'],
             'url': entry.get('url') or '', 'preview': content[:120],
@@ -536,7 +536,7 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
                     'UPDATE posts SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
                     (final_title, merged_content, doc_id),
                 )
-                _safe_replace_post_fts(cur, doc_id, final_title, merged_content)
+                _safe_replace_post_fts(cur, doc_id)
             try:
                 from backend.models.posts import _enqueue_post_embedding
                 _enqueue_post_embedding(doc_id, post_type=post_type)

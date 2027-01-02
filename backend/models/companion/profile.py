@@ -63,39 +63,6 @@ def get_companion_profile(user_id):
     return _profile_dict(row, user_id)
 
 
-def request_companion_profile(user_id):
-    with get_db_context() as conn:
-        cursor = conn.execute(
-            '''
-            INSERT INTO companion_profile (user_id, status, is_stale)
-            VALUES (?, 'pending', 1)
-            ON CONFLICT(user_id) DO NOTHING
-            ''',
-            (user_id,),
-        )
-        row = conn.execute(
-            'SELECT * FROM companion_profile WHERE user_id = ?',
-            (user_id,),
-        ).fetchone()
-        if cursor.rowcount:
-            return _profile_dict(row), True
-        if row['status'] in ('pending', 'running'):
-            return _profile_dict(row), False
-        conn.execute(
-            '''
-            UPDATE companion_profile
-            SET status = 'pending', error = NULL, is_stale = 1
-            WHERE user_id = ?
-            ''',
-            (user_id,),
-        )
-        row = conn.execute(
-            'SELECT * FROM companion_profile WHERE user_id = ?',
-            (user_id,),
-        ).fetchone()
-    return _profile_dict(row), True
-
-
 def mark_companion_profile_running(user_id):
     with get_db_context() as conn:
         conn.execute(

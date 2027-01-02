@@ -22,7 +22,6 @@ __all__ = [
     'to_storage_path',
     'storage_path_to_abs',
     'storage_path_to_url',
-    'project_relative_path',
 ]
 
 
@@ -88,15 +87,3 @@ def storage_path_to_url(path):
     if rel.startswith('/'):
         return None
     return '/' + rel.lstrip('/')
-
-
-def project_relative_path(abs_path):
-    """把项目内的绝对路径转成相对 BASE_DIR 的 POSIX 路径；项目外返回 None。"""
-    raw = str(abs_path or '').strip()
-    if not raw:
-        return None
-    s = raw.replace('\\', '/')
-    base = _base_dir_str()
-    if s.startswith(base + '/'):
-        return s[len(base) + 1:]
-    return None

@@ -121,7 +121,7 @@ def _append_to_capture_doc(doc, content_md, remark, tags):
                 doc = dict(row)
                 continue
             if appended:
-                _safe_replace_post_fts(cursor, doc['id'], doc['title'], new_content)
+                _safe_replace_post_fts(cursor, doc['id'])
             conn.commit()
 
         if merged_tags != existing_tags:

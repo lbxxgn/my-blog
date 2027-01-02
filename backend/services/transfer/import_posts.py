@@ -130,7 +130,7 @@ def import_from_json(json_file_path: str, user_id: int = None, dry_run: bool = F
                     _set_tags(cursor, post_id, tags)
                     try:
                         from backend.models.db import _safe_replace_post_fts
-                        _safe_replace_post_fts(cursor, post_id, title, content)
+                        _safe_replace_post_fts(cursor, post_id)
                     except Exception:
                         pass
                     imported_count += 1
@@ -223,7 +223,7 @@ def import_from_markdown_directory(markdown_dir: str, user_id: int = None, dry_r
                     _set_tags(cursor, post_id, tags)
                     try:
                         from backend.models.db import _safe_replace_post_fts
-                        _safe_replace_post_fts(cursor, post_id, title, body_content)
+                        _safe_replace_post_fts(cursor, post_id)
                     except Exception:
                         pass
                     imported_count += 1

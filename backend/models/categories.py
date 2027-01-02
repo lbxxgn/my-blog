@@ -15,13 +15,12 @@ __all__ = [
     'get_category_by_name',
     'update_category',
     'delete_category',
-    'get_posts_by_category',
     'merge_category',
 ]
 
 
-def create_category(name, slug=None):
-    """Create a new category - refactored to use context manager"""
+def create_category(name):
+    """创建分类并返回新分类 ID（名称重复时返回 None）。"""
     try:
         with get_db_context() as conn:
             cursor = conn.cursor()
@@ -125,17 +124,3 @@ def merge_category(source_id, target_id):
         cursor.execute('UPDATE posts SET category_id = ? WHERE category_id = ?', (target_id, source_id))
         cursor.execute('DELETE FROM categories WHERE id = ?', (source_id,))
         return cursor.rowcount > 0
-
-
-def get_posts_by_category(category_id, include_drafts=False):
-    """Get all posts in a category"""
-    with get_db_context() as conn:
-        cursor = conn.cursor()
-
-        if include_drafts:
-            cursor.execute('SELECT * FROM posts WHERE category_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', (category_id,))
-        else:
-            cursor.execute('SELECT * FROM posts WHERE category_id = ? AND is_published = 1 AND deleted_at IS NULL ORDER BY created_at DESC', (category_id,))
-
-        posts = [dict(row) for row in cursor.fetchall()]
-        return posts

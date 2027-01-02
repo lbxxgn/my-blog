@@ -105,16 +105,9 @@ PASSKEY_ALLOWED_ORIGINS=https://your-domain.com
 # 设备记住时长（天）
 REMEMBER_DEVICE_DAYS=90
 
-# 静态资源
-USE_MINIFIED_ASSETS=True
-ASSET_BUILD_VERSION=
-
-# AI 功能（可选）
-# 仅下面两个是环境变量；API Key 在后台「AI 设置」页配置
-# AI_DEFAULT_PROVIDER=dashscope
-# AI_DEFAULT_MODEL=qwen-turbo
-# AI_RATE_LIMIT_PER_HOUR=10
-# AI_CONTENT_MAX_LENGTH=500
+# AI 请求超时（秒）与最大重试次数（可选；API Key 在后台「AI 设置」页配置）
+# AI_REQUEST_TIMEOUT=60
+# AI_REQUEST_MAX_RETRIES=1
 ```
 
 完整环境变量请参见 `.env.example`。

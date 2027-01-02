@@ -31,11 +31,6 @@ def _embed_memory_text(user_id, text):
         return None, ''
 
 
-def _embed_with_model_name(user_id, text, model_name=''):
-    vector, model = _embed_memory_text(user_id, text)
-    return vector, (model_name or model)
-
-
 _QUERY_EMB_CACHE = {}
 _QUERY_EMB_LOCK = threading.Lock()
 _QUERY_EMB_TTL = 60.0

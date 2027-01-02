@@ -20,7 +20,6 @@ __all__ = [
     'get_db_connection',
     'get_db_context',
     'init_db',
-    'rebuild_fts_index',
 ]
 
 # journal_mode 是数据库文件级持久属性，每个进程对同一库设置一次即可；
@@ -36,7 +35,7 @@ def _has_posts_fts_triggers(cursor):
     return bool(row and (row[0] if not isinstance(row, sqlite3.Row) else row['c']) == 3)
 
 
-def _safe_replace_post_fts(cursor, post_id, title, content):
+def _safe_replace_post_fts(cursor, post_id):
     """Best-effort FTS sync：有标准触发器时由触发器增量维护；无触发器时用官方 rebuild 命令兜底。
 
     注意 posts_fts 是外部内容表（content='posts'），不能直接 `DELETE FROM posts_fts`。
@@ -416,21 +415,3 @@ def init_db(db_path=None):
 
     conn.commit()
     conn.close()
-
-def rebuild_fts_index():
-    """Manually rebuild the full-text search index"""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    try:
-        # 外部内容 FTS5 使用官方 rebuild 命令清空并从 posts 重建（与触发器兼容，不会重复插入）
-        cursor.execute("INSERT INTO posts_fts(posts_fts) VALUES('rebuild')")
-
-        conn.commit()
-        return True
-    except Exception as e:
-        conn.rollback()
-        print(f"Error rebuilding FTS index: {e}")
-        return False
-    finally:
-        conn.close()

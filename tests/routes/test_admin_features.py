@@ -31,7 +31,7 @@ class TestBatchOperations:
             )
 
         # 创建新分类
-        category_id = create_category('Test Category', 'test-category')
+        category_id = create_category('Test Category')
 
         # 批量更新分类
         response = client.post('/admin/batch-update-category',
@@ -439,7 +439,7 @@ class TestBatchPermissions:
         """author 批量改分类时，他人文章不受影响"""
         from backend.models import create_post, create_category, get_post_by_id
 
-        category_id = create_category('Perm Cat', 'perm-cat')
+        category_id = create_category('Perm Cat')
         other_post = create_post('Other Post', 'Content', True, None, test_admin_user['id'])
         author_id = self._create_author()
         own_post = create_post('Own Post', 'Content', True, None, author_id)

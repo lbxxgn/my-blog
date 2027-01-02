@@ -383,87 +383,15 @@ def check_image_urls_with_progress(
     use_cache: bool = True,
     show_progress: bool = True
 ) -> Dict[str, Tuple[bool, Optional[str]]]:
-    """
-    带进度条的并发URL检查
-
-    Args:
-        urls: 图片URL列表
-        timeout: 请求超时时间
-        max_workers: 最大并发数
-        use_cache: 是否使用缓存
-        show_progress: 是否显示进度条
-
-    Returns:
-        {url: (is_valid, error_message)} 的字典
-    """
-    if not show_progress:
-        return check_image_urls_with_cache(urls, timeout, max_workers, use_cache)
-
-    # 尝试导入tqdm
-    try:
-        from tqdm import tqdm
-    except ImportError:
-        print('⚠️  未安装tqdm，不显示进度条')
-        print('💡 安装: pip install tqdm\n')
-        return check_image_urls_with_cache(urls, timeout, max_workers, use_cache)
-
-    results = {}
-    cache = None
-    urls_to_check = []
-
-    # 使用缓存
-    if use_cache:
-        cache = URLCheckCache()
-        for url in urls:
-            cached_result = cache.get(url)
-            if cached_result is not None:
-                results[url] = cached_result
-            else:
-                urls_to_check.append(url)
-
-        if len(results) > 0:
-            print(f'💾 从缓存加载: {len(results)}/{len(urls)} 个URL\n')
-    else:
-        urls_to_check = urls
-
-    # 并发检查未缓存的URL
-    if urls_to_check:
-        print(f'🔍 并发检查 {len(urls_to_check)} 个URL...')
-
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_to_url = {
-                executor.submit(check_image_url, url, timeout): url
-                for url in urls_to_check
-            }
-
-            # 使用tqdm显示进度
-            with tqdm(total=len(urls_to_check), desc="检查进度", unit="url") as pbar:
-                for future in as_completed(future_to_url):
-                    url = future_to_url[future]
-                    try:
-                        result = future.result()
-                        results[url] = result
-
-                        # 更新缓存
-                        if cache:
-                            cache.set(url, result)
-
-                        # 更新进度条描述
-                        valid, error = result
-                        status = '✅' if valid else '❌'
-                        pbar.set_postfix_str(f'{status} {url[:30]}...')
-                    except Exception as e:
-                        results[url] = (False, f'检查异常: {str(e)}')
-                    finally:
-                        pbar.update(1)
-
-        # 保存缓存
-        if cache:
-            cache.save()
-
-        print()  # 进度条后换行
-
+    """并发检查图片 URL（复用统一缓存检查逻辑，仅打印开始/结束摘要，无第三方进度条依赖）。"""
+    if show_progress and urls:
+        print(f'🔍 检查 {len(urls)} 个图片 URL...')
+    results = check_image_urls_with_cache(urls, timeout, max_workers, use_cache)
+    if show_progress and urls:
+        ok_count = sum(1 for valid, _ in results.values() if valid)
+        print(f'✅ 图片检查完成：有效 {ok_count}/{len(results)}')
     return results
+
 
 
 # =============================================================================
@@ -480,7 +408,7 @@ _IMAGE_MAIN_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif',
 
 
 def collect_referenced_file_names(conn=None, exclude_tables=None):
-    """收集数据库所有表中出现过的图片文件名（覆盖正文、草稿、修订、卡片、批注、设置等）。
+    """收集数据库所有表中出现过的图片文件名（覆盖正文、草稿、修订、知识库、设置等）。
 
     不只看 posts.content：草稿和修订历史里也引用着图片，删掉对应文件会导致
     恢复草稿/回滚修订时图片 404。``exclude_tables`` 可排除某些表（如仅看非

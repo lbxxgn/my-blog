@@ -30,7 +30,6 @@ from backend.models import (
 from backend.services.companion.conversation import chat_about_post
 from backend.services.companion.conversation import chat_general
 from backend.services.companion.conversation import get_companion_post
-from backend.services.companion.profile import get_profile_ai_context
 from backend.services.companion.profile import process_companion_profile
 from backend.services.companion.understanding import build_assertion_and_hypothesis_context
 from backend.services.companion.understanding import consolidate_hypotheses
@@ -471,14 +470,6 @@ def test_profile_paragraph_provenance_and_source_revocation(test_user):
     assert profile['paragraphs'][0]['counter_sources'][0]['id'] == counter_post
     assert any('你的直接表达' in note for p in profile['paragraphs'] for note in p['notes'])
     assert profile['change_summary'] == ['根据正式断言与反证假设整理']
-    assert get_profile_ai_context(user_id) == profile['content']
-
-    from backend.models import get_db_context as db_ctx
-    # 绕过模型辅助直接写排除，is_stale 可能还是 False，但动态证据签名也必须挡住旧画像。
-    with db_ctx() as conn:
-        conn.execute('INSERT INTO companion_excluded_posts (user_id, post_id) VALUES (?, ?)', (user_id, public_post))
-        conn.execute('UPDATE companion_profile SET is_stale = 0 WHERE user_id = ?', (user_id,))
-    assert get_profile_ai_context(user_id) == ''
     assert assertion['id'] > 0
 
 

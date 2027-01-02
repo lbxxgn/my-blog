@@ -18,7 +18,6 @@ from backend.models import (
     update_user_ai_config,
 )
 from backend.services.companion.conversation import chat_general
-from backend.services.companion.profile import get_profile_ai_context
 from backend.services.task_queue import run_pending_tasks
 from backend.services.companion.llm.understanding import CHAT_RESPONSE_MARKER
 
@@ -261,7 +260,6 @@ def test_profile_is_cohesive_and_stale_profile_never_bypasses_scope(test_user, m
 
     _enable(user_id, include_private=False)
     assert get_companion_profile(user_id)['is_stale'] is True
-    assert get_profile_ai_context(user_id) == ''
     chat_general(user_id, '现在再说说我的节奏', provider=provider)
     latest_prompt = provider.calls[-1]['prompt']
     assert private_quote not in latest_prompt
@@ -294,7 +292,6 @@ def test_post_permission_change_invalidates_profile_for_ai_without_flag(test_use
         conn.execute("UPDATE posts SET access_level = 'private' WHERE id = ?", (post_id,))
 
     assert get_companion_profile(user_id)['is_stale'] is False
-    assert get_profile_ai_context(user_id) == ''
     chat_general(user_id, '继续聊聊我以前的节奏', provider=provider)
     assert secret_quote not in provider.calls[-1]['prompt']
 

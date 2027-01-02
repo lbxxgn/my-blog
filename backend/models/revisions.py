@@ -145,7 +145,7 @@ def restore_post_revision(revision_id):
             if not tag_id:
                 tag_id = conn.execute('SELECT id FROM tags WHERE name = ?', (name,)).fetchone()['id']
             conn.execute('INSERT OR IGNORE INTO post_tags (post_id, tag_id) VALUES (?, ?)', (post_id, tag_id))
-        _safe_replace_post_fts(conn.cursor(), post_id, revision['title'], revision['content'])
+        _safe_replace_post_fts(conn.cursor(), post_id)
     return True
 
 
@@ -275,7 +275,7 @@ def publish_due_posts(limit=100):
             )
             if cursor.rowcount != 1:
                 continue
-            _safe_replace_post_fts(cursor, row['id'], row['title'], row['content'])
+            _safe_replace_post_fts(cursor, row['id'])
             published.append((row['id'], row['author_id']))
         conn.commit()
 
