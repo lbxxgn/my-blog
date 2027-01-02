@@ -5,7 +5,6 @@
 """
 
 import json
-import re
 import logging
 from datetime import datetime
 
@@ -210,8 +209,9 @@ _AGENT_TOOL_DEFS = [
         '把一段想沉淀的内容整理成未发布、私密的博客或知识库草稿（绝不直接发布）。对方说“整理成草稿/写成一篇存起来”时使用；完成后给出编辑链接，说明只是草稿。返回 ok=true 后才能确认已创建。',
         {
             'title': {'type': 'string', 'description': '草稿标题（≤80字）'},
-            'content': {'type': 'string', 'description': '草稿正文（纯 Markdown，不要用 <p>/<img> 等 HTML 标签；图片用 ![](url) 放在对应正文段落旁边，保留对方观点，不编造事实）'},
+            'content': {'type': 'string', 'description': '草稿正文（纯 Markdown 段落，不要用 <p> 等 HTML 标签，也不要写“配图建议/这里插图”等说明；需要插图的位置单独一行写 [[image:编号]]，编号对应 images 顺序）'},
             'target': {'type': 'string', 'enum': ['post', 'knowledge'], 'description': 'post=博客草稿（默认），knowledge=知识库草稿'},
+            'images': {'type': 'array', 'items': {'type': 'string'}, 'description': '可选：配进草稿的图片 URL 数组（优先取上下文 <user_uploaded_images> 里的真实地址，按编号顺序；不填时系统自动取对方最近发来的图片）'},
         },
         required=['title', 'content'],
     ),
@@ -686,9 +686,17 @@ def _execute_read_or_write(user_id, name, args, conversation_id=None, viewer_rol
             return {'ok': False, 'error': 'title 和 content 都不能为空'}
         if len(content) > 30000:
             content = content[:30000]
-        if re.search(r'<(?:p|div|figure|img|ul|ol|h[1-6])\b', content, re.I):
-            from backend.models.knowledge import html_to_markdown
-            content = html_to_markdown(content).strip()
+        images_raw = args.get('images')
+        images = (
+            [u.strip() for u in images_raw if isinstance(u, str) and u.strip()][:6]
+            if isinstance(images_raw, list) else []
+        )
+        if not images:
+            images = _recent_user_image_urls(user_id, conversation_id)
+        from backend.utils.source_blocks import place_images_in_markdown
+        content = place_images_in_markdown(content, images)
+        if not content.strip():
+            return {'ok': False, 'error': '草稿正文为空'}
         if target == 'knowledge':
             doc_id = create_knowledge_doc(
                 title=title, content=content, category_id=None,
@@ -784,6 +792,46 @@ def execute_agent_tool(user_id, name, arguments, conversation_id=None, viewer_ro
     except Exception as exc:
         logger.warning('执行智能体工具失败 %s: %s', name, exc)
         return _ok({'ok': False, 'error': f'工具执行失败：{str(exc)[:160]}'}), None
+
+
+def _recent_user_image_urls(user_id, conversation_id=None):
+    """取本次对话（缺省跨会话按最近）最近一条带图用户消息里的真实图片 URL，按原顺序返回。"""
+    try:
+        if conversation_id is not None:
+            sql = (
+                "SELECT meta_json FROM companion_messages "
+                "WHERE role = 'user' AND conversation_id = ? ORDER BY id DESC LIMIT 20"
+            )
+            params = (conversation_id,)
+        else:
+            sql = (
+                "SELECT m.meta_json FROM companion_messages m "
+                "JOIN companion_conversations c ON c.id = m.conversation_id "
+                "WHERE m.role = 'user' AND c.user_id = ? ORDER BY m.id DESC LIMIT 20"
+            )
+            params = (user_id,)
+        with get_db_context() as conn:
+            rows = conn.execute(sql, params).fetchall()
+    except Exception:
+        return []
+    for row in rows:
+        try:
+            meta = json.loads(row['meta_json'] or '{}')
+        except (ValueError, TypeError):
+            continue
+        imgs = meta.get('images') if isinstance(meta, dict) else None
+        if not isinstance(imgs, list) or not imgs:
+            continue
+        urls = []
+        for it in imgs:
+            u = it.get('url') if isinstance(it, dict) else it
+            if isinstance(u, str) and u.strip().startswith(('/static/uploads/', 'https://', 'http://')):
+                s = u.strip()
+                if len(s) <= 1200 and s not in urls:
+                    urls.append(s)
+        if urls:
+            return urls[:6]
+    return []
 
 
 def build_agent_tool_executor(user_id, conversation_id=None, viewer_role=None, allowed_groups=None, allowed_tool_names=None,

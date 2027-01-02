@@ -1904,3 +1904,31 @@
 .quill-img-drop-line.is-visible {
     display: block;
 }
+
+.editor-visual-format-note {
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(59, 118, 224, 0.08);
+    color: var(--text-secondary, #555);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+.editor-smart-layout-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(39, 174, 96, 0.08);
+    border: 1px solid rgba(39, 174, 96, 0.25);
+}
+.editor-smart-layout-bar[hidden] {
+    display: none !important;
+}
+.editor-smart-layout-hint {
+    font-size: 12.5px;
+    color: var(--text-secondary, #555);
+}

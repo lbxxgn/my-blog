@@ -73,6 +73,13 @@
                     </div>
                 </div>
             </div>
+            {% if visual_format_note %}
+            <p class="editor-visual-format-note">正文已自动按富文本可视化展示（图片与段落已拆开，方便直接拖动图片排版）；确认后点「保存」即按富文本格式存储。</p>
+            {% endif %}
+            <div class="editor-smart-layout-bar" id="editorSmartLayoutBar" hidden>
+                <button type="button" class="btn btn-sm btn-primary" id="autoArrangeImagesBtn">按配图建议一键摆图</button>
+                <span class="editor-smart-layout-hint" id="autoArrangeHint">自动把图片按提示顺序放到对应位置并清掉提示文字，摆错还能 Ctrl/⌘+Z 撤销。</span>
+            </div>
             <textarea id="content" name="content" rows="20">{% if post %}{{ post.content }}{% endif %}</textarea>
             <div id="markdownPreview" class="markdown-preview" hidden></div>
             <!-- Hidden file input for image upload -->

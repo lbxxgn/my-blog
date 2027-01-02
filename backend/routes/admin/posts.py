@@ -111,6 +111,26 @@ def move_preview_image():
     })
 
 
+@admin_bp.route('/auto-arrange-images', methods=['POST'])
+@login_required
+def auto_arrange_images():
+    """按正文里的「配图建议」顺序一键把图片摆到对应位置并清除提示（纯代码变换，不落库）。"""
+    from backend.models.knowledge import html_to_markdown
+    from backend.utils.source_blocks import auto_arrange_images_by_hints
+
+    data = request.get_json(silent=True) or {}
+    content = str(data.get('content') or '')[:300000]
+    fmt = _normalize_content_format(data.get('content_format'))
+    html_out, placed = auto_arrange_images_by_hints(content, fmt)
+    out_content = html_to_markdown(html_out).strip() if fmt == 'markdown' else html_out
+    return jsonify({
+        'success': True,
+        'content': out_content,
+        'placed_count': placed,
+        'content_format': fmt,
+    })
+
+
 @admin_bp.route('/convert-format', methods=['POST'])
 @login_required
 def convert_content_format():
@@ -555,8 +575,12 @@ def edit_post(post_id):
     back_to_admin = safe_admin_back(request.args.get('back'), None) or admin_list_return_url(session.get('user_id'), session.get('role'), 'blog')
     categories = get_all_categories(post_type='blog', space='blog')
     all_tags = get_all_tags(post_type='blog')
-    response = make_response(render_template('admin/editor.html', post=post, categories=categories, all_tags=all_tags,
-                                             back_to_admin=back_to_admin))
+    from backend.utils.source_blocks import prepare_blog_for_visual_editor
+    display_post, visual_converted = prepare_blog_for_visual_editor(post)
+    response = make_response(render_template(
+        'admin/editor.html', post=display_post, categories=categories, all_tags=all_tags,
+        back_to_admin=back_to_admin, visual_format_note=visual_converted,
+    ))
     response.headers.setdefault('Cache-Control', 'no-store')
     return response
 

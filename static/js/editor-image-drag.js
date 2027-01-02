@@ -437,7 +437,80 @@
         decorateQuillImages();
     }
 
+    function mountAutoArrange() {
+        var btn = document.getElementById('autoArrangeImagesBtn');
+        var bar = document.getElementById('editorSmartLayoutBar');
+        var statusEl = document.getElementById('autoArrangeHint');
+        var textarea = document.getElementById('content');
+        if (!btn || !bar || !textarea || bar.dataset.mounted === '1') return;
+        bar.dataset.mounted = '1';
+        var busy = false;
+
+        function currentContentAndFormat() {
+            if (typeof global.getEditorContent === 'function') {
+                var snap = global.getEditorContent();
+                if (snap && typeof snap.raw === 'string') {
+                    return { content: snap.raw, format: snap.content_format === 'markdown' ? 'markdown' : 'html', visual: !!snap.is_visual };
+                }
+            }
+            return { content: textarea.value || '', format: document.getElementById('contentFormat')?.value === 'markdown' ? 'markdown' : 'html', visual: false };
+        }
+
+        function syncVisibility() {
+            var cur = currentContentAndFormat();
+            bar.hidden = !/配图建议/.test(cur.content || '');
+        }
+
+        btn.addEventListener('click', async function () {
+            if (busy) return;
+            busy = true;
+            btn.disabled = true;
+            btn.textContent = '正在自动摆图…';
+            var oldHint = statusEl ? statusEl.textContent : '';
+            if (statusEl) statusEl.textContent = '正在按提示顺序摆放图片并清理提示文字…';
+            try {
+                var cur = currentContentAndFormat();
+                var data = await postJSON('/admin/auto-arrange-images', {
+                    content: cur.content, content_format: cur.format,
+                });
+                if (!data || !data.success) throw new Error((data && data.error) || '自动摆图失败');
+                if (!data.placed_count) {
+                    toast('正文里没有可配对的配图建议，直接拖动图片摆放即可');
+                    if (statusEl) statusEl.textContent = oldHint || '可直接拖动图片调整位置。';
+                    return;
+                }
+                var quill = global.quill;
+                if (cur.format === 'html' && quill && typeof global.isVisualRichTextMode === 'function' && global.isVisualRichTextMode()) {
+                    var delta = quill.clipboard.convert({ html: data.content, text: '' });
+                    quill.setContents(delta, 'user');
+                    textarea.value = quill.root.innerHTML;
+                } else {
+                    textarea.value = data.content;
+                }
+                textarea.dispatchEvent(new Event('input', { bubbles: true }));
+                window.dispatchEvent(new CustomEvent('editor:content-change', {
+                    detail: { html: textarea.value, text: quill ? quill.getText().trim() : textarea.value }
+                }));
+                window.dispatchEvent(new CustomEvent('editor:images-updated'));
+                toast('已自动摆好 ' + data.placed_count + ' 张图片并清掉提示，确认后点「保存」生效');
+                bar.hidden = true;
+            } catch (err) {
+                toast('自动摆图失败：' + (err && err.message ? err.message : '网络异常'), 'error');
+                if (statusEl) statusEl.textContent = '自动摆图失败，可手动拖动图片。';
+            } finally {
+                busy = false;
+                btn.disabled = false;
+                btn.textContent = '按配图建议一键摆图';
+            }
+        });
+
+        window.addEventListener('editor:content-change', syncVisibility);
+        textarea.addEventListener('input', syncVisibility);
+        syncVisibility();
+    }
+
     function init() {
+        mountAutoArrange();
         mountPreviewDrag();
         mountQuillDrag();
     }
@@ -448,5 +521,5 @@
         init();
     }
 
-    global.EditorImageDrag = { init: init, mountPreviewDrag: mountPreviewDrag, mountQuillDrag: mountQuillDrag };
+    global.EditorImageDrag = { init: init, mountPreviewDrag: mountPreviewDrag, mountQuillDrag: mountQuillDrag, mountAutoArrange: mountAutoArrange };
 })(window);

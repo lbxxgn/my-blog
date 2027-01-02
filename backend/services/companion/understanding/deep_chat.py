@@ -857,6 +857,16 @@ def run_deep_chat(user_id, message, mode='understand', provider=None, post=None,
         )
         sections['context_text'] = sections['text']
 
+    if image_urls:
+        url_lines = '\n'.join(f'{idx}. {u}' for idx, u in enumerate(image_urls[:6], 1))
+        sections['text'] += (
+            f"\n<user_uploaded_images>\n（对方本轮上传的原始图片地址，按顺序编号 1～{len(image_urls[:6])}。"
+            "若对方让你写成带图文章/草稿，正文在合适位置写 [[image:编号]] 并用 create_draft 传入这些 URL，"
+            "图片会自动放到对应位置；不要在正文里写“配图建议”。）\n"
+            f"{url_lines}\n</user_uploaded_images>\n"
+        )
+        sections['context_text'] = sections['text']
+
     agent_executor = build_agent_tool_executor(
         user_id, conversation_id=conversation_id, viewer_role=viewer_role,
         image_sink=pending_image_blocks if vision_on else None,

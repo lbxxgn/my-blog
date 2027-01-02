@@ -40,7 +40,7 @@
 编辑器页面 `templates/admin/editor.html` 的脚本加载顺序（**顺序很重要**）：
 
 1. `vendor/quill/quill.js` → `js/editor.js`（初始化 Quill、挂载 `window.quill`、`window.insertEditorHtml(html, index)`、`window.setQuillHtml`、`window.generateAITags` 等编辑器能力）；
-   - `js/editor-image-drag.js` 提供图片拖拽排版：富文本 Quill 内直接拖图换位（独占一行的图移走后不留空段落）；Markdown / HTML 源码模式的预览区支持 HTML5 拖放落点线与「点选图片→点目标位置」放置。预览数据来自 `/admin/preview-blocks`（`backend/utils/source_blocks.py` 按源文块区间渲染安全 HTML），落点通过 `/admin/move-image` 纯源文变换回写 textarea（不落库），保证预览块与源文位置一一对应。
+   - `js/editor-image-drag.js` 提供图片拖拽排版：富文本 Quill 内直接拖图换位（独占一行的图移走后不留空段落）；另含「按配图建议一键摆图」按钮（调 `/admin/auto-arrange-images` 纯代码按提示顺序摆图并去提示），以及本地文件拖入/上传按落点或最后光标索引插入（不再默认插顶部 0）。伪 Markdown（内部是 HTML 标签）博客在编辑页 GET 时自动转为干净 HTML 富文本展示，保存后才落库。Markdown / HTML 源码模式的预览区支持 HTML5 拖放落点线与「点选图片→点目标位置」放置。预览数据来自 `/admin/preview-blocks`（`backend/utils/source_blocks.py` 按源文块区间渲染安全 HTML），落点通过 `/admin/move-image` 纯源文变换回写 textarea（不落库），保证预览块与源文位置一一对应。
 2. **`js/editor-copilot.js`**（统一副驾驶适配器 `window.EditorCopilot` 与 `window.runEditorCopilot`）；
 3. `js/draft-sync.js`（多设备草稿本地/服务端同步与冲突事件 `draftsync:status`）；
 4. `js/editor-workbench.js`（写作助手 dock 面板切换、`initAiOrganizer` 整理建议卡、草稿健康、图片工作台与相关推荐面板）；
